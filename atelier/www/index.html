@@ -165,8 +165,9 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.4.1';
+const APP_VERSION='1.4.2';
 const CHANGELOG=[
+  {v:'1.4.2',date:'2026-12-02',notes:'Fixed the Orders search box losing focus after every typed character - you can now type a whole search without re-clicking the field.'},
   {v:'1.4.1',date:'2026-11-12',notes:'Layout fixes for multi-item orders: each item now shows on its own line in the Orders table (long combined names were pushing the edit/delete buttons off-screen), and in the order dialog the product dropdown gets a full-width line so long product names are readable.'},
   {v:'1.4.0',date:'2026-11-09',notes:'Orders can now contain multiple items: one order holds several products, each with its own quantity and sell price (per-item suggested prices, inventory still decrements per item, dashboard revenue split per product). Also fixed same-day ordering in the Orders list - orders now remember when they were created, so the newest-added appears first within the same date.'},
   {v:'1.3.0',date:'2026-08-17',notes:'Trendyol shipping now follows the Under-Threshold Support Model: a reduced price-band fee (3/4/5/8) applies automatically when the Trendyol selling price is under the threshold (125 RON) and the parcel is under the max weight (10 kg); otherwise the standard weight-based FAN rate applies. Threshold, max weight, and both fee tables are editable in Settings.'},
@@ -560,7 +561,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td style="text-align:right"><button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
-  document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();};
+  document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();const el=document.getElementById('oq');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(_){}}};
   document.getElementById('ostatus').onchange=e=>{f.status=e.target.value;renderOrders();};
   document.getElementById('oplat').onchange=e=>{f.platform=e.target.value;renderOrders();};
   document.getElementById('omonth').onchange=e=>{f.month=e.target.value;renderOrders();};
