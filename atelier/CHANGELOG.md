@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2 (2026-12-02)
+
+- Fixed the Orders search box losing focus after every typed character - you can now type a whole search without re-clicking the field.
+
 ## 1.4.1 (2026-11-12)
 
 - Layout fixes for multi-item orders: each item now shows on its own line in the Orders table (long combined names were pushing the edit/delete buttons off-screen), and in the order dialog the product dropdown gets a full-width line so long product names are readable.
