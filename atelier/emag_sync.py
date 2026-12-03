@@ -1,0 +1,708 @@
+"""eMAG Marketplace -> Atelier + Home Assistant notifications (phase 1).
+
+Runs as a background thread inside the Atelier add-on. Every few minutes it reads
+the seller's eMAG orders, shipping labels (AWBs) and return requests, and:
+
+- imports new eMAG orders into Atelier (with inventory decrement, like the app),
+- keeps the Atelier order status in step with eMAG,
+- sends Home Assistant notifications for new orders, cancellations, shipping
+  status changes, return requests and refunds, and low inventory.
+
+Python stdlib only. Credentials come from the add-on options (/data/options.json),
+never from the repo. What it remembers between runs lives in /data/emag-state.json.
+"""
+import base64
+import json
+import os
+import random
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+
+BASES = {
+    "ro": "https://marketplace-api.emag.ro/api-3",
+    "bg": "https://marketplace-api.emag.bg/api-3",
+    "hu": "https://marketplace-api.emag.hu/api-3",
+}
+
+ORDER_STATUS = {0: "Canceled", 1: "New", 2: "In progress", 3: "Prepared", 4: "Finalized", 5: "Returned"}
+# eMAG order status -> Atelier order status
+TO_ATELIER = {0: "Cancelled", 1: "Pending", 2: "In Progress", 3: "In Progress", 4: "Shipped", 5: "Returned"}
+ATELIER_RANK = {"Pending": 0, "In Progress": 1, "Shipped": 2, "Delivered": 3}
+PAYMENT = {1: "cash on delivery", 2: "bank transfer", 3: "card"}
+CANCEL_REASON = {1: "out of stock", 2: "cancelled by the customer", 3: "customer could not be contacted",
+                 15: "courier delivery term too long"}
+RMA_STATUS = {1: "Incomplete", 2: "New", 3: "Acknowledged", 4: "Refused", 5: "Canceled", 6: "Received",
+              7: "Finalized"}
+RMA_TYPE = {1: "replacement (same product)", 2: "replacement (different product)", 3: "refund",
+            4: "payment contract cancelled", 5: "voucher"}
+REFUND_TYPES = (3, 4, 5)
+
+DELIVERED_RE = re.compile(r"(?<!ne)(?<!un)\b(livrat|delivered|доставен|kézbesítve)", re.I)
+REFUSED_RE = re.compile(r"refuz|refused|returnat|returned|retur", re.I)
+
+ORDER_OVERLAP_S = 3 * 3600      # re-read a 3 h window so time-zone drift never loses changes
+FIRST_RUN_LOOKBACK_S = 3 * 86400
+RMA_LOOKBACK_S = 60 * 86400
+AWB_TRACK_DAYS = 30
+KEEP_ORDERS_DAYS = 120
+
+
+def log(msg):
+    print("[emag] " + msg, flush=True)
+
+
+def fmt_ts(ts):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+
+
+def parse_ts(s):
+    try:
+        return time.mktime(time.strptime(str(s)[:19], "%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        return None
+
+
+def norm_key(v):
+    return re.sub(r"[\s,;]+", "", str(v or "")).lower()
+
+
+class EmagError(Exception):
+    pass
+
+
+class EmagClient:
+    """Minimal eMAG Marketplace API client (Basic auth, JSON over POST)."""
+
+    def __init__(self, username, password, country="ro", urlopen=None, min_interval=0.4):
+        self.base = BASES.get(country, BASES["ro"])
+        token = base64.b64encode(("%s:%s" % (username, password)).encode()).decode()
+        self.headers = {"Authorization": "Basic " + token, "Content-Type": "application/json",
+                        "Accept": "application/json"}
+        self._urlopen = urlopen or urllib.request.urlopen
+        self._min_interval = min_interval
+        self._last = 0.0
+
+    def call(self, path, payload=None, method="POST"):
+        wait = self._last + self._min_interval - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        self._last = time.time()
+        data = json.dumps(payload or {}).encode() if method == "POST" else None
+        req = urllib.request.Request(self.base + path, data=data, headers=self.headers, method=method)
+        try:
+            with self._urlopen(req, timeout=30) as resp:
+                body = resp.read()
+        except urllib.error.HTTPError as e:
+            text = e.read()[:300].decode("utf-8", "replace")
+            if e.code == 401:
+                raise EmagError("eMAG refused the login (HTTP 401). Check the API username/password, "
+                                "that the user has API rights, and that your IP is whitelisted.")
+            if e.code == 429:
+                raise EmagError("eMAG rate limit hit (HTTP 429); will retry next cycle.")
+            raise EmagError("eMAG HTTP %d on %s: %s" % (e.code, path, text))
+        except urllib.error.URLError as e:
+            raise EmagError("Could not reach eMAG (%s)" % e.reason)
+        try:
+            j = json.loads(body)
+        except Exception:
+            raise EmagError("eMAG returned a non-JSON answer on %s (IP not whitelisted?)" % path)
+        if not isinstance(j, dict):
+            raise EmagError("Unexpected eMAG answer on %s" % path)
+        if j.get("isError"):
+            msgs = j.get("messages") or []
+            raise EmagError("eMAG error on %s: %s" % (path, "; ".join(str(m) for m in msgs) or "isError"))
+        return j.get("results")
+
+    def read_all(self, path, filters=None, per_page=100, max_pages=20):
+        out = []
+        for page in range(1, max_pages + 1):
+            payload = dict(filters or {}, currentPage=page, itemsPerPage=per_page)
+            res = self.call(path, payload) or []
+            if isinstance(res, dict):
+                res = [res]
+            out.extend(res)
+            if len(res) < per_page:
+                break
+        return out
+
+
+class Notifier:
+    """Sends notifications through the Home Assistant Supervisor proxy."""
+
+    def __init__(self, service="", token=None, urlopen=None):
+        service = (service or "").strip()
+        if service.startswith("notify."):
+            service = service[len("notify."):]
+        self.service = service
+        self.token = token if token is not None else os.environ.get("SUPERVISOR_TOKEN")
+        self._urlopen = urlopen or urllib.request.urlopen
+
+    def send(self, title, message, tag=None):
+        log("notify: %s | %s" % (title, message.replace("\n", " / ")))
+        if not self.token:
+            return False
+        if self.service:
+            url = "http://supervisor/core/api/services/notify/" + self.service
+            body = {"title": title, "message": message, "data": {"group": "emag"}}
+            if tag:
+                body["data"]["tag"] = tag
+        else:
+            url = "http://supervisor/core/api/services/persistent_notification/create"
+            body = {"title": title, "message": message}
+            if tag:
+                body["notification_id"] = tag
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Authorization": "Bearer " + self.token,
+                                              "Content-Type": "application/json"})
+        try:
+            with self._urlopen(req, timeout=10) as resp:
+                resp.read()
+            return True
+        except Exception as e:  # never let a notification failure stop the sync
+            log("notification failed: %s" % e)
+            return False
+
+
+def gross_price(line):
+    """Unit price the customer paid (eMAG sends sale_price without VAT plus a VAT rate)."""
+    try:
+        sp = float(line.get("sale_price") or 0)
+    except (TypeError, ValueError):
+        sp = 0.0
+    try:
+        vat = float(line.get("vat") or 0)
+    except (TypeError, ValueError):
+        vat = 0.0
+    if vat > 1:
+        vat = vat / 100.0
+    return round(sp * (1 + vat), 2)
+
+
+def line_keys(line):
+    keys = [norm_key(line.get(k)) for k in ("ext_part_number", "part_number", "product_id")]
+    return [k for k in keys if k]
+
+
+def line_key(line):
+    keys = line_keys(line)
+    return keys[0] if keys else norm_key(line.get("name"))
+
+
+def match_product(products, line):
+    keys = set(line_keys(line))
+    if not keys:
+        return None
+    for p in products:
+        if norm_key(p.get("emagPartNumber")) in keys:
+            return p
+    for p in products:
+        if norm_key(p.get("code")) in keys:
+            return p
+    return None
+
+
+def family_of(name):
+    n = re.sub(r"\s*\d+\s*$", "", name or "").strip()
+    return n or (name or "")
+
+
+def advance_status(current, new):
+    """Never move an order backwards along Pending > In Progress > Shipped > Delivered."""
+    if not new:
+        return current
+    if current in ATELIER_RANK and new in ATELIER_RANK and ATELIER_RANK[new] < ATELIER_RANK[current]:
+        return current
+    return new
+
+
+def new_uid(ms):
+    def b36(n):
+        s = ""
+        while True:
+            n, r = divmod(n, 36)
+            s = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + s
+            if not n:
+                return s
+    return "x" + b36(int(ms)) + "".join(random.choice("0123456789abcdefghijklmnopqrstuvwxyz") for _ in range(4))
+
+
+def awb_refs(order):
+    """AWB references found on an order read. The spec does not document them on
+    /order/read, so look in the usual places and keep whatever ids we find."""
+    refs = []
+    for key in ("awb", "awbs", "shipping", "shipments"):
+        val = order.get(key)
+        if isinstance(val, dict):
+            val = [val]
+        if not isinstance(val, list):
+            continue
+        for a in val:
+            if not isinstance(a, dict):
+                continue
+            if a.get("emag_id"):
+                refs.append({"emag_id": int(a["emag_id"])})
+            elif a.get("reservation_id"):
+                refs.append({"reservation_id": int(a["reservation_id"])})
+    out = []
+    for r in refs:
+        if r not in out:
+            out.append(r)
+    return out
+
+
+def awb_status_text(result):
+    st = result.get("status")
+    if isinstance(st, list) and st:
+        st = st[-1]
+    if isinstance(st, dict):
+        name = str(st.get("name") or "").strip()
+        desc = str(st.get("description") or "").strip()
+        return name if not desc or desc == name else "%s - %s" % (name, desc)
+    return str(st or "").strip()
+
+
+class Sync:
+    def __init__(self, client, store, notifier, options, state_path, clock=time.time):
+        self.client = client
+        self.store = store
+        self.notifier = notifier
+        self.opts = options
+        self.state_path = state_path
+        self.clock = clock
+        self.state = self._load_state()
+        self._wake = threading.Event()
+        self._run_lock = threading.Lock()
+        self.running = False
+
+    # ---------- state ----------
+    def _load_state(self):
+        try:
+            with open(self.state_path, encoding="utf-8") as f:
+                st = json.load(f)
+        except Exception:
+            st = {}
+        for k in ("orders", "rmas", "unlinked"):
+            st.setdefault(k, {})
+        return st
+
+    def _save_state(self):
+        tmp = self.state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.state, f)
+        os.replace(tmp, self.state_path)
+
+    def _notify(self, title, message, tag=None):
+        self.notifier.send(title, message, tag)
+
+    # ---------- main cycle ----------
+    def run_once(self):
+        with self._run_lock:
+            now = self.clock()
+            st = self.state
+            first = not st.get("initialized")
+            st["last_run"] = now
+            try:
+                self._sync_orders(now, first)
+                self._sync_awbs(now)
+                self._sync_rmas(now, first)
+            except EmagError as e:
+                self._fail(str(e))
+                return False
+            except Exception as e:  # unexpected: keep the thread alive, report it
+                self._fail("Unexpected error: %r" % e)
+                return False
+            if first:
+                n_open = sum(1 for o in st["orders"].values() if o.get("status") in (1, 2, 3))
+                self._notify("eMAG sync connected",
+                             "Atelier is now watching your eMAG orders. %d open order(s) found; existing "
+                             "orders were not imported (add them by hand if missing) - every new order "
+                             "from now on is imported automatically." % n_open, "emag-connected")
+            if st.get("last_error"):
+                self._notify("eMAG sync working again", "The connection to eMAG is back.", "emag-error")
+            st["initialized"] = True
+            st["last_ok"] = now
+            st["last_error"] = None
+            self._prune(now)
+            self._save_state()
+            return True
+
+    def _fail(self, msg):
+        log("sync failed: " + msg)
+        if msg != self.state.get("last_error"):
+            self._notify("eMAG sync problem", msg, "emag-error")
+        self.state["last_error"] = msg
+        self.state["last_error_at"] = self.clock()
+        self._save_state()
+
+    def _prune(self, now):
+        cutoff = now - KEEP_ORDERS_DAYS * 86400
+        orders = self.state["orders"]
+        for oid in [k for k, v in orders.items() if v.get("seen", now) < cutoff]:
+            del orders[oid]
+        rmas = self.state["rmas"]
+        for rid in [k for k, v in rmas.items() if v.get("seen", now) < cutoff]:
+            del rmas[rid]
+
+    # ---------- orders ----------
+    def _sync_orders(self, now, first):
+        st = self.state
+        since = st.get("last_order_check")
+        since_ts = (since - ORDER_OVERLAP_S) if since else (now - FIRST_RUN_LOOKBACK_S)
+        orders = self.client.read_all("/order/read", {"modifiedAfter": fmt_ts(since_ts)})
+        if orders and not st.get("logged_fields"):
+            prods = orders[0].get("products") or [{}]
+            log("order fields seen: %s; product fields: %s" % (
+                sorted(orders[0].keys()), sorted((prods[0] if prods else {}).keys())))
+            st["logged_fields"] = True
+        for o in sorted(orders, key=lambda x: str(x.get("date") or "")):
+            if o.get("id") is not None:
+                self._handle_order(o, now, first)
+        st["last_order_check"] = now
+
+    def _handle_order(self, o, now, first):
+        oid = str(o["id"])
+        try:
+            status = int(o.get("status"))
+        except (TypeError, ValueError):
+            status = -1
+        recs = self.state["orders"]
+        rec = recs.get(oid)
+        refs = awb_refs(o)
+        if rec is None:
+            rec = {"status": status, "seen": now, "linked": False}
+            recs[oid] = rec
+            if refs:
+                rec["awb"] = refs
+            if first or status == 0:
+                return
+            result = {}
+            self.store.mutate(lambda d: self._import_order(d, o, result))
+            rec["linked"] = bool(result.get("imported"))
+            self._notify_new_order(o, result)
+            for low in result.get("low_stock", []):
+                self._notify("Low stock: %s" % low["name"],
+                             "%s left after eMAG order #%s." % (low["qty"], oid), "low-" + low["name"])
+        else:
+            for r in refs:
+                rec.setdefault("awb", [])
+                if r not in rec["awb"]:
+                    rec["awb"].append(r)
+            old = rec.get("status")
+            if old != status:
+                rec["status"] = status
+                self._on_status_change(o, oid, old, status)
+        if status == 1 and self.opts.get("auto_acknowledge") and not rec.get("ack_tried"):
+            rec["ack_tried"] = True
+            try:
+                self.client.call("/order/acknowledge/%s" % oid)
+                log("acknowledged order %s" % oid)
+            except EmagError as e:
+                self._notify("eMAG order #%s not acknowledged" % oid, str(e), "emag-ack-" + oid)
+
+    def _on_status_change(self, o, oid, old, status):
+        new_atelier = TO_ATELIER.get(status)
+        self.store.mutate(lambda d: self._set_order_status(d, oid, new_atelier, status))
+        if status == 0:
+            reason = CANCEL_REASON.get(o.get("reason_cancellation"))
+            msg = "Order #%s was cancelled%s." % (oid, " (%s)" % reason if reason else "")
+            if o.get("payment_mode_id") == 3:
+                msg += " It was paid by card, so eMAG refunds the customer."
+            self._notify("eMAG order cancelled", msg, "emag-order-" + oid)
+        elif status == 5:
+            self._notify("eMAG order returned", "Order #%s is marked as returned on eMAG." % oid,
+                         "emag-order-" + oid)
+        elif status == 4:
+            self._notify("eMAG order finalized", "Order #%s is finalized on eMAG." % oid, "emag-order-" + oid)
+
+    def _platform_for(self, d, product):
+        if product:
+            tier = (product.get("tiers") or {}).get("Emag")
+            if tier:
+                return tier
+        for p in d.get("platforms") or []:
+            if family_of(p.get("name")).lower() == "emag":
+                return p.get("name")
+        return "Emag"
+
+    def _import_order(self, d, o, result):
+        orders = d.setdefault("orders", [])
+        oid = int(o["id"])
+        if any((x.get("emag") or {}).get("id") == oid for x in orders):
+            return False
+        products = d.get("products") or []
+        inventory = d.get("inventory") or []
+        threshold = float((d.get("settings") or {}).get("lowStockThreshold", 5) or 0)
+        items, unlinked, first_product = [], [], None
+        before = {it.get("id"): float(it.get("qty") or 0) for it in inventory}
+        for line in o.get("products") or []:
+            try:
+                if int(line.get("status", 1)) == 0:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            qty = int(line.get("quantity") or 1)
+            if qty <= 0:
+                continue
+            prod = match_product(products, line)
+            key = line_key(line)
+            items.append({"product": prod.get("name") if prod else (line.get("name") or key),
+                          "quantity": qty, "itemSellPrice": gross_price(line), "emagKey": key})
+            if prod:
+                first_product = first_product or prod
+                for m in prod.get("materials") or []:
+                    it = next((i for i in inventory if i.get("id") == m.get("invId")), None)
+                    if it is not None:
+                        it["qty"] = max(0, float(it.get("qty") or 0) - float(m.get("qty") or 0) * qty)
+                        if float(it["qty"]).is_integer():
+                            it["qty"] = int(it["qty"])
+            else:
+                unlinked.append(line.get("name") or key)
+                self.state["unlinked"][key] = {"name": line.get("name") or key,
+                                               "part_number": line.get("ext_part_number") or line.get("part_number") or "",
+                                               "seen": self.clock()}
+        if not items:
+            return False
+        created = parse_ts(o.get("date")) or self.clock()
+        c = o.get("customer") or {}
+        city = c.get("shipping_city") or c.get("billing_city") or ""
+        status = TO_ATELIER.get(int(o.get("status", 1)), "Pending")
+        note = "eMAG #%s" % oid
+        pay = PAYMENT.get(o.get("payment_mode_id"))
+        if pay:
+            note += " - " + pay
+        if city:
+            note += " - " + city
+        if unlinked:
+            note += " - not linked to an Atelier product: " + ", ".join(unlinked)
+        orders.append({
+            "id": new_uid(created * 1000),
+            "createdAt": int(created * 1000),
+            "orderDate": str(o.get("date") or fmt_ts(created))[:10],
+            "platform": self._platform_for(d, first_product),
+            "status": status,
+            "pointOfContact": c.get("shipping_contact") or c.get("name") or "",
+            "notes": note,
+            "items": items,
+            "emag": {"id": oid, "status": int(o.get("status", 1))},
+        })
+        result["imported"] = True
+        result["items"] = items
+        result["unlinked"] = unlinked
+        result["city"] = city
+        result["low_stock"] = [
+            {"name": it.get("name"), "qty": it.get("qty")} for it in inventory
+            if float(it.get("qty") or 0) <= threshold < before.get(it.get("id"), 0)
+        ]
+        return True
+
+    def _set_order_status(self, d, oid, new_status, emag_status=None):
+        for x in d.get("orders") or []:
+            em = x.get("emag") or {}
+            if str(em.get("id")) == str(oid):
+                changed = False
+                if emag_status is not None and em.get("status") != emag_status:
+                    em["status"] = emag_status
+                    changed = True
+                ns = advance_status(x.get("status"), new_status)
+                if ns != x.get("status"):
+                    x["status"] = ns
+                    changed = True
+                return changed
+        return False
+
+    def _notify_new_order(self, o, result):
+        oid = o["id"]
+        items = result.get("items")
+        if not items:
+            items = [{"product": l.get("name") or "?", "quantity": l.get("quantity") or 1,
+                      "itemSellPrice": gross_price(l)} for l in (o.get("products") or [])]
+        total = sum(float(i["itemSellPrice"]) * int(i["quantity"]) for i in items)
+        lines = ["%dx %s" % (int(i["quantity"]), i["product"]) for i in items]
+        extra = []
+        pay = PAYMENT.get(o.get("payment_mode_id"))
+        if pay:
+            extra.append(pay)
+        c = o.get("customer") or {}
+        city = result.get("city") or c.get("shipping_city") or c.get("billing_city")
+        if city:
+            extra.append(city)
+        if o.get("delivery_mode") == "pickup":
+            extra.append("locker")
+        msg = "\n".join(lines) + "\nTotal %.2f%s" % (total, (" - " + ", ".join(extra)) if extra else "")
+        if result.get("unlinked"):
+            msg += "\nNot linked to an Atelier product: %s (link it in Atelier > Settings > eMAG sync)" % \
+                   ", ".join(result["unlinked"])
+        if not result.get("imported"):
+            msg += "\n(Not added to Atelier.)"
+        self._notify("New eMAG order #%s" % oid, msg, "emag-order-%s" % oid)
+
+    # ---------- shipping (AWB) ----------
+    def _sync_awbs(self, now):
+        budget = 30
+        for oid, rec in self.state["orders"].items():
+            if budget <= 0:
+                break
+            if not rec.get("awb") or rec.get("delivered") or rec.get("status") not in (3, 4):
+                continue
+            if now - rec.get("seen", now) > AWB_TRACK_DAYS * 86400:
+                continue
+            for ref in rec["awb"]:
+                budget -= 1
+                results = self.client.call("/awb/read", ref) or []
+                if isinstance(results, dict):
+                    results = [results]
+                for res in results:
+                    text = awb_status_text(res)
+                    if not text or text == rec.get("awb_status"):
+                        continue
+                    rec["awb_status"] = text
+                    courier = res.get("courier")
+                    if isinstance(courier, list) and courier:
+                        courier = courier[0]
+                    cname = courier.get("courier_name") if isinstance(courier, dict) else ""
+                    if DELIVERED_RE.search(text):
+                        rec["delivered"] = True
+                        self.store.mutate(lambda d, o=oid: self._set_order_status(d, o, "Delivered"))
+                        self._notify("eMAG order delivered", "Order #%s: %s%s" % (
+                            oid, text, " (%s)" % cname if cname else ""), "emag-awb-" + oid)
+                    else:
+                        title = "eMAG parcel refused or returning" if REFUSED_RE.search(text) else "eMAG shipping update"
+                        self._notify(title, "Order #%s: %s%s" % (oid, text, " (%s)" % cname if cname else ""),
+                                     "emag-awb-" + oid)
+
+    # ---------- returns (RMA) ----------
+    def _sync_rmas(self, now, first):
+        rmas = self.client.read_all("/rma/read", {"date_start": fmt_ts(now - RMA_LOOKBACK_S)})
+        recs = self.state["rmas"]
+        for r in rmas:
+            key = str(r.get("emag_id") or r.get("id") or "")
+            if not key:
+                continue
+            try:
+                status = int(r.get("request_status"))
+            except (TypeError, ValueError):
+                status = 0
+            rec = recs.get(key)
+            if rec is None:
+                recs[key] = {"status": status, "seen": now, "order_id": r.get("order_id")}
+                if not first and status != 1:
+                    self._notify_new_rma(r, status)
+                continue
+            rec["seen"] = now
+            if rec.get("status") == status:
+                continue
+            old = rec.get("status")
+            rec["status"] = status
+            if old == 1 and status == 2:
+                self._notify_new_rma(r, status)
+                continue
+            self._notify_rma_change(r, status)
+
+    def _rma_summary(self, r):
+        prods = r.get("products") or []
+        names = ", ".join("%sx %s" % (p.get("quantity") or 1, p.get("product_name") or "?") for p in prods)
+        rtype = RMA_TYPE.get(r.get("return_type"), "return")
+        return names, rtype
+
+    def _refund_value(self, r):
+        total = 0.0
+        for p in r.get("products") or []:
+            try:
+                total += float(p.get("refund_value") or 0)
+            except (TypeError, ValueError):
+                pass
+        if not total:
+            try:
+                total = float(r.get("refund_value") or 0)
+            except (TypeError, ValueError):
+                total = 0.0
+        return total
+
+    def _notify_new_rma(self, r, status):
+        names, rtype = self._rma_summary(r)
+        msg = "Order #%s: %s\nType: %s" % (r.get("order_id"), names or "products", rtype)
+        if r.get("observations"):
+            msg += "\nCustomer note: %s" % r.get("observations")
+        self._notify("New eMAG return request", msg, "emag-rma-%s" % (r.get("emag_id") or r.get("id")))
+
+    def _notify_rma_change(self, r, status):
+        names, rtype = self._rma_summary(r)
+        oid = r.get("order_id")
+        tag = "emag-rma-%s" % (r.get("emag_id") or r.get("id"))
+        if status == 7 and r.get("return_type") in REFUND_TYPES:
+            value = self._refund_value(r)
+            self.store.mutate(lambda d: self._set_order_status(d, oid, "Returned"))
+            self._notify("eMAG refund finalized", "Order #%s: %s (%s)%s" % (
+                oid, names or "products", rtype, ", %.2f refunded" % value if value else ""), tag)
+            return
+        self._notify("eMAG return: %s" % RMA_STATUS.get(status, status),
+                     "Order #%s: %s (%s)" % (oid, names or "products", rtype), tag)
+
+    # ---------- status for the Atelier UI ----------
+    def status(self, data=None):
+        st = self.state
+        linked_keys = set()
+        for p in (data or {}).get("products") or []:
+            for k in (p.get("emagPartNumber"), p.get("code")):
+                if k:
+                    linked_keys.add(norm_key(k))
+        unlinked = [{"key": k, "name": v.get("name"), "part_number": v.get("part_number")}
+                    for k, v in st["unlinked"].items() if k not in linked_keys]
+        return {
+            "configured": True,
+            "running": self.running,
+            "last_run": st.get("last_run"),
+            "last_ok": st.get("last_ok"),
+            "last_error": st.get("last_error"),
+            "initialized": bool(st.get("initialized")),
+            "tracked_orders": len(st["orders"]),
+            "imported_orders": sum(1 for o in st["orders"].values() if o.get("linked")),
+            "open_returns": sum(1 for r in st["rmas"].values() if r.get("status") in (2, 3, 6)),
+            "unlinked": unlinked,
+            "poll_minutes": self.poll_minutes(),
+        }
+
+    def poll_minutes(self):
+        try:
+            return max(2, min(60, int(self.opts.get("poll_minutes") or 5)))
+        except (TypeError, ValueError):
+            return 5
+
+    # ---------- thread ----------
+    def trigger(self):
+        self._wake.set()
+
+    def loop(self):
+        self.running = True
+        time.sleep(random.uniform(5, 20))
+        while True:
+            self.run_once()
+            self._wake.clear()
+            self._wake.wait(self.poll_minutes() * 60 + random.uniform(0, 30))
+
+
+def load_options(path="/data/options.json"):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def start(store, data_dir="/data"):
+    """Start the background sync if eMAG credentials are configured. Returns the Sync or None."""
+    opts = load_options(os.path.join(data_dir, "options.json"))
+    user = (opts.get("emag_username") or "").strip()
+    pw = opts.get("emag_password") or ""
+    if not user or not pw:
+        log("eMAG sync off: set emag_username and emag_password in the add-on Configuration tab.")
+        return None
+    client = EmagClient(user, pw, (opts.get("emag_country") or "ro").lower())
+    sync = Sync(client, store, Notifier(opts.get("notify_service")), opts,
+                os.path.join(data_dir, "emag-state.json"))
+    threading.Thread(target=sync.loop, name="emag-sync", daemon=True).start()
+    log("eMAG sync started (every %d min)" % sync.poll_minutes())
+    return sync

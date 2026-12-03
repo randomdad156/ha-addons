@@ -1,0 +1,18 @@
+configuration:
+  emag_username:
+    name: eMAG API username
+    description: Your eMAG Marketplace API user (needs API rights). Leave empty to turn the eMAG sync off.
+  emag_password:
+    name: eMAG API password
+  emag_country:
+    name: eMAG country
+    description: Which eMAG marketplace your shop is on.
+  poll_minutes:
+    name: Check every (minutes)
+    description: How often to check eMAG for orders, shipping updates and returns (2-60).
+  notify_service:
+    name: Notify service
+    description: Your phone's notify service, e.g. mobile_app_galaxy_s22_ultra. Empty = Home Assistant notifications.
+  auto_acknowledge:
+    name: Acknowledge new orders automatically
+    description: Confirm new eMAG orders right away (moves them to "In progress" on eMAG).

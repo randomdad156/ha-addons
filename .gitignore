@@ -1,1 +1,3 @@
-# nothing to ignore for the add-on repo
+# Local-only handover notes (not versioned)
+HANDOVER.md
+**/HANDOVER.md

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0 (2026-12-03)
+
+- eMAG sync: new eMAG orders are added to Atelier automatically (with inventory decrement), their status follows eMAG, and Home Assistant notifies you about new orders, cancellations, shipping updates, return requests, refunds and low inventory. Set it up in the app's Configuration tab (see the Documentation tab), and link eMAG products to Atelier products in Settings > eMAG sync or in the product editor.
+- Saves are now safe across several open tabs: changes made elsewhere are merged instead of overwritten, and the app refreshes itself when the data changes.
+
 ## 1.4.2 (2026-12-02)
 
 - Fixed the Orders search box losing focus after every typed character - you can now type a whole search without re-clicking the field.

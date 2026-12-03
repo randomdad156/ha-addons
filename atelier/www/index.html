@@ -165,8 +165,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.4.2';
+const APP_VERSION='1.5.0';
+const HA_BUILD=true;
+let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.5.0',date:'2026-12-03',notes:'eMAG sync: new eMAG orders are added to Atelier automatically (with inventory decrement), their status follows eMAG, and Home Assistant notifies you about new orders, cancellations, shipping updates, return requests, refunds and low inventory. Link eMAG products to Atelier products in Settings > eMAG sync or in the product editor. Saves are now safe across several open tabs: changes made elsewhere are merged instead of overwritten, and the app refreshes itself when the data changes.'},
   {v:'1.4.2',date:'2026-12-02',notes:'Fixed the Orders search box losing focus after every typed character - you can now type a whole search without re-clicking the field.'},
   {v:'1.4.1',date:'2026-11-12',notes:'Layout fixes for multi-item orders: each item now shows on its own line in the Orders table (long combined names were pushing the edit/delete buttons off-screen), and in the order dialog the product dropdown gets a full-width line so long product names are readable.'},
   {v:'1.4.0',date:'2026-11-09',notes:'Orders can now contain multiple items: one order holds several products, each with its own quantity and sell price (per-item suggested prices, inventory still decrements per item, dashboard revenue split per product). Also fixed same-day ordering in the Orders list - orders now remember when they were created, so the newest-added appears first within the same date.'},
@@ -222,6 +225,89 @@ function setStorageUI(){
 }
 function flashSaving(){const dot=document.getElementById('storDot');dot.className='dotmini save';}
 
+/* ---- Home Assistant: revision-checked saves, three-way merge, live refresh ---- */
+function haSame(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+function haKey(x){return (x&&typeof x==='object'&&!Array.isArray(x))?(x.id!=null?'id:'+x.id:(x.code!=null?'code:'+x.code:null)):null;}
+function isPlainObj(x){return !!x&&typeof x==='object'&&!Array.isArray(x);}
+/* merge3: keep what changed on each side since `base`; when both changed the same thing, this tab wins.
+   Arrays of objects with id/code are merged per element, so new orders from either side all survive. */
+function merge3(base,local,server){
+  if(haSame(local,base))return server;
+  if(haSame(server,base))return local;
+  if(Array.isArray(local)&&Array.isArray(server)){
+    const b=Array.isArray(base)?base:[];const keyed=a=>a.every(x=>haKey(x)!==null);
+    if(!(keyed(local)&&keyed(server)&&keyed(b)))return local;
+    const bm=new Map(b.map(x=>[haKey(x),x])),lm=new Map(local.map(x=>[haKey(x),x])),sm=new Map(server.map(x=>[haKey(x),x]));
+    const out=[];
+    server.forEach(sv=>{const k=haKey(sv);const bb=bm.get(k),l=lm.get(k);
+      if(l===undefined){if(bb!==undefined&&haSame(bb,sv))return;out.push(sv);return;}
+      out.push(merge3(bb,l,sv));});
+    local.forEach(l=>{const k=haKey(l);if(sm.has(k))return;const bb=bm.get(k);if(bb!==undefined&&haSame(bb,l))return;out.push(l);});
+    return out;
+  }
+  if(isPlainObj(local)&&isPlainObj(server)){
+    const b=isPlainObj(base)?base:{};const out={};
+    new Set([...Object.keys(server),...Object.keys(local)]).forEach(k=>{
+      if(!(k in local)){if((k in b)&&haSame(b[k],server[k]))return;out[k]=server[k];return;}
+      if(!(k in server)){if((k in b)&&haSame(b[k],local[k]))return;out[k]=local[k];return;}
+      out[k]=merge3(b[k],local[k],server[k]);});
+    return out;
+  }
+  return local;
+}
+function haAdopt(txt){haBase=txt;try{haRev=+(JSON.parse(txt)||{})._rev||0;}catch(e){haRev=0;}}
+function haRerender(){const ae=document.activeElement;const busy=(typeof modalBg!=='undefined'&&modalBg.classList.contains('open'))||(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));if(busy){haPendingRender=true;return;}haPendingRender=false;render();}
+async function haFlush(){
+  const dot=document.getElementById('storDot');const seq=++haSeq;
+  try{
+    for(let attempt=0;attempt<4;attempt++){
+      state._rev=haRev;const body=JSON.stringify(state);
+      const r=await fetch('data',{method:'POST',headers:{'Content-Type':'application/json'},body});
+      if(r.ok){const j=await r.json();const saved=JSON.parse(body);saved._rev=j.rev;haBase=JSON.stringify(saved);haRev=j.rev;state._rev=j.rev;if(seq===haSeq)haDirty=false;if(dot)dot.className='dotmini on';try{localStorage.setItem('atelier-data',JSON.stringify(state));}catch(e){}return;}
+      if(r.status!==409)break;
+      const txt=await r.text();const srv=JSON.parse(txt);
+      const merged=merge3(haBase?JSON.parse(haBase):{},JSON.parse(JSON.stringify(state)),srv);
+      haAdopt(txt);state=migrate(merged);haRerender();
+    }
+  }catch(e){}
+  if(dot)dot.className='dotmini';
+}
+async function haPoll(){
+  if(!HA_BUILD||document.hidden||haDirty)return;
+  try{
+    const r=await fetch('data/rev',{cache:'no-store'});if(!r.ok)return;
+    const j=await r.json();
+    if((+j.rev||0)===haRev){if(haPendingRender)haRerender();return;}
+    const r2=await fetch('data',{cache:'no-store'});if(!r2.ok||haDirty)return;
+    const txt=await r2.text();if(haDirty)return;
+    const srv=JSON.parse(txt);if(!srv||typeof srv!=='object')return;
+    haAdopt(txt);state=migrate(srv);haRerender();
+  }catch(e){}
+}
+
+/* ---- eMAG sync panel (Settings) ---- */
+function emagWhen(ts){if(!ts)return 'never';const d=new Date(ts*1000);return d.toLocaleString();}
+async function loadEmagPanel(){
+  const el=document.getElementById('emagPanel');if(!el)return;
+  let st;try{const r=await fetch('emag/status',{cache:'no-store'});st=await r.json();}catch(e){el.innerHTML='<div class="note">Could not reach the eMAG sync service.</div>';return;}
+  if(!st||!st.configured){el.innerHTML=`<div class="note">Not set up yet. In Home Assistant open <b>Settings &rarr; Apps &rarr; Atelier &rarr; Configuration</b> and fill in your eMAG API username and password, then restart the app. Add the name of your phone's notify service (for example <b>mobile_app_your_phone</b>) to get alerts on your phone; without it they appear as Home Assistant notifications. eMAG only accepts API calls from whitelisted IP addresses, so ask eMAG to whitelist your home internet's public IP first.</div>`;return;}
+  const ok=st.last_ok&&(!st.last_error);
+  const prods=state.products.slice().sort((a,b)=>a.name.localeCompare(b.name));
+  el.innerHTML=`<div class="note" style="margin-bottom:10px">Status: <b>${ok?'working':(st.last_error?'problem':'starting')}</b> &middot; last check ${escapeHtml(emagWhen(st.last_run))} &middot; checks every ${st.poll_minutes} min</div>
+    ${st.last_error?`<div class="banner"><div>⚠️ ${escapeHtml(st.last_error)}</div></div>`:''}
+    <div class="note" style="margin-bottom:10px">Orders imported into Atelier: <b>${st.imported_orders}</b> &middot; eMAG orders being followed: <b>${st.tracked_orders}</b> &middot; open returns: <b>${st.open_returns}</b>${st.initialized?'':' &middot; the first check records your existing orders without importing them'}</div>
+    ${st.unlinked&&st.unlinked.length?`<div style="font-weight:600;margin:12px 0 6px">eMAG products not linked to Atelier</div><div class="note" style="margin-bottom:8px">Link each one so future orders use the right product (price stats and inventory). Already imported orders are updated too.</div>
+      ${st.unlinked.map((u,i)=>`<div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap;margin-bottom:6px"><div style="flex:1;min-width:0">${escapeHtml(u.name||u.key)} <span class="hint">${escapeHtml(u.part_number||u.key)}</span></div><select data-eml="${i}" style="max-width:45%"><option value="">- Atelier product -</option>${prods.map(p=>`<option value="${escapeHtml(p.code)}">${escapeHtml(p.name)}</option>`).join('')}</select><button class="btn sm" data-emlink="${i}">Link</button></div>`).join('')}`:''}
+    <div class="row" style="margin-top:10px"><button class="btn ghost" id="emagNow">Check eMAG now</button></div>`;
+  el.querySelectorAll('[data-emlink]').forEach(b=>b.onclick=()=>{const u=st.unlinked[+b.dataset.emlink];const sel=el.querySelector('[data-eml="'+b.dataset.emlink+'"]');const p=state.products.find(x=>x.code===sel.value);if(!p){toast('Pick an Atelier product');return;}emagLink(p,u.key);loadEmagPanel();});
+  const now=document.getElementById('emagNow');if(now)now.onclick=async()=>{try{await fetch('emag/sync',{method:'POST'});toast('Checking eMAG…');setTimeout(loadEmagPanel,8000);}catch(e){toast('Could not reach the eMAG sync service');}};
+}
+function emagLink(p,key){
+  p.emagPartNumber=key;let n=0;
+  state.orders.forEach(o=>{if(!o.emag)return;(o.items||[]).forEach(it=>{if(it.emagKey===key&&it.product!==p.name){it.product=p.name;n++;}});});
+  save();toast('Linked to '+p.name+(n?' ('+n+' order item'+(n>1?'s':'')+' updated)':''));
+}
+
 function migrate(d){
   d.settings=Object.assign({currency:'RON',profitPerHour:4,pfaTaxRate:10,lowStockThreshold:5,shippingThreshold:125,shippingMaxKg:10,incomeCountsStatuses:['Delivered','Shipped'],year:2026},d.settings||{});
   d.platforms=d.platforms||[];d.geniusBands=d.geniusBands||[];d.products=d.products||[];
@@ -237,18 +323,16 @@ function migrate(d){
 
 async function save(){
   try{localStorage.setItem('atelier-data',JSON.stringify(state));}catch(e){}
+  haDirty=true;
   const dot=document.getElementById('storDot');if(dot)dot.className='dotmini save';
   clearTimeout(saveTimer);
-  saveTimer=setTimeout(async()=>{
-    try{const r=await fetch('data',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(state)});if(dot)dot.className=r.ok?'dotmini on':'dotmini';}
-    catch(e){if(dot)dot.className='dotmini';}
-  },400);
+  saveTimer=setTimeout(haFlush,400);
 }
 
 async function loadInitial(){
   try{
     const r=await fetch('data',{cache:'no-store'});
-    if(r.ok){const txt=await r.text();const j=(txt&&txt.trim())?JSON.parse(txt):null;if(j&&typeof j==='object'){state=migrate(j);return;}}
+    if(r.ok){const txt=await r.text();const j=(txt&&txt.trim())?JSON.parse(txt):null;if(j&&typeof j==='object'){haAdopt(txt);state=migrate(j);return;}}
   }catch(e){}
   try{const ls=localStorage.getItem('atelier-data');if(ls){state=migrate(JSON.parse(ls));return;}}catch(e){}
   state=migrate(deepClone(SEED));
@@ -675,6 +759,7 @@ function productModal(code){
     <div class="grid2">
       <label class="fld">Product code<input id="p_code" value="${escapeHtml(p.code)}"></label>
       <label class="fld">Name<input id="p_name" value="${escapeHtml(p.name)}"></label>
+      <label class="fld" style="grid-column:1/3">eMAG part number <span style="font-weight:400;color:var(--muted)">(your product code on eMAG &ndash; links eMAG orders to this product)</span><input id="p_emag" value="${escapeHtml(p.emagPartNumber||'')}" placeholder="blank = match by product code"></label>
       <label class="fld">Material weight (g)<input type="number" step="0.01" id="p_weight" value="${p.materialWeight}"></label>
       <label class="fld">Build time (h)<input type="number" step="0.1" id="p_build" value="${p.buildTime}"></label>
       <label class="fld" style="grid-column:1/3">Additional materials<input id="p_addmat" value="${escapeHtml(p.additionalMaterials||'')}"></label>
@@ -712,7 +797,7 @@ function productModal(code){
     const c=val('p_code').trim();if(!c){toast('Code required');return;}
     const tiers={};document.querySelectorAll('.p_tier').forEach(sel=>{tiers[sel.dataset.fam]=sel.value;});
     let dft=tiers['Emag'];if(!dft){for(const k in tiers){dft=tiers[k];break;}}if(!dft)dft=(state.platforms[0]?state.platforms[0].name:'');
-    const obj={code:c,name:val('p_name'),materialWeight:+val('p_weight')||0,additionalMaterials:val('p_addmat'),buildTime:+val('p_build')||0,materialPricePerKg:+val('p_matcost')||0,materialCost:(+val('p_weight')||0)/1000*(+val('p_matcost')||0),additionalCost:+val('p_addcost')||0,materials:pmats.filter(m=>m.invId&&+m.qty>0),packagingCost:+val('p_pkg')||0,tiers:tiers,defaultPlatform:dft,desiredProfit:val('p_profit')===''?'':+val('p_profit'),geniusOverride:val('p_genius')===''?'':+val('p_genius')};
+    const obj={code:c,name:val('p_name'),emagPartNumber:val('p_emag').trim(),materialWeight:+val('p_weight')||0,additionalMaterials:val('p_addmat'),buildTime:+val('p_build')||0,materialPricePerKg:+val('p_matcost')||0,materialCost:(+val('p_weight')||0)/1000*(+val('p_matcost')||0),additionalCost:+val('p_addcost')||0,materials:pmats.filter(m=>m.invId&&+m.qty>0),packagingCost:+val('p_pkg')||0,tiers:tiers,defaultPlatform:dft,desiredProfit:val('p_profit')===''?'':+val('p_profit'),geniusOverride:val('p_genius')===''?'':+val('p_genius')};
     if(code){if(c!==code&&state.products.some(x=>x.code===c)){toast('Code already exists');return;}Object.assign(state.products.find(x=>x.code===code),obj);if(c!==code)state.products.forEach(pp=>{(pp.components||[]).forEach(cm=>{if(cm.code===code)cm.code=c;});});}else{if(state.products.some(x=>x.code===c)){toast('Code exists');return;}state.products.push(obj);}
     closeModal();save();renderProducts();toast('Product saved');
   };
@@ -922,6 +1007,11 @@ function renderSettings(){
     </div>
   </div>
 
+  ${HA_BUILD?`<div class="panel">
+    <h2>eMAG sync <span class="hint">orders &middot; shipping &middot; returns</span></h2>
+    <div id="emagPanel" class="note">Loading…</div>
+  </div>
+`:''}
   <div class="panel">
     <h2>Data</h2>
     <div class="note" style="margin-bottom:12px">Status: <b>${usingFile?('saving to file "'+((fileHandle&&fileHandle.name)||'data.json')+'"'):'browser storage (this browser only)'}</b>. ${FSA?'':'Your browser does not support direct file saving — use Export/Import for backups.'}</div>
@@ -963,7 +1053,7 @@ function renderSettings(){
   document.getElementById('d_import').onclick=()=>document.getElementById('fileInput').click();
   document.getElementById('d_reset').onclick=()=>openConfirm('Erase ALL data and start from an empty app (no products, platforms, inventory, orders or expenses)? This cannot be undone — export a backup first.',()=>{state=migrate(deepClone(SEED));save();toast('Reset to empty');render();});
   document.getElementById('b_now').onclick=async()=>{const ok=await makeBackup();toast(ok?'Backup saved':'Backup not available here');loadBackupList();};
-  loadBackupList();
+  loadBackupList();if(HA_BUILD)loadEmagPanel();
 }
 function geniusModal(i){
   const b=(i!=null)?state.geniusBands[i]:{min:0,max:0,commission:0,tva:21,totalTax:0};
@@ -1041,7 +1131,7 @@ window.setView=setView;window.closeModal=closeModal;
 
 const _bv=document.getElementById('brandVer');if(_bv){_bv.textContent='v'+APP_VERSION;_bv.onclick=showChangelog;}
 document.title='Atelier (HA) v'+APP_VERSION;
-(async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();})();
+(async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();if(HA_BUILD){setInterval(haPoll,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)haPoll();});}})();
 </script>
 </body>
 </html>

@@ -1,0 +1,455 @@
+"""Tests for the eMAG sync and the revision-checked server. Run from the repo root:
+
+    python -m unittest discover -s atelier/tests -v
+
+No network: eMAG and Home Assistant are faked.
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import emag_sync  # noqa: E402
+
+NOW = 1764770000.0  # fixed clock
+
+
+class FakeClient:
+    def __init__(self):
+        self.orders = []
+        self.rmas = []
+        self.awbs = {}
+        self.calls = []
+        self.fail = None
+
+    def read_all(self, path, filters=None, **kw):
+        self.calls.append((path, filters))
+        if self.fail:
+            raise emag_sync.EmagError(self.fail)
+        if path == "/order/read":
+            return json.loads(json.dumps(self.orders))
+        if path == "/rma/read":
+            return json.loads(json.dumps(self.rmas))
+        return []
+
+    def call(self, path, payload=None, method="POST"):
+        self.calls.append((path, payload))
+        if path == "/awb/read":
+            return self.awbs.get(json.dumps(payload, sort_keys=True), [])
+        return []
+
+
+class FakeNotifier:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, title, message, tag=None):
+        self.sent.append((title, message, tag))
+
+    def titles(self):
+        return [t for t, _, _ in self.sent]
+
+
+class MemStore:
+    def __init__(self, data):
+        self.data = data
+        self.writes = 0
+
+    def read(self):
+        return self.data
+
+    def mutate(self, fn):
+        if not isinstance(self.data, dict):
+            return False
+        if fn(self.data):
+            self.data["_rev"] = int(self.data.get("_rev") or 0) + 1
+            self.writes += 1
+            return True
+        return False
+
+
+def atelier_data():
+    return {
+        "settings": {"lowStockThreshold": 5},
+        "platforms": [{"name": "Emag 21", "cut": 21}, {"name": "OLX", "cut": 0}],
+        "products": [
+            {"code": "LAMP1", "name": "Moon lamp", "tiers": {"Emag": "Emag 21"},
+             "materials": [{"invId": "tl", "qty": 2}]},
+            {"code": "VASE", "name": "Spiral vase", "emagPartNumber": "SV-01", "materials": []},
+        ],
+        "inventory": [{"id": "tl", "name": "Tea light", "qty": 7, "price": 1}],
+        "orders": [],
+    }
+
+
+def emag_order(oid, status=1, products=None, **extra):
+    o = {
+        "id": oid, "status": status, "type": 3, "payment_mode_id": 1, "date": "2026-12-03 10:15:00",
+        "customer": {"name": "Ion Popescu", "shipping_city": "Cluj-Napoca", "shipping_contact": "Ion Popescu"},
+        "products": products if products is not None else [
+            {"id": 1, "product_id": 11, "ext_part_number": "LAMP1", "part_number": "LAMP1", "status": 1,
+             "quantity": 2, "sale_price": 50.0, "vat": "0.21", "name": "Lampa luna"},
+        ],
+    }
+    o.update(extra)
+    return o
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.client = FakeClient()
+        self.store = MemStore(atelier_data())
+        self.notes = FakeNotifier()
+        self.clock = [NOW]
+        self.opts = {"poll_minutes": 5}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make(self):
+        return emag_sync.Sync(self.client, self.store, self.notes, self.opts,
+                              os.path.join(self.tmp, "state.json"), clock=lambda: self.clock[0])
+
+    def run_cycle(self, sync):
+        self.assertTrue(sync.run_once(), sync.state.get("last_error"))
+        self.clock[0] += 300
+
+    def test_first_run_records_baseline_without_importing(self):
+        self.client.orders = [emag_order(100), emag_order(101, status=4)]
+        s = self.make()
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"], [])
+        self.assertEqual(set(s.state["orders"]), {"100", "101"})
+        self.assertEqual(self.notes.titles(), ["eMAG sync connected"])
+        # the filter is sent as a top-level key, not wrapped in data
+        path, filters = self.client.calls[0]
+        self.assertEqual(path, "/order/read")
+        self.assertIn("modifiedAfter", filters)
+
+    def test_new_order_is_imported_with_inventory_and_notification(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(200)]
+        self.run_cycle(s)
+        orders = self.store.data["orders"]
+        self.assertEqual(len(orders), 1)
+        o = orders[0]
+        self.assertEqual(o["platform"], "Emag 21")
+        self.assertEqual(o["status"], "Pending")
+        self.assertEqual(o["orderDate"], "2026-12-03")
+        self.assertEqual(o["emag"], {"id": 200, "status": 1})
+        self.assertEqual(o["items"], [{"product": "Moon lamp", "quantity": 2, "itemSellPrice": 60.5,
+                                       "emagKey": "lamp1"}])
+        self.assertIn("eMAG #200", o["notes"])
+        self.assertIn("Cluj-Napoca", o["notes"])
+        # 2 lamps x 2 tea lights: 7 -> 3, crossing the threshold of 5
+        self.assertEqual(self.store.data["inventory"][0]["qty"], 3)
+        titles = self.notes.titles()
+        self.assertIn("New eMAG order #200", titles)
+        self.assertIn("Low stock: Tea light", titles)
+        new = [m for t, m, _ in self.notes.sent if t == "New eMAG order #200"][0]
+        self.assertIn("2x Moon lamp", new)
+        self.assertIn("Total 121.00", new)
+
+    def test_order_seen_twice_is_imported_once(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(201)]
+        self.run_cycle(s)
+        self.run_cycle(s)
+        self.assertEqual(len(self.store.data["orders"]), 1)
+        self.assertEqual(self.notes.titles().count("New eMAG order #201"), 1)
+
+    def test_match_by_emag_part_number_and_unlinked_products(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(202, products=[
+            {"product_id": 12, "ext_part_number": "SV-01", "status": 1, "quantity": 1, "sale_price": 40,
+             "vat": 0, "name": "Vaza"},
+            {"product_id": 13, "ext_part_number": "XYZ 9", "status": 1, "quantity": 1, "sale_price": 10,
+             "name": "Mystery item"},
+            {"product_id": 14, "ext_part_number": "GONE", "status": 0, "quantity": 1, "sale_price": 10,
+             "name": "Removed line"},
+        ])]
+        self.run_cycle(s)
+        items = self.store.data["orders"][0]["items"]
+        self.assertEqual([i["product"] for i in items], ["Spiral vase", "Mystery item"])
+        self.assertEqual(items[1]["emagKey"], "xyz9")
+        st = s.status(self.store.data)
+        self.assertEqual([u["key"] for u in st["unlinked"]], ["xyz9"])
+        # once a product carries that eMAG part number it disappears from the list
+        self.store.data["products"][0]["emagPartNumber"] = "XYZ 9"
+        self.assertEqual(s.status(self.store.data)["unlinked"], [])
+
+    def test_status_changes_follow_emag_and_never_go_backwards(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(300)]
+        self.run_cycle(s)
+        self.client.orders = [emag_order(300, status=2)]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["status"], "In Progress")
+        # user marks it Delivered by hand; eMAG then says Finalized (-> Shipped): keep Delivered
+        self.store.data["orders"][0]["status"] = "Delivered"
+        self.client.orders = [emag_order(300, status=4)]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["status"], "Delivered")
+        self.assertIn("eMAG order finalized", self.notes.titles())
+
+    def test_cancellation_notifies_and_marks_cancelled(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(301, payment_mode_id=3)]
+        self.run_cycle(s)
+        self.client.orders = [emag_order(301, status=0, payment_mode_id=3, reason_cancellation=2)]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["status"], "Cancelled")
+        msg = [m for t, m, _ in self.notes.sent if t == "eMAG order cancelled"][0]
+        self.assertIn("cancelled by the customer", msg)
+        self.assertIn("refunds the customer", msg)
+
+    def test_order_already_cancelled_when_first_seen_is_not_imported(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(302, status=0)]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"], [])
+
+    def test_auto_acknowledge(self):
+        self.opts["auto_acknowledge"] = True
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(303)]
+        self.run_cycle(s)
+        self.run_cycle(s)
+        acks = [c for c in self.client.calls if c[0].startswith("/order/acknowledge/")]
+        self.assertEqual(acks, [("/order/acknowledge/303", None)])
+
+    def test_awb_delivery_updates_status(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(400)]
+        self.run_cycle(s)
+        self.client.orders = [emag_order(400, status=4, awb=[{"emag_id": 9001, "awb_number": "X1"}])]
+        ref = json.dumps({"emag_id": 9001}, sort_keys=True)
+        self.client.awbs[ref] = [{"status": [{"code": 2, "name": "In tranzit"}],
+                                  "courier": [{"courier_name": "Sameday"}]}]
+        self.run_cycle(s)
+        self.assertIn("eMAG shipping update", self.notes.titles())
+        self.client.awbs[ref] = [{"status": [{"code": 5, "name": "Livrat"}]}]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["status"], "Delivered")
+        self.assertIn("eMAG order delivered", self.notes.titles())
+        n_calls = len(self.client.calls)
+        self.run_cycle(s)  # delivered orders are no longer polled
+        self.assertFalse([c for c in self.client.calls[n_calls:] if c[0] == "/awb/read"])
+
+    def test_not_delivered_text_is_not_delivered(self):
+        self.assertFalse(emag_sync.DELIVERED_RE.search("Nelivrat - destinatar absent"))
+        self.assertTrue(emag_sync.DELIVERED_RE.search("Livrat"))
+        self.assertTrue(emag_sync.DELIVERED_RE.search("Colet livrat la destinatar"))
+
+    def test_returns_and_refunds(self):
+        s = self.make()
+        self.client.rmas = [{"emag_id": 1, "order_id": 999, "request_status": 7, "return_type": 3}]
+        self.run_cycle(s)  # baseline: old return, no notification
+        self.client.orders = [emag_order(500)]
+        self.run_cycle(s)
+        rma = {"emag_id": 2, "order_id": 500, "request_status": 2, "return_type": 3,
+               "observations": "Nu se potriveste",
+               "products": [{"quantity": 1, "product_name": "Lampa luna", "refund_value": "60.50"}]}
+        self.client.rmas = [rma]
+        self.run_cycle(s)
+        self.assertIn("New eMAG return request", self.notes.titles())
+        rma["request_status"] = 6
+        self.run_cycle(s)
+        self.assertIn("eMAG return: Received", self.notes.titles())
+        rma["request_status"] = 7
+        self.run_cycle(s)
+        msg = [m for t, m, _ in self.notes.sent if t == "eMAG refund finalized"][0]
+        self.assertIn("60.50 refunded", msg)
+        self.assertEqual(self.store.data["orders"][0]["status"], "Returned")
+        self.assertEqual(self.notes.titles().count("New eMAG return request"), 1)
+
+    def test_errors_notify_once_and_recover(self):
+        s = self.make()
+        self.client.fail = "eMAG refused the login (HTTP 401)."
+        self.assertFalse(s.run_once())
+        self.assertFalse(s.run_once())
+        self.assertEqual(self.notes.titles(), ["eMAG sync problem"])
+        self.assertFalse(s.state.get("initialized"))
+        self.client.fail = None
+        self.assertTrue(s.run_once())
+        self.assertIn("eMAG sync working again", self.notes.titles())
+        self.assertIsNone(s.state["last_error"])
+
+    def test_state_survives_restart(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(600)]
+        self.run_cycle(s)
+        s2 = self.make()
+        self.run_cycle(s2)
+        self.assertEqual(len(self.store.data["orders"]), 1)
+        self.assertNotIn("eMAG sync connected", self.notes.titles()[1:])
+
+    def test_no_atelier_data_yet(self):
+        self.store = MemStore(None)
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(700)]
+        self.run_cycle(s)
+        msg = [m for t, m, _ in self.notes.sent if t == "New eMAG order #700"][0]
+        self.assertIn("Not added to Atelier", msg)
+
+
+class ClientTests(unittest.TestCase):
+    def _client(self, responses):
+        seen = []
+
+        class Resp:
+            def __init__(self, body):
+                self.body = body
+
+            def read(self):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            seen.append(req)
+            r = responses.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return Resp(json.dumps(r).encode())
+
+        return emag_sync.EmagClient("user", "pw", "ro", urlopen=fake_urlopen, min_interval=0), seen
+
+    def test_pagination_and_auth_header(self):
+        page1 = {"isError": False, "results": [{"id": i} for i in range(100)]}
+        page2 = {"isError": False, "results": [{"id": 100}]}
+        c, seen = self._client([page1, page2])
+        res = c.read_all("/order/read", {"status": 1})
+        self.assertEqual(len(res), 101)
+        self.assertEqual(seen[0].full_url, "https://marketplace-api.emag.ro/api-3/order/read")
+        self.assertTrue(seen[0].headers["Authorization"].startswith("Basic "))
+        body = json.loads(seen[1].data)
+        self.assertEqual(body, {"status": 1, "currentPage": 2, "itemsPerPage": 100})
+
+    def test_is_error_raises(self):
+        c, _ = self._client([{"isError": True, "messages": ["Invalid vendor ip"]}])
+        with self.assertRaises(emag_sync.EmagError) as cm:
+            c.call("/order/read", {})
+        self.assertIn("Invalid vendor ip", str(cm.exception))
+
+    def test_http_401_is_explained(self):
+        err = urllib.error.HTTPError("u", 401, "Unauthorized", {}, None)
+        err.read = lambda *a: b""
+        c, _ = self._client([err])
+        with self.assertRaises(emag_sync.EmagError) as cm:
+            c.call("/order/read", {})
+        self.assertIn("whitelisted", str(cm.exception))
+
+
+class NotifierTests(unittest.TestCase):
+    def test_uses_notify_service_or_persistent_notification(self):
+        reqs = []
+
+        class Resp:
+            def read(self):
+                return b"[]"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake(req, timeout=None):
+            reqs.append(req)
+            return Resp()
+
+        emag_sync.Notifier("notify.mobile_app_s22", token="T", urlopen=fake).send("T1", "M1", "tag1")
+        emag_sync.Notifier("", token="T", urlopen=fake).send("T2", "M2", "tag2")
+        self.assertEqual(reqs[0].full_url, "http://supervisor/core/api/services/notify/mobile_app_s22")
+        self.assertEqual(json.loads(reqs[0].data)["data"]["tag"], "tag1")
+        self.assertEqual(reqs[1].full_url,
+                         "http://supervisor/core/api/services/persistent_notification/create")
+        self.assertEqual(reqs[0].headers["Authorization"], "Bearer T")
+
+
+class ServerTests(unittest.TestCase):
+    """Starts server.py's handler on a free port against a temp data dir."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        index = os.path.join(cls.tmp, "index.html")
+        with open(index, "w") as f:
+            f.write("<html>app</html>")
+        os.environ["ATELIER_DATA_DIR"] = cls.tmp
+        os.environ["ATELIER_INDEX"] = index
+        import importlib
+        import server
+        cls.server = importlib.reload(server)
+        from http.server import ThreadingHTTPServer
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), cls.server.Handler)
+        cls.base = "http://127.0.0.1:%d/api/hassio_ingress/tok" % cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def req(self, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        r = urllib.request.Request(self.base + path, data=data, method="POST" if data else "GET",
+                                   headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(r) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_revision_flow(self):
+        code, body = self.req("/data")
+        self.assertEqual((code, body), (200, b"null"))
+        self.assertEqual(json.loads(self.req("/data/rev")[1]), {"rev": 0})
+        code, body = self.req("/data", {"orders": [], "_rev": 0})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["rev"], 1)
+        # the eMAG sync writes through the store
+        self.assertTrue(self.server.STORE.mutate(lambda d: d["orders"].append({"id": "e1"}) or True))
+        self.assertEqual(json.loads(self.req("/data/rev")[1]), {"rev": 2})
+        # a tab still on rev 1 is refused and gets the current data back
+        code, body = self.req("/data", {"orders": [{"id": "t1"}], "_rev": 1})
+        self.assertEqual(code, 409)
+        self.assertEqual(json.loads(body)["orders"], [{"id": "e1"}])
+        code, body = self.req("/data", {"orders": [{"id": "e1"}, {"id": "t1"}], "_rev": 2})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(json.loads(self.req("/data")[1])["orders"]), 2)
+        self.assertTrue(os.listdir(os.path.join(self.tmp, "backups")))
+
+    def test_emag_status_when_not_configured_and_index(self):
+        code, body = self.req("/emag/status")
+        self.assertEqual(json.loads(body), {"configured": False})
+        code, body = self.req("/")
+        self.assertEqual(body, b"<html>app</html>")
+        self.assertEqual(self.req("/data", [1, 2])[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

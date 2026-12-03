@@ -1,5 +1,5 @@
 name: Atelier
-version: "1.4.2"
+version: "1.5.0"
 slug: atelier
 description: Atelier — side-business tracker, with data stored on your Home Assistant
 url: https://github.com/randomdad156/ha-addons
@@ -12,3 +12,18 @@ ingress_port: 8099
 panel_icon: mdi:chart-line
 panel_title: Atelier
 init: false
+homeassistant_api: true
+options:
+  emag_username: ""
+  emag_password: ""
+  emag_country: ro
+  poll_minutes: 5
+  notify_service: ""
+  auto_acknowledge: false
+schema:
+  emag_username: str?
+  emag_password: password?
+  emag_country: list(ro|bg|hu)
+  poll_minutes: int(2,60)
+  notify_service: str?
+  auto_acknowledge: bool

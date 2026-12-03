@@ -2,24 +2,53 @@
 """Tiny web server for the Atelier Home Assistant add-on.
 Serves the single-page app and stores its data in /data/atelier-data.json
 (persisted by Home Assistant across restarts/updates), with 14 daily backups.
-Reached only through Home Assistant ingress (authenticated)."""
-import json, os, time, threading
+Reached only through Home Assistant ingress (authenticated).
+
+Saves are revision-checked: the data carries a `_rev` counter, and a POST whose
+`_rev` is not the current one gets 409 + the current data, so the app can merge
+instead of overwriting changes made elsewhere (another tab, or the eMAG sync).
+
+Routes (any ingress prefix):
+  GET  .../data         current data (or null)
+  POST .../data         save (409 + current data on a stale _rev)
+  GET  .../data/rev     {"rev": n} - cheap change check for the app
+  GET  .../emag/status  eMAG sync status for the Settings panel
+  POST .../emag/sync    run the eMAG sync now
+"""
+import json, os, sys, time, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-DATA_DIR = "/data"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import emag_sync  # noqa: E402
+
+DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
 BACKUP_DIR = os.path.join(DATA_DIR, "backups")
-INDEX = "/app/www/index.html"
-PORT = 8099
+INDEX = os.environ.get("ATELIER_INDEX", "/app/www/index.html")
+PORT = int(os.environ.get("ATELIER_PORT", "8099"))
 MAX_BACKUPS = 14
-_lock = threading.Lock()
+_lock = threading.RLock()
 
 
-def read_data():
+def read_raw():
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "rb") as f:
             return f.read()
     return b"null"
+
+
+def read_json():
+    try:
+        return json.loads(read_raw())
+    except Exception:
+        return None
+
+
+def rev_of(d):
+    try:
+        return int(d.get("_rev") or 0) if isinstance(d, dict) else 0
+    except (TypeError, ValueError):
+        return 0
 
 
 def write_data(body):
@@ -42,44 +71,86 @@ def write_data(body):
             pass
 
 
+def save_from_client(body):
+    """Returns (http_status, response_bytes)."""
+    try:
+        d = json.loads(body)
+    except Exception:
+        return 400, b"invalid json"
+    if not isinstance(d, dict):
+        return 400, b"data must be an object"
+    with _lock:
+        cur = read_json()
+        cur_rev = rev_of(cur)
+        if rev_of(d) != cur_rev:
+            return 409, json.dumps(cur if isinstance(cur, dict) else {"_rev": cur_rev}).encode()
+        d["_rev"] = cur_rev + 1
+        write_data(json.dumps(d).encode())
+        return 200, json.dumps({"ok": True, "rev": d["_rev"]}).encode()
+
+
+class Store:
+    """Server-side read-modify-write of the Atelier data, used by the eMAG sync."""
+
+    def read(self):
+        with _lock:
+            return read_json()
+
+    def mutate(self, fn):
+        with _lock:
+            d = read_json()
+            if not isinstance(d, dict):
+                return False  # Atelier not set up yet - nothing to write into
+            if not fn(d):
+                return False
+            d["_rev"] = rev_of(d) + 1
+            write_data(json.dumps(d).encode())
+            return True
+
+
+STORE = Store()
+SYNC = None
+
+
 class Handler(BaseHTTPRequestHandler):
-    def _is_data(self):
-        return self.path.split("?", 1)[0].rstrip("/").endswith("/data")
+    def _route(self):
+        return self.path.split("?", 1)[0].rstrip("/")
+
+    def _send(self, code, body, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_GET(self):
-        if self._is_data():
-            body = read_data()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+        p = self._route()
+        if p.endswith("/data/rev"):
+            self._send(200, json.dumps({"rev": rev_of(STORE.read())}).encode())
+            return
+        if p.endswith("/data"):
+            self._send(200, read_raw())
+            return
+        if p.endswith("/emag/status"):
+            st = SYNC.status(STORE.read()) if SYNC else {"configured": False}
+            self._send(200, json.dumps(st).encode())
             return
         with open(INDEX, "rb") as f:
             data = f.read()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        self._send(200, data, "text/html; charset=utf-8")
 
     def do_POST(self):
-        if self._is_data():
+        p = self._route()
+        if p.endswith("/data"):
             length = int(self.headers.get("Content-Length", "0"))
-            body = self.rfile.read(length)
-            try:
-                json.loads(body)
-            except Exception:
-                self.send_response(400)
-                self.end_headers()
-                self.wfile.write(b"invalid json")
-                return
-            write_data(body)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b'{"ok":true}')
+            code, body = save_from_client(self.rfile.read(length))
+            self._send(code, body)
+            return
+        if p.endswith("/emag/sync"):
+            if SYNC:
+                SYNC.trigger()
+            self._send(200, json.dumps({"ok": bool(SYNC)}).encode())
             return
         self.send_response(404)
         self.end_headers()
@@ -90,5 +161,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
+    SYNC = emag_sync.start(STORE, DATA_DIR)
     print("Atelier add-on listening on :%d" % PORT, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

@@ -1,0 +1,54 @@
+# Atelier
+
+Side-business tracker: orders, products and pricing, inventory, expenses. Open it from
+the **Atelier** entry in the Home Assistant sidebar. All data lives on your Home Assistant
+(`/data/atelier-data.json`, with 14 daily backups). Do not uninstall the app: that deletes
+its data.
+
+## eMAG sync
+
+Atelier can watch your eMAG Marketplace account. Every few minutes it:
+
+- adds new eMAG orders to Atelier, lowering inventory just like an order you enter by hand;
+- keeps each imported order's status in step with eMAG (it never moves an order backwards,
+  so an order you marked Delivered stays Delivered);
+- sends a Home Assistant notification for new orders, cancellations, shipping updates,
+  new return requests, return status changes, finalized refunds and low inventory.
+
+### Setup
+
+1. **API user.** In the eMAG Marketplace seller portal, make sure your user has API rights.
+2. **IP whitelist.** eMAG only accepts API calls from whitelisted IP addresses. Send eMAG
+   your home internet's public IP (search "what is my IP" from a device at home). If your
+   provider changes that IP from time to time, the sync stops when it changes; you will get
+   an "eMAG sync problem" notification.
+3. **Configuration tab** of this app:
+   - `emag_username` / `emag_password`: your eMAG API login.
+   - `emag_country`: `ro`, `bg` or `hu`.
+   - `notify_service`: your phone's notify service, e.g. `mobile_app_galaxy_s22_ultra`
+     (Developer tools > Actions, search "notify."). Leave it empty to get the alerts as
+     Home Assistant notifications instead.
+   - `poll_minutes`: how often to check (2-60, default 5).
+   - `auto_acknowledge`: confirm new orders on eMAG automatically (moves them to
+     "In progress"). Off by default.
+4. **Restart** the app.
+5. In Atelier open **Settings > eMAG sync** to see the status.
+
+The first check only records the orders already on eMAG; it does not import them, so
+nothing you already entered by hand is duplicated. Every order after that is imported.
+
+### Linking products
+
+An eMAG order line is matched to an Atelier product when the eMAG part number (your
+product code on eMAG) equals the product's **eMAG part number** field, or its **product
+code**. Unmatched lines are imported under their eMAG name and listed in
+**Settings > eMAG sync**, where you can link them; linking also fixes the orders already
+imported.
+
+### Known limits
+
+- Shipping updates come from eMAG's AWB records. eMAG's order data does not document
+  AWB numbers, so updates appear only for AWBs that eMAG reports on the order (and for
+  AWBs created through the API, coming in a later version). The add-on log shows which
+  order fields eMAG sends ("order fields seen").
+- Invoices, AWB creation and label printing are not part of this version.
