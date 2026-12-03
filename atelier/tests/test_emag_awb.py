@@ -157,6 +157,14 @@ class AwbTests(unittest.TestCase):
         self.assertIn("Printer not found", res["print_error"])
         self.assertIn("awb", self.store.data["orders"][0]["emag"])
 
+    def test_finalized_order_cannot_get_a_second_label(self):
+        self.client.order["status"] = 4
+        p = self.labels.preview(777)
+        self.assertTrue(any("already finalized" in x for x in p["problems"]))
+        with self.assertRaises(emag_sync.EmagError):
+            self.labels.create(777, 1, 1, 127)
+        self.assertFalse([c for c in self.client.calls if c[0] == "/awb/save"])
+
     def test_problems_block_creation(self):
         self.store.data["settings"]["shipping"] = {}
         with self.assertRaises(emag_sync.EmagError):

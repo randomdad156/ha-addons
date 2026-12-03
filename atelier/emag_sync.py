@@ -55,6 +55,8 @@ FIRST_RUN_LOOKBACK_S = 3 * 86400
 RMA_LOOKBACK_S = 60 * 86400
 AWB_TRACK_DAYS = 30
 KEEP_ORDERS_DAYS = 120
+LINK_BUDGET = 15                # eMAG order reads per cycle for orders linked by hand / COD checks
+COD_RECHECK_S = 3600            # how often to re-read a shipped cash-on-delivery order
 
 
 def log(msg):
@@ -322,6 +324,20 @@ def awb_refs(order):
     return out
 
 
+def is_cashed(v):
+    """eMAG's cashed_cod: has the courier collected the cash-on-delivery amount?
+    Accepts numbers, numeric strings, booleans and dates; zero/empty/0000-00-00 mean no."""
+    if v in (None, "", False):
+        return False
+    if isinstance(v, bool):
+        return v
+    try:
+        return float(v) > 0
+    except (TypeError, ValueError):
+        t = str(v).strip()
+        return bool(t) and not t.startswith("0000-00-00") and t.lower() not in ("no", "false", "null")
+
+
 def awb_status_text(result):
     st = result.get("status")
     if isinstance(st, list) and st:
@@ -386,6 +402,7 @@ class Sync:
             st["last_run"] = now
             try:
                 self._sync_orders(now, first)
+                self._sync_linked(now)
                 self._sync_awbs(now)
                 self._sync_rmas(now, first)
             except EmagError as e:
@@ -454,6 +471,8 @@ class Sync:
         if rec is None:
             rec = {"status": status, "seen": now, "linked": False}
             recs[oid] = rec
+            if o.get("payment_mode_id") == 1:
+                rec["cod"] = True
             if refs:
                 rec["awb"] = refs
             if first or status == 0:
@@ -470,10 +489,13 @@ class Sync:
                 rec.setdefault("awb", [])
                 if r not in rec["awb"]:
                     rec["awb"].append(r)
+            if o.get("payment_mode_id") == 1:
+                rec["cod"] = True
             old = rec.get("status")
             if old != status:
                 rec["status"] = status
                 self._on_status_change(o, oid, old, status)
+            self._check_cod(o, oid, rec)
         if status == 1 and self.opts.get("auto_acknowledge") and not rec.get("ack_tried"):
             rec["ack_tried"] = True
             try:
@@ -602,7 +624,7 @@ class Sync:
                 if emag_status is not None and em.get("status") != emag_status:
                     em["status"] = emag_status
                     changed = True
-                ns = advance_status(x.get("status"), new_status)
+                ns = advance_status(x.get("status"), new_status) if new_status else x.get("status")
                 if ns != x.get("status"):
                     x["status"] = ns
                     changed = True
@@ -638,6 +660,101 @@ class Sync:
         if not result.get("imported"):
             msg += "\n(Not added to Atelier.)"
         self._notify("New eMAG order #%s" % oid, msg, "emag-order-%s" % oid)
+
+    # ---------- orders linked by hand / imported one at a time ----------
+    def _read_order(self, oid):
+        res = self.client.call("/order/read", {"id": int(oid)}) or []
+        if isinstance(res, dict):
+            res = [res]
+        return res[0] if res else None
+
+    def _check_cod(self, o, oid, rec):
+        """A finalized cash-on-delivery order whose cash eMAG reports as collected was delivered."""
+        if rec.get("delivered") or o.get("payment_mode_id") != 1:
+            return
+        try:
+            status = int(o.get("status"))
+        except (TypeError, ValueError):
+            return
+        if status != 4 or not is_cashed(o.get("cashed_cod")):
+            return
+        rec["delivered"] = True
+        if self.store.mutate(lambda d: self._set_order_status(d, oid, "Delivered")):
+            self._notify("eMAG order delivered",
+                         "Order #%s: the courier collected the cash on delivery, so it was delivered." % oid,
+                         "emag-awb-" + str(oid))
+
+    def _sync_linked(self, now):
+        """Atelier orders linked to an eMAG order by hand get their status right away (they carry no
+        eMAG status yet); shipped cash-on-delivery orders without an Atelier AWB are re-read hourly
+        to catch the delivery (eMAG only tracks AWBs created through the API)."""
+        d = self.store.read() or {}
+        new_links, cod_watch = [], []
+        for x in d.get("orders") or []:
+            em = x.get("emag") or {}
+            if not em.get("id") or not self._mine(em):
+                continue
+            oid = str(em["id"])
+            if em.get("status") is None:
+                new_links.append(oid)
+                continue
+            rec = self.state["orders"].get(oid)
+            if (rec and rec.get("cod") and rec.get("status") == 4 and not rec.get("delivered")
+                    and not rec.get("awb") and not em.get("awb") and x.get("status") != "Delivered"
+                    and now - rec.get("seen", now) <= AWB_TRACK_DAYS * 86400
+                    and now - rec.get("cod_checked", 0) >= COD_RECHECK_S):
+                cod_watch.append(oid)
+        budget = LINK_BUDGET
+        for oid in new_links + cod_watch:
+            if budget <= 0:
+                break
+            budget -= 1
+            o = self._read_order(oid)
+            if not o:
+                if oid in new_links:
+                    self.store.mutate(lambda dd, i=oid: self._set_order_status(dd, i, None, -1))
+                    self._notify("eMAG order #%s not found" % oid,
+                                 "An Atelier order is linked to eMAG order #%s, but this eMAG account has no "
+                                 "such order. Check the number (and country) in the order editor." % oid,
+                                 "emag-link-" + oid)
+                continue
+            self._apply_link(o, now)
+
+    def _apply_link(self, o, now):
+        oid = str(o["id"])
+        try:
+            status = int(o.get("status"))
+        except (TypeError, ValueError):
+            status = -1
+        rec = self.state["orders"].setdefault(oid, {"status": status, "seen": now})
+        rec["linked"] = True
+        rec["status"] = status
+        rec["cod_checked"] = now
+        if o.get("payment_mode_id") == 1:
+            rec["cod"] = True
+        for r in awb_refs(o):
+            rec.setdefault("awb", [])
+            if r not in rec["awb"]:
+                rec["awb"].append(r)
+        self.store.mutate(lambda d: self._set_order_status(d, oid, TO_ATELIER.get(status), status))
+        self._check_cod(o, oid, rec)
+
+    def import_one(self, order_id):
+        """Add one existing eMAG order to Atelier (with inventory decrement), e.g. orders that were
+        already on eMAG before the sync started."""
+        with self._run_lock:
+            o = self._read_order(order_id)
+            if not o:
+                raise EmagError("%s has no order #%s on this account." % (self.label, order_id))
+            result = {}
+            self.store.mutate(lambda d: self._import_order(d, o, result))
+            if not result.get("imported"):
+                raise EmagError("%s order #%s is already in Atelier (or has no products left)." %
+                                (self.label, order_id))
+            self._apply_link(o, self.clock())
+            self._save_state()
+            return {"ok": True, "order_id": int(o["id"]), "items": result.get("items"),
+                    "unlinked": result.get("unlinked"), "status": TO_ATELIER.get(int(o.get("status", 1)))}
 
     # ---------- shipping (AWB) ----------
     def _sync_awbs(self, now):

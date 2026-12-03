@@ -41,6 +41,9 @@ class FakeClient:
 
     def call(self, path, payload=None, method="POST"):
         self.calls.append((path, payload))
+        if path == "/order/read":
+            pool = self.lookup if getattr(self, "lookup", None) is not None else self.orders
+            return [json.loads(json.dumps(o)) for o in pool if str(o["id"]) == str((payload or {}).get("id"))]
         if path == "/awb/read":
             return self.awbs.get(json.dumps(payload, sort_keys=True), [])
         return []
@@ -560,6 +563,106 @@ class CountryTests(unittest.TestCase):
         self.assertEqual(emag_sync.countries_from({"emag_countries": "ro, bg"}), ["ro", "bg"])
         self.assertTrue(emag_sync.state_file("/d", "ro").endswith("emag-state.json"))
         self.assertTrue(emag_sync.state_file("/d", "hu").endswith("emag-state-hu.json"))
+
+
+class LinkTests(unittest.TestCase):
+    """Orders that were on eMAG before the sync: linked by hand or imported one at a time."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.client = FakeClient()
+        self.store = MemStore(atelier_data())
+        self.notes = FakeNotifier()
+        self.clock = [NOW]
+        self.sync = emag_sync.Sync(self.client, self.store, self.notes, {"poll_minutes": 5},
+                                   os.path.join(self.tmp, "state.json"), clock=lambda: self.clock[0])
+        self.shipped = emag_order(900, status=4, cashed_cod=0)
+        self.client.orders = [self.shipped]
+        self.assertTrue(self.sync.run_once())   # baseline: order 900 remembered, not imported
+        self.clock[0] += 300
+        self.notes.sent.clear()
+        self.client.orders = []                  # not modified any more
+        self.client.lookup = [self.shipped]      # but still readable by id
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def cycle(self, advance=300):
+        self.assertTrue(self.sync.run_once(), self.sync.state.get("last_error"))
+        self.clock[0] += advance
+
+    def manual(self, oid, status="Shipped", country=None):
+        em = {"id": oid}
+        if country:
+            em["country"] = country
+        self.store.data["orders"].append({"id": "m%s" % oid, "status": status, "items": [], "emag": em})
+        return self.store.data["orders"][-1]
+
+    def test_link_gets_status_then_cash_collected_means_delivered(self):
+        o = self.manual(900, status="In Progress")
+        self.cycle()
+        self.assertEqual(o["emag"]["status"], 4)
+        self.assertEqual(o["status"], "Shipped")
+        self.assertEqual(self.notes.sent, [])
+        # still not cashed: re-read only once an hour
+        reads = lambda: len([c for c in self.client.calls if c[0] == "/order/read" and c[1] == {"id": 900}])
+        n = reads()
+        self.cycle()
+        self.assertEqual(reads(), n)
+        self.shipped["cashed_cod"] = "126.99"
+        self.clock[0] += 3600
+        self.cycle()
+        self.assertEqual(o["status"], "Delivered")
+        self.assertEqual(self.notes.titles(), ["eMAG order delivered"])
+        n = reads()
+        self.clock[0] += 7200
+        self.cycle()
+        self.assertEqual(reads(), n)  # delivered: no more checks
+
+    def test_status_change_on_a_linked_order_follows_and_notifies(self):
+        o = self.manual(900)
+        self.cycle()
+        self.client.orders = [dict(self.shipped, status=5)]
+        self.cycle()
+        self.assertEqual(o["status"], "Returned")
+        self.assertIn("eMAG order returned", self.notes.titles())
+
+    def test_wrong_number_or_country_is_reported_once(self):
+        o = self.manual(12345)
+        self.cycle()
+        self.cycle()
+        self.assertEqual(self.notes.titles(), ["eMAG order #12345 not found"])
+        self.assertEqual(o["emag"]["status"], -1)
+        bg = self.manual(900, country="bg")   # a BG link is not this (RO) sync's business
+        self.cycle()
+        self.assertNotIn("status", bg["emag"])
+
+    def test_import_one(self):
+        res = self.sync.import_one(900)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["status"], "Shipped")
+        o = self.store.data["orders"][-1]
+        self.assertEqual(o["emag"], {"id": 900, "status": 4, "country": "ro"})
+        self.assertEqual(o["items"][0]["product"], "Moon lamp")
+        self.assertEqual(self.store.data["inventory"][0]["qty"], 3)  # 7 - 2 x 2 tea lights
+        self.assertTrue(self.sync.state["orders"]["900"]["linked"])
+        with self.assertRaises(emag_sync.EmagError):
+            self.sync.import_one(900)
+        with self.assertRaises(emag_sync.EmagError):
+            self.sync.import_one(4242)
+
+    def test_card_orders_are_not_marked_delivered(self):
+        self.shipped["payment_mode_id"] = 3
+        self.shipped["cashed_cod"] = 1
+        o = self.manual(900)
+        self.cycle()
+        self.assertEqual(o["status"], "Shipped")
+
+    def test_is_cashed(self):
+        for v in (1, "126.99", True, "2026-12-01 10:00:00"):
+            self.assertTrue(emag_sync.is_cashed(v), v)
+        for v in (0, "0", "0.00", None, "", False, "0000-00-00 00:00:00"):
+            self.assertFalse(emag_sync.is_cashed(v), v)
 
 
 class RatesTests(unittest.TestCase):

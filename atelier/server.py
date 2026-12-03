@@ -18,6 +18,7 @@ Routes (any ingress prefix):
   POST .../printer/test     print one test label (TSPL text)
   POST .../printer/test-pdf print a sample A6 PDF (PDF -> bitmap path)
   POST .../emag/awb/preview|create|reprint   shipping labels (JSON body {order_id, country, ...})
+  POST .../emag/import                       add one existing eMAG order ({order_id, country})
   POST .../emag/couriers|addresses           eMAG courier accounts / pickup addresses ({country})
 """
 import json, os, sys, time, threading
@@ -133,6 +134,12 @@ def make_labels(sync):
     return emag_awb.Labels(sync, STORE, printer_send, label_printer.pdf_to_label) if sync else None
 
 
+def need_sync(country):
+    if not SYNC:
+        raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
+    return SYNC.get(country)
+
+
 def need_labels():
     if not LABELS:
         raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
@@ -149,6 +156,7 @@ ACTIONS = {
                                                        b.get("cod"), bool(b.get("print", True)),
                                                        b.get("country")),
     "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"]), b.get("country")),
+    "/emag/import": lambda b: need_sync(b.get("country")).import_one(int(b["order_id"])),
     "/emag/couriers": lambda b: {"ok": True, "results": need_labels().client(b.get("country"))
                                  .call("/courier_accounts/read") or []},
     "/emag/addresses": lambda b: {"ok": True, "results": need_labels().client(b.get("country"))

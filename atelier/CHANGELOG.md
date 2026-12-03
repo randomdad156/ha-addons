@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0 (2026-12-04)
+
+- Orders that were already on eMAG before the sync started can now be followed too: link an order you entered by hand with the new eMAG order # field in the order editor, or add an eMAG order to Atelier by its number in Settings > eMAG sync. Linked orders follow eMAG (cancellations, returns, refunds), and shipped cash-on-delivery orders are marked Delivered once eMAG reports the cash as collected.
+- The shipping label button refuses orders eMAG already shows as finalized, so a second courier is never booked by mistake.
+
 ## 1.8.0 (2026-12-03)
 
 - eMAG Bulgaria and Hungary: orders from emag.bg and emag.hu are synced too (choose the countries in the app Configuration, `emag_countries`). Their prices are recorded in RON at the BNR exchange rate, with the original EUR/HUF amount in the order note, and notifications say which country an order is from. Shipping labels for BG/HU orders are created through that country's eMAG, in its currency, with the courier account and pickup address you pick per country in Settings > Shipping labels.

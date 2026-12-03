@@ -102,6 +102,9 @@ def preview(order, shipping, country="ro"):
         problems.append("eMAG did not send the customer's delivery address on this order.")
     if order.get("status") in (0, 5):
         problems.append("This order is cancelled or returned on eMAG.")
+    elif order.get("status") == 4:
+        problems.append("This order is already finalized (shipped) on eMAG, so it already has a label. "
+                        "Creating another would book a second courier.")
     return {
         "order_id": order.get("id"),
         "country": country,

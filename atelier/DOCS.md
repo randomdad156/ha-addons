@@ -47,6 +47,22 @@ original amount. If no rate can be fetched, the price is left at 0 and the note 
 The first check only records the orders already on eMAG; it does not import them, so
 nothing you already entered by hand is duplicated. Every order after that is imported.
 
+### Orders from before the sync
+
+The first check does not import the orders already on eMAG. To follow one of them anyway:
+
+- **Already in Atelier** (entered by hand): open it in **Orders**, fill in **eMAG order #**
+  and the country, and save. Within a minute it takes its status from eMAG.
+- **Not in Atelier yet:** in **Settings > eMAG sync**, type the number under **Add an
+  existing eMAG order** and press **Add**. It is imported with its products and lowers
+  inventory, like a new order.
+
+Linked orders then follow eMAG like imported ones (cancellations, returns, refunds). eMAG
+only reports courier tracking for labels created through its API (from Atelier), not for
+labels made in the eMAG portal; for those, a shipped cash-on-delivery order is marked
+Delivered once eMAG reports the cash as collected (checked hourly for 30 days). Card-paid
+orders with portal labels need marking as Delivered by hand.
+
 ### Linking products
 
 An eMAG order line is matched to an Atelier product when the eMAG part number (your
@@ -78,7 +94,8 @@ the path eMAG labels take (PDF to image): the black square must print black.
    printer. The button then turns into 🏷️ **Reprint**, which never creates a second AWB.
 
 If printing fails, the AWB still exists on eMAG; fix the printer and use Reprint.
-Shipping updates for these AWBs are followed automatically by the eMAG sync.
+Shipping updates for these AWBs are followed automatically by the eMAG sync. The 📦 button
+refuses orders that eMAG already shows as finalized, since they already have a label.
 
 ### Known limits
 

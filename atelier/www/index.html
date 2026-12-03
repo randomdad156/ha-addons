@@ -165,10 +165,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.8.0';
+const APP_VERSION='1.9.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.9.0',date:'2026-12-04',notes:'Orders that were already on eMAG before the sync started can now be followed too: link an order you entered by hand with the new eMAG order # field in the order editor, or add an eMAG order to Atelier by its number in Settings > eMAG sync. Linked orders follow eMAG (cancellations, returns, refunds), and shipped cash-on-delivery orders are marked Delivered once eMAG reports the cash as collected. The label button now refuses orders eMAG already shows as finalized, so a second courier is never booked by mistake.'},
   {v:'1.8.0',date:'2026-12-03',notes:'eMAG Bulgaria and Hungary: orders from emag.bg and emag.hu are synced too (pick the countries in the app Configuration). Their prices are recorded in RON at the BNR exchange rate, with the original EUR/HUF amount kept in the order note; notifications say which country an order is from. Shipping labels for BG/HU orders are created through that country\'s eMAG, in its currency, with the courier account and pickup address you choose per country in Settings > Shipping labels.'},
   {v:'1.7.1',date:'2026-12-03',notes:'Fixed missing text on PDF labels: the app now includes fonts, so labels whose PDF does not embed its fonts (like the test PDF) print their text, not just the lines and barcodes.'},
   {v:'1.7.0',date:'2026-12-03',notes:'eMAG shipping labels: a label button on eMAG orders creates the AWB on eMAG (after you confirm courier, parcels, weight and the cash-on-delivery amount) and prints it on the USB label printer; Reprint prints it again without creating a new one. Set your courier account, pickup address and sender details in Settings > Shipping labels. Settings > Label printer can now also print a test PDF to check eMAG-style labels.'},
@@ -404,7 +405,20 @@ async function loadEmagPanel(){
     <div class="note" style="margin-bottom:10px">Orders imported into Atelier: <b>${st.imported_orders}</b> &middot; eMAG orders being followed: <b>${st.tracked_orders}</b> &middot; open returns: <b>${st.open_returns}</b>${st.initialized?'':' &middot; the first check records your existing orders without importing them'}</div>
     ${st.unlinked&&st.unlinked.length?`<div style="font-weight:600;margin:12px 0 6px">eMAG products not linked to Atelier</div><div class="note" style="margin-bottom:8px">Link each one so future orders use the right product (price stats and inventory). Already imported orders are updated too.</div>
       ${st.unlinked.map((u,i)=>`<div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap;margin-bottom:6px"><div style="flex:1;min-width:0">${escapeHtml(u.name||u.key)} <span class="hint">${escapeHtml(u.part_number||u.key)}</span></div><select data-eml="${i}" style="max-width:45%"><option value="">- Atelier product -</option>${prods.map(p=>`<option value="${escapeHtml(p.code)}">${escapeHtml(p.name)}</option>`).join('')}</select><button class="btn sm" data-emlink="${i}">Link</button></div>`).join('')}`:''}
+    <div style="font-weight:600;margin:14px 0 6px">Add an existing eMAG order</div>
+    <div class="note" style="margin-bottom:8px">For orders that were on eMAG before the sync started and are not in Atelier yet. It is added with its products and lowers inventory, then follows eMAG like any imported order. If you already entered the order by hand, link it instead: open it in Orders and fill in <b>eMAG order #</b>.</div>
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap"><input id="emImpId" inputmode="numeric" placeholder="eMAG order #" style="flex:1;min-width:0"><select id="emImpCountry" style="width:auto">${(st.countries||[{country:'ro'}]).map(c=>`<option value="${c.country}">eMAG ${c.country.toUpperCase()}</option>`).join('')}</select><button class="btn sm" id="emImp">Add</button></div>
+    <div class="note" id="emImpOut" style="margin-top:6px"></div>
     <div class="row" style="margin-top:10px"><button class="btn ghost" id="emagNow">Check eMAG now</button></div>`;
+  const imp=document.getElementById('emImp');if(imp)imp.onclick=async()=>{const out=document.getElementById('emImpOut');const n=parseInt(String(val('emImpId')).replace(/\D/g,''),10);if(!n){out.textContent='Type the eMAG order number.';return;}
+    const c=val('emImpCountry')||'ro';if(state.orders.some(x=>x.emag&&+x.emag.id===n&&emCountry(x.emag)===c)){out.textContent='That order is already in Atelier.';return;}
+    if(haDirty){haFlush&&await haFlush();}
+    imp.disabled=true;out.textContent='Reading the order from eMAG…';
+    try{const j=await haPost('emag/import',{order_id:n,country:c});
+      if(!j.ok){out.textContent=j.error||'Not added.';}
+      else{out.innerHTML='Added eMAG '+c.toUpperCase()+' #'+n+' ('+escapeHtml(j.status||'')+'): '+(j.items||[]).map(i=>escapeHtml(i.quantity+'× '+i.product)).join(', ')+((j.unlinked&&j.unlinked.length)?' &middot; not linked to a product: '+escapeHtml(j.unlinked.join(', ')):'');document.getElementById('emImpId').value='';toast('Added eMAG '+c.toUpperCase()+' #'+n+' to Orders ('+(j.status||'')+')');haPoll();}
+    }catch(e){out.textContent='Could not reach the Atelier service.';}
+    imp.disabled=false;};
   el.querySelectorAll('[data-emlink]').forEach(b=>b.onclick=()=>{const u=st.unlinked[+b.dataset.emlink];const sel=el.querySelector('[data-eml="'+b.dataset.emlink+'"]');const p=state.products.find(x=>x.code===sel.value);if(!p){toast('Pick an Atelier product');return;}emagLink(p,u.key);loadEmagPanel();});
   const now=document.getElementById('emagNow');if(now)now.onclick=async()=>{try{await fetch('emag/sync',{method:'POST'});toast('Checking eMAG…');setTimeout(loadEmagPanel,8000);}catch(e){toast('Could not reach the eMAG sync service');}};
 }
@@ -773,6 +787,8 @@ function orderModal(id){
       <label class="fld">Order date<input type="date" id="f_orderDate" value="${o.orderDate||''}"></label>
       <label class="fld">Status<select id="f_status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></label>
       <label class="fld">Point of contact<input id="f_contact" value="${escapeHtml(o.pointOfContact||'')}"></label>
+      ${HA_BUILD?`<label class="fld">eMAG order # <span style="font-weight:400;color:var(--muted)">(links this order to eMAG)</span><input id="f_emagId" inputmode="numeric" value="${o.emag&&o.emag.id?o.emag.id:''}" placeholder="blank = not an eMAG order" ${o.emag&&o.emag.awb?'disabled':''}></label>
+      <label class="fld">eMAG country<select id="f_emagCountry" ${o.emag&&o.emag.awb?'disabled':''}>${['ro','bg','hu'].map(c=>`<option value="${c}" ${emCountry(o.emag)===c?'selected':''}>eMAG ${c.toUpperCase()}</option>`).join('')}</select></label>`:''}
       <div style="grid-column:1/3"><div style="font-size:12px;font-weight:500;margin-bottom:6px">Items</div>
         <div id="f_items" style="display:flex;flex-direction:column;gap:8px"></div>
         <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" class="btn sm ghost" id="f_addItem">+ Add item</button><span class="note" id="f_ototal"></span></div>
@@ -808,8 +824,18 @@ function orderModal(id){
   rowsHtml();
   document.getElementById('f_save').onclick=()=>{
     const obj={platform:val('f_platform'),orderDate:val('f_orderDate'),status:val('f_status'),pointOfContact:val('f_contact'),notes:val('f_notes'),items:items.map(i=>({product:i.product,quantity:+i.quantity||1,itemSellPrice:+i.itemSellPrice||0}))};
-    if(id){Object.assign(state.orders.find(x=>x.id===id),obj);}else{obj.id=uid();obj.createdAt=Date.now();state.orders.push(obj);obj.items.forEach(it=>{const _pr=productByName(it.product);if(_pr&&_pr.materials&&_pr.materials.length){_pr.materials.forEach(m=>{const _it=invById(m.invId);if(_it)_it.qty=Math.max(0,(+_it.qty||0)-(+m.qty||0)*(+it.quantity||0));});}});}
-    closeModal();save();renderOrders();toast('Order saved');
+    let relinked=false;
+    if(HA_BUILD&&document.getElementById('f_emagId')&&!(o.emag&&o.emag.awb)){
+      const eid=parseInt(String(val('f_emagId')).replace(/\D/g,''),10),ec=val('f_emagCountry')||'ro';
+      if(eid){if(!o.emag||+o.emag.id!==eid||emCountry(o.emag)!==ec){
+          const dup=state.orders.find(x=>x.id!==id&&x.emag&&+x.emag.id===eid&&emCountry(x.emag)===ec);
+          if(dup){toast('eMAG '+ec.toUpperCase()+' #'+eid+' is already linked to another order');return;}
+          obj.emag={id:eid,country:ec};relinked=true;}}
+      else if(o.emag){obj.emag=null;}
+    }
+    if(id){const t=state.orders.find(x=>x.id===id);Object.assign(t,obj);if(t.emag===null)delete t.emag;}else{if(obj.emag===null)delete obj.emag;obj.id=uid();obj.createdAt=Date.now();state.orders.push(obj);obj.items.forEach(it=>{const _pr=productByName(it.product);if(_pr&&_pr.materials&&_pr.materials.length){_pr.materials.forEach(m=>{const _it=invById(m.invId);if(_it)_it.qty=Math.max(0,(+_it.qty||0)-(+m.qty||0)*(+it.quantity||0));});}});}
+    closeModal();save();renderOrders();toast(relinked?'Order saved - linking to eMAG…':'Order saved');
+    if(relinked)setTimeout(()=>{fetch('emag/sync',{method:'POST'}).catch(()=>{});},2500);
   };
 }
 
