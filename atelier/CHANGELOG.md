@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0 (2026-12-03)
+
+- Label printer: plug the USB label printer into the Home Assistant box and use Settings > Label printer in Atelier to check it is connected and print a test label. Printing eMAG shipping labels comes next.
+
 ## 1.5.0 (2026-12-03)
 
 - eMAG sync: new eMAG orders are added to Atelier automatically (with inventory decrement), their status follows eMAG, and Home Assistant notifies you about new orders, cancellations, shipping updates, return requests, refunds and low inventory. Set it up in the app's Configuration tab (see the Documentation tab), and link eMAG products to Atelier products in Settings > eMAG sync or in the product editor.

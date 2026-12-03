@@ -14,12 +14,15 @@ Routes (any ingress prefix):
   GET  .../data/rev     {"rev": n} - cheap change check for the app
   GET  .../emag/status  eMAG sync status for the Settings panel
   POST .../emag/sync    run the eMAG sync now
+  GET  .../printer/status   is the USB label printer there
+  POST .../printer/test     print one test label
 """
 import json, os, sys, time, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emag_sync  # noqa: E402
+import label_printer  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -110,6 +113,17 @@ class Store:
 
 STORE = Store()
 SYNC = None
+PRINTER_DEVICE = os.environ.get("ATELIER_PRINTER", label_printer.DEFAULT_DEVICE)
+_print_lock = threading.Lock()
+
+
+def print_test():
+    with _print_lock:
+        try:
+            n = label_printer.send(label_printer.test_label(), PRINTER_DEVICE)
+            return 200, {"ok": True, "bytes": n}
+        except label_printer.PrinterError as e:
+            return 200, {"ok": False, "error": str(e)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -136,6 +150,9 @@ class Handler(BaseHTTPRequestHandler):
             st = SYNC.status(STORE.read()) if SYNC else {"configured": False}
             self._send(200, json.dumps(st).encode())
             return
+        if p.endswith("/printer/status"):
+            self._send(200, json.dumps(label_printer.status(PRINTER_DEVICE)).encode())
+            return
         with open(INDEX, "rb") as f:
             data = f.read()
         self._send(200, data, "text/html; charset=utf-8")
@@ -152,6 +169,10 @@ class Handler(BaseHTTPRequestHandler):
                 SYNC.trigger()
             self._send(200, json.dumps({"ok": bool(SYNC)}).encode())
             return
+        if p.endswith("/printer/test"):
+            code, res = print_test()
+            self._send(code, json.dumps(res).encode())
+            return
         self.send_response(404)
         self.end_headers()
 
@@ -162,5 +183,9 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
     SYNC = emag_sync.start(STORE, DATA_DIR)
+    PRINTER_DEVICE = (emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("printer_device")
+                      or PRINTER_DEVICE)
+    print("Label printer: %s (%s)" % (PRINTER_DEVICE, "found" if os.path.exists(PRINTER_DEVICE)
+                                       else "not found"), flush=True)
     print("Atelier add-on listening on :%d" % PORT, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

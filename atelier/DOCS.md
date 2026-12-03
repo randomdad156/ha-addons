@@ -45,6 +45,14 @@ code**. Unmatched lines are imported under their eMAG name and listed in
 **Settings > eMAG sync**, where you can link them; linking also fixes the orders already
 imported.
 
+## Label printer
+
+Plug a 4x6 USB thermal label printer (tested model: Y813BT) into the Home Assistant box
+and switch it on, then restart this app. It appears as `/dev/usb/lp0`; change
+`printer_device` only if your printer shows up elsewhere. In Atelier open
+**Settings > Label printer** and press **Print test label**. If the printer is plugged in
+after the app started, restart the app so it gets access to it.
+
 ### Known limits
 
 - Shipping updates come from eMAG's AWB records. eMAG's order data does not document

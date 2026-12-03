@@ -16,3 +16,6 @@ configuration:
   auto_acknowledge:
     name: Acknowledge new orders automatically
     description: Confirm new eMAG orders right away (moves them to "In progress" on eMAG).
+  printer_device:
+    name: Label printer device
+    description: Where the USB label printer appears on Home Assistant. Leave at /dev/usb/lp0 unless told otherwise.
