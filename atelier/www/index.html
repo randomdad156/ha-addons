@@ -209,10 +209,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.11.0';
+const APP_VERSION='1.12.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.12.0',date:'2026-12-04',notes:'Order status now follows how you work: a new eMAG order is Pending until it is acknowledged - by you on eMAG, or right away by Atelier when "Acknowledge new orders automatically" is on, so it skips Pending - and then In Progress; making the label in Atelier also moves it to In Progress. eMAG "Finalized" no longer means Shipped: an order becomes Shipped only when the courier has the parcel (the AWB tracking sees it handed over, e.g. dropped in the easybox). Orders are still never moved backwards. New Check product matching in Settings > eMAG sync: it reads your eMAG listings and shows which Atelier product the orders of each listing will go to (matching is by codes, never by names), and lets you link the ones that do not match. A product can now hold several eMAG part numbers, comma-separated.'},
   {v:'1.11.0',date:'2026-12-04',notes:'Parcel tracking now also follows Packeta parcels (Hungary, 10-digit numbers) besides eMAG Courier / Sameday ones; the courier is recognised from the number. The parcel status under each order is shown in full (it was cut off with "…"), with an icon for in-locker, delivered, failed and returning parcels.'},
   {v:'1.10.1',date:'2026-12-04',notes:'Layout: the app now uses the full width of the screen, long product and contact names wrap instead of pushing the edit/delete buttons off-screen, and the buttons stay pinned to the right of the Orders table. On phones the menu moves to a bottom bar, tables show each row as a card, and dialogs fit the screen.'},
   {v:'1.10.0',date:'2026-12-04',notes:'Parcel tracking: type the AWB number in the order editor (labels made in Atelier fill it in by themselves) and Atelier follows the parcel with the courier (eMAG Courier / Sameday AWBs). The courier status shows under the order status in Orders - click it for the full history - and the order moves to Shipped and Delivered by itself. Notifications for deliveries, failed delivery attempts, parcels waiting in a locker and parcels coming back.'},
@@ -467,11 +468,16 @@ async function loadEmagPanel(){
     <div class="note" style="margin-bottom:10px">Orders imported into Atelier: <b>${st.imported_orders}</b> &middot; eMAG orders being followed: <b>${st.tracked_orders}</b> &middot; open returns: <b>${st.open_returns}</b>${st.initialized?'':' &middot; the first check records your existing orders without importing them'}</div>
     ${st.unlinked&&st.unlinked.length?`<div style="font-weight:600;margin:12px 0 6px">eMAG products not linked to Atelier</div><div class="note" style="margin-bottom:8px">Link each one so future orders use the right product (price stats and inventory). Already imported orders are updated too.</div>
       ${st.unlinked.map((u,i)=>`<div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap;margin-bottom:6px"><div style="flex:1;min-width:0">${escapeHtml(u.name||u.key)} <span class="hint">${escapeHtml(u.part_number||u.key)}</span></div><select data-eml="${i}" style="max-width:45%"><option value="">- Atelier product -</option>${prods.map(p=>`<option value="${escapeHtml(p.code)}">${escapeHtml(p.name)}</option>`).join('')}</select><button class="btn sm" data-emlink="${i}">Link</button></div>`).join('')}`:''}
+    <div style="font-weight:600;margin:14px 0 6px">Check product matching</div>
+    <div class="note" style="margin-bottom:8px">Reads your listings on eMAG and shows which Atelier product their orders will go to. Matching uses codes only, never names: the listing's part number (or eMAG product id / PNK) must equal the product's <b>eMAG part number</b> or, if that is blank, its <b>product code</b>.</div>
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap"><select id="emPrCountry" style="width:auto">${(st.countries||[{country:'ro'}]).map(c=>`<option value="${c.country}">eMAG ${c.country.toUpperCase()}</option>`).join('')}</select><button class="btn sm" id="emPr">Check products</button></div>
+    <div id="emPrOut" style="margin-top:8px"></div>
     <div style="font-weight:600;margin:14px 0 6px">Add an existing eMAG order</div>
     <div class="note" style="margin-bottom:8px">For orders that were on eMAG before the sync started and are not in Atelier yet. It is added with its products and lowers inventory, then follows eMAG like any imported order. If you already entered the order by hand, link it instead: open it in Orders and fill in <b>eMAG order #</b>.</div>
     <div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap"><input id="emImpId" inputmode="numeric" placeholder="eMAG order #" style="flex:1;min-width:0"><select id="emImpCountry" style="width:auto">${(st.countries||[{country:'ro'}]).map(c=>`<option value="${c.country}">eMAG ${c.country.toUpperCase()}</option>`).join('')}</select><button class="btn sm" id="emImp">Add</button></div>
     <div class="note" id="emImpOut" style="margin-top:6px"></div>
     <div class="row" style="margin-top:10px"><button class="btn ghost" id="emagNow">Check eMAG now</button></div>`;
+  const pr=document.getElementById('emPr');if(pr)pr.onclick=()=>checkEmagProducts(val('emPrCountry')||'ro');
   const imp=document.getElementById('emImp');if(imp)imp.onclick=async()=>{const out=document.getElementById('emImpOut');const n=parseInt(String(val('emImpId')).replace(/\D/g,''),10);if(!n){out.textContent='Type the eMAG order number.';return;}
     const c=val('emImpCountry')||'ro';if(state.orders.some(x=>x.emag&&+x.emag.id===n&&emCountry(x.emag)===c)){out.textContent='That order is already in Atelier.';return;}
     if(haDirty){haFlush&&await haFlush();}
@@ -484,8 +490,27 @@ async function loadEmagPanel(){
   el.querySelectorAll('[data-emlink]').forEach(b=>b.onclick=()=>{const u=st.unlinked[+b.dataset.emlink];const sel=el.querySelector('[data-eml="'+b.dataset.emlink+'"]');const p=state.products.find(x=>x.code===sel.value);if(!p){toast('Pick an Atelier product');return;}emagLink(p,u.key);loadEmagPanel();});
   const now=document.getElementById('emagNow');if(now)now.onclick=async()=>{try{await fetch('emag/sync',{method:'POST'});toast('Checking eMAG…');setTimeout(loadEmagPanel,8000);}catch(e){toast('Could not reach the eMAG sync service');}};
 }
+async function checkEmagProducts(c){
+  const out=document.getElementById('emPrOut'),btn=document.getElementById('emPr');if(!out)return;
+  btn.disabled=true;out.innerHTML='<div class="note">Reading your eMAG '+c.toUpperCase()+' listings…</div>';
+  let j;try{j=await haPost('emag/products',{country:c});}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}
+  btn.disabled=false;
+  if(!j.ok){out.innerHTML='<div class="note">Not checked: '+escapeHtml(j.error||'')+'</div>';return;}
+  const offers=j.offers||[];if(!offers.length){out.innerHTML='<div class="note">No listings found on eMAG '+c.toUpperCase()+'.</div>';return;}
+  const prods=state.products.slice().sort((a,b)=>a.name.localeCompare(b.name));
+  const miss=offers.filter(o=>!o.product).length;
+  out.innerHTML=`<div class="note" style="margin-bottom:6px"><b>${offers.length-miss}</b> of ${offers.length} listings match an Atelier product${miss?` &middot; <b>${miss}</b> do not - orders for them would be imported without a product (no inventory change). Pick the product and press Link.`:'.'}</div>
+    <div class="tablewrap"><table><thead><tr><th>eMAG listing</th><th>Part number</th><th>Atelier product</th><th></th></tr></thead><tbody>
+    ${offers.map((o,i)=>`<tr><td class="wrap">${escapeHtml(o.name)}${o.active?'':' <span class="hint">(inactive)</span>'}</td><td><code>${escapeHtml(o.part_number||'-')}</code><div class="hint">id ${escapeHtml(String(o.id))}${o.pnk?' &middot; PNK '+escapeHtml(o.pnk):''}</div></td>
+      <td class="wrap">${o.product?`✅ ${escapeHtml(o.product_name||o.product)} <div class="hint">by ${escapeHtml(o.via)}</div>`:`<select data-prsel="${i}" style="max-width:100%"><option value="">- not matched -</option>${prods.map(p=>`<option value="${escapeHtml(p.code)}">${escapeHtml(p.name)}</option>`).join('')}</select>`}</td>
+      <td>${o.product?'':`<button class="btn sm" data-prlink="${i}">Link</button>`}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  out.querySelectorAll('[data-prlink]').forEach(b=>b.onclick=()=>{const o=offers[+b.dataset.prlink];const sel=out.querySelector('[data-prsel="'+b.dataset.prlink+'"]');const p=state.products.find(x=>x.code===sel.value);if(!p){toast('Pick an Atelier product');return;}emagLink(p,o.key);checkEmagProducts(c);});
+}
 function emagLink(p,key){
-  p.emagPartNumber=key;let n=0;
+  const have=String(p.emagPartNumber||'').split(/[,;]/).map(x=>x.trim()).filter(Boolean);
+  if(!have.some(x=>x.replace(/[\s,;]+/g,'').toLowerCase()===String(key).replace(/[\s,;]+/g,'').toLowerCase()))have.push(key);
+  p.emagPartNumber=have.join(', ');let n=0;
   state.orders.forEach(o=>{if(!o.emag)return;(o.items||[]).forEach(it=>{if(it.emagKey===key&&it.product!==p.name){it.product=p.name;n++;}});});
   save();toast('Linked to '+p.name+(n?' ('+n+' order item'+(n>1?'s':'')+' updated)':''));
 }
@@ -962,7 +987,7 @@ function productModal(code){
     <div class="grid2">
       <label class="fld">Product code<input id="p_code" value="${escapeHtml(p.code)}"></label>
       <label class="fld">Name<input id="p_name" value="${escapeHtml(p.name)}"></label>
-      <label class="fld" style="grid-column:1/3">eMAG part number <span style="font-weight:400;color:var(--muted)">(your product code on eMAG &ndash; links eMAG orders to this product)</span><input id="p_emag" value="${escapeHtml(p.emagPartNumber||'')}" placeholder="blank = match by product code"></label>
+      <label class="fld" style="grid-column:1/3">eMAG part number <span style="font-weight:400;color:var(--muted)">(your product code on eMAG &ndash; links eMAG orders to this product)</span><input id="p_emag" value="${escapeHtml(p.emagPartNumber||'')}" placeholder="blank = match by product code; several: comma-separated"></label>
       <label class="fld">Material weight (g)<input type="number" step="0.01" id="p_weight" value="${p.materialWeight}"></label>
       <label class="fld">Build time (h)<input type="number" step="0.1" id="p_build" value="${p.buildTime}"></label>
       <label class="fld" style="grid-column:1/3">Additional materials<input id="p_addmat" value="${escapeHtml(p.additionalMaterials||'')}"></label>

@@ -19,6 +19,7 @@ Routes (any ingress prefix):
   POST .../printer/test-pdf print a sample A6 PDF (PDF -> bitmap path)
   POST .../emag/awb/preview|create|reprint   shipping labels (JSON body {order_id, country, ...})
   POST .../tracking/check                    check courier tracking now (after typing an AWB number)
+  POST .../emag/products                     which Atelier product each eMAG offer matches ({country})
   POST .../emag/import                       add one existing eMAG order ({order_id, country})
   POST .../emag/couriers|addresses           eMAG courier accounts / pickup addresses ({country})
 """
@@ -160,6 +161,7 @@ ACTIONS = {
                                                        b.get("country")),
     "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"]), b.get("country")),
     "/tracking/check": lambda b: (TRACKER.trigger() if TRACKER else None) or {"ok": bool(TRACKER)},
+    "/emag/products": lambda b: need_sync(b.get("country")).check_products(STORE.read()),
     "/emag/import": lambda b: need_sync(b.get("country")).import_one(int(b["order_id"])),
     "/emag/couriers": lambda b: {"ok": True, "results": need_labels().client(b.get("country"))
                                  .call("/courier_accounts/read") or []},

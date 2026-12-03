@@ -37,6 +37,8 @@ class FakeClient:
             return json.loads(json.dumps(self.orders))
         if path == "/rma/read":
             return json.loads(json.dumps(self.rmas))
+        if path == "/product_offer/read":
+            return json.loads(json.dumps(getattr(self, "offers", [])))
         return []
 
     def call(self, path, payload=None, method="POST"):
@@ -199,8 +201,18 @@ class SyncTests(unittest.TestCase):
         self.run_cycle(s)
         self.client.orders = [emag_order(300, status=2)]
         self.run_cycle(s)
+        # acknowledged on eMAG (by hand here, auto_acknowledge is off): In Progress
         self.assertEqual(self.store.data["orders"][0]["status"], "In Progress")
-        # user marks it Delivered by hand; eMAG then says Finalized (-> Shipped): keep Delivered
+        # finalized (invoice / AWB) is still before the hand-over: In Progress, not Shipped
+        self.client.orders = [emag_order(300, status=4)]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["status"], "In Progress")
+        # Shipped by hand stays Shipped when eMAG says Prepared (3 -> In Progress)
+        self.store.data["orders"][0]["status"] = "Shipped"
+        self.client.orders = [emag_order(300, status=3)]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["status"], "Shipped")
+        # user marks it Delivered by hand; eMAG then says Finalized again: keep Delivered
         self.store.data["orders"][0]["status"] = "Delivered"
         self.client.orders = [emag_order(300, status=4)]
         self.run_cycle(s)
@@ -232,6 +244,8 @@ class SyncTests(unittest.TestCase):
         self.run_cycle(s)
         self.client.orders = [emag_order(303)]
         self.run_cycle(s)
+        # acknowledged right away, so the order skips Pending
+        self.assertEqual(self.store.data["orders"][0]["status"], "In Progress")
         self.run_cycle(s)
         acks = [c for c in self.client.calls if c[0].startswith("/order/acknowledge/")]
         self.assertEqual(acks, [("/order/acknowledge/303", None)])
@@ -565,6 +579,36 @@ class CountryTests(unittest.TestCase):
         self.assertTrue(emag_sync.state_file("/d", "hu").endswith("emag-state-hu.json"))
 
 
+class ProductCheckTests(unittest.TestCase):
+    def test_offers_match_by_codes_not_names(self):
+        client = FakeClient()
+        client.offers = [
+            {"id": 11, "name": "Lampa Minecraft eMAG title", "part_number": "Lamp-1", "part_number_key": "D1", "status": 1},
+            {"id": 12, "name": "Felinar", "part_number": "SV 01", "part_number_key": "D2", "status": 1},
+            {"id": 13, "name": "Ceva", "part_number": "", "part_number_key": "D3", "status": 1},
+            {"id": 14, "name": "Old", "part_number": "OLD", "part_number_key": "D4", "status": 0},
+        ]
+        data = {"products": [
+            {"code": "Lamp-1", "name": "Minecraft Lamp"},                    # by product code
+            {"code": "Lantern", "name": "Lantern", "emagPartNumber": "HU-9, sv01"},  # one of its eMAG part numbers
+            {"code": "Cube", "name": "Cube", "emagPartNumber": "D3"},          # by eMAG PNK
+        ]}
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        s = emag_sync.Sync(client, MemStore(atelier_data()), FakeNotifier(), {}, os.path.join(tmp, "s.json"),
+                           clock=lambda: NOW)
+        res = s.check_products(data)
+        by = {o["id"]: o for o in res["offers"]}
+        self.assertEqual((by[11]["product"], by[11]["via"]), ("Lamp-1", "product code"))
+        self.assertEqual((by[12]["product"], by[12]["via"]), ("Lantern", "eMAG part number"))
+        self.assertEqual(by[13]["product"], "Cube")
+        self.assertIsNone(by[14]["product"])
+        self.assertEqual(by[14]["key"], "OLD")
+        self.assertEqual(res["offers"][0]["id"], 14)    # unmatched first
+        # an order line for the PNK-linked offer goes to the same product
+        self.assertEqual(emag_sync.match_product(data["products"], {"product_id": 13, "part_number_key": "D3"})["code"], "Cube")
+
+
 class LinkTests(unittest.TestCase):
     """Orders that were on eMAG before the sync: linked by hand or imported one at a time."""
 
@@ -599,10 +643,10 @@ class LinkTests(unittest.TestCase):
         return self.store.data["orders"][-1]
 
     def test_link_gets_status_then_cash_collected_means_delivered(self):
-        o = self.manual(900, status="In Progress")
+        o = self.manual(900, status="Pending")
         self.cycle()
         self.assertEqual(o["emag"]["status"], 4)
-        self.assertEqual(o["status"], "Shipped")
+        self.assertEqual(o["status"], "In Progress")   # finalized: Shipped comes from the courier
         self.assertEqual(self.notes.sent, [])
         # still not cashed: re-read only once an hour
         reads = lambda: len([c for c in self.client.calls if c[0] == "/order/read" and c[1] == {"id": 900}])
@@ -640,7 +684,7 @@ class LinkTests(unittest.TestCase):
     def test_import_one(self):
         res = self.sync.import_one(900)
         self.assertTrue(res["ok"])
-        self.assertEqual(res["status"], "Shipped")
+        self.assertEqual(res["status"], "In Progress")
         o = self.store.data["orders"][-1]
         self.assertEqual(o["emag"], {"id": 900, "status": 4, "country": "ro"})
         self.assertEqual(o["items"][0]["product"], "Moon lamp")

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.0 (2026-12-04)
+
+- Order status now follows how you work: a new eMAG order is **Pending** until it is acknowledged - by you on eMAG, or right away by Atelier when "Acknowledge new orders automatically" is on, so it skips Pending - and then **In Progress**; making the label in Atelier also moves it to In Progress. eMAG "Finalized" no longer means Shipped: an order becomes **Shipped** only when the courier has the parcel (the AWB tracking sees it handed over, e.g. dropped in the easybox). Orders are still never moved backwards.
+- New **Check product matching** in Settings > eMAG sync: it reads your eMAG listings and shows which Atelier product the orders of each listing will go to (matching is by codes, never by names), and lets you link the ones that do not match. A product can now hold several eMAG part numbers, comma-separated.
+
 ## 1.11.0 (2026-12-04)
 
 - Parcel tracking now also follows Packeta parcels (Hungary, 10-digit numbers) besides eMAG Courier / Sameday ones; the courier is recognised from the number.

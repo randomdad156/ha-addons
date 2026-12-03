@@ -36,7 +36,10 @@ FX_MAX_AGE_S = 12 * 3600
 
 ORDER_STATUS = {0: "Canceled", 1: "New", 2: "In progress", 3: "Prepared", 4: "Finalized", 5: "Returned"}
 # eMAG order status -> Atelier order status
-TO_ATELIER = {0: "Cancelled", 1: "Pending", 2: "In Progress", 3: "In Progress", 4: "Shipped", 5: "Returned"}
+# New (1) is Pending; acknowledging the order (2, by hand on eMAG or by Atelier with auto_acknowledge)
+# means you took it on: In Progress. "Finalized" (4) comes with the invoice / AWB, before the parcel
+# is handed over, so it stays In Progress; the courier tracking moves it to Shipped.
+TO_ATELIER = {0: "Cancelled", 1: "Pending", 2: "In Progress", 3: "In Progress", 4: "In Progress", 5: "Returned"}
 ATELIER_RANK = {"Pending": 0, "In Progress": 1, "Shipped": 2, "Delivered": 3}
 PAYMENT = {1: "cash on delivery", 2: "bank transfer", 3: "card"}
 CANCEL_REASON = {1: "out of stock", 2: "cancelled by the customer", 3: "customer could not be contacted",
@@ -253,7 +256,7 @@ def gross_price(line):
 
 
 def line_keys(line):
-    keys = [norm_key(line.get(k)) for k in ("ext_part_number", "part_number", "product_id")]
+    keys = [norm_key(line.get(k)) for k in ("ext_part_number", "part_number", "product_id", "part_number_key")]
     return [k for k in keys if k]
 
 
@@ -262,12 +265,17 @@ def line_key(line):
     return keys[0] if keys else norm_key(line.get("name"))
 
 
+def pn_keys(product):
+    """A product's eMAG part numbers: one, or several separated by commas (e.g. per country)."""
+    return [k for k in (norm_key(x) for x in re.split(r"[,;]", str(product.get("emagPartNumber") or ""))) if k]
+
+
 def match_product(products, line):
     keys = set(line_keys(line))
     if not keys:
         return None
     for p in products:
-        if norm_key(p.get("emagPartNumber")) in keys:
+        if keys & set(pn_keys(p)):
             return p
     for p in products:
         if norm_key(p.get("code")) in keys:
@@ -501,6 +509,7 @@ class Sync:
             try:
                 self.client.call("/order/acknowledge/%s" % oid)
                 log("acknowledged order %s" % oid)
+                self.store.mutate(lambda d: self._set_order_status(d, oid, "In Progress"))
             except EmagError as e:
                 self._notify("eMAG order #%s not acknowledged" % oid, str(e), "emag-ack-" + oid)
 
@@ -858,14 +867,42 @@ class Sync:
         self._notify("eMAG return: %s" % RMA_STATUS.get(status, status),
                      "Order #%s: %s (%s)" % (oid, names or "products", rtype), tag)
 
+    # ---------- product check ----------
+    def check_products(self, data):
+        """Read the offers listed on eMAG and say which Atelier product each one's orders would go to.
+        Matching uses the codes only (part number, eMAG product id, PNK), never the names."""
+        offers = self.client.read_all("/product_offer/read", per_page=100, max_pages=10)
+        products = (data or {}).get("products") or []
+        out = []
+        for of in offers:
+            line = {"product_id": of.get("id"), "part_number": of.get("part_number"),
+                    "part_number_key": of.get("part_number_key")}
+            p = match_product(products, line)
+            via = ""
+            if p:
+                via = "eMAG part number" if set(pn_keys(p)) & set(line_keys(line)) else "product code"
+            out.append({
+                "id": of.get("id"),
+                "name": of.get("name") or "",
+                "part_number": of.get("part_number") or "",
+                "pnk": of.get("part_number_key") or "",
+                "active": of.get("status") == 1,
+                "key": str(of.get("part_number") or of.get("id") or ""),
+                "product": p.get("code") if p else None,
+                "product_name": p.get("name") if p else None,
+                "via": via,
+            })
+        out.sort(key=lambda x: (x["product"] is not None, not x["active"], x["name"].lower()))
+        return {"ok": True, "country": self.country, "offers": out}
+
     # ---------- status for the Atelier UI ----------
     def status(self, data=None):
         st = self.state
         linked_keys = set()
         for p in (data or {}).get("products") or []:
-            for k in (p.get("emagPartNumber"), p.get("code")):
-                if k:
-                    linked_keys.add(norm_key(k))
+            linked_keys.update(pn_keys(p))
+            if p.get("code"):
+                linked_keys.add(norm_key(p["code"]))
         unlinked = [{"key": k, "name": v.get("name"), "part_number": v.get("part_number")}
                     for k, v in st["unlinked"].items() if k not in linked_keys]
         return {

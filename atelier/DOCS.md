@@ -11,7 +11,16 @@ Atelier can watch your eMAG Marketplace account. Every few minutes it:
 
 - adds new eMAG orders to Atelier, lowering inventory just like an order you enter by hand;
 - keeps each imported order's status in step with eMAG (it never moves an order backwards,
-  so an order you marked Delivered stays Delivered);
+  so an order you marked Delivered stays Delivered):
+  - **Pending**: the order just arrived and is not acknowledged on eMAG yet (with
+    **Acknowledge new orders automatically** on, Atelier acknowledges it right away and the
+    order skips Pending);
+  - **In Progress**: acknowledged and being prepared - it also moves here when you make the
+    label in Atelier or eMAG shows the order as prepared / finalized;
+  - **Shipped**: the courier has the parcel - set by the parcel tracking once the courier
+    reports the hand-over (e.g. dropped in the easybox), or by hand;
+  - **Delivered**: from the parcel tracking, or for cash on delivery once eMAG reports the
+    cash as collected;
 - sends a Home Assistant notification for new orders, cancellations, shipping updates,
   new return requests, return status changes, finalized refunds and low inventory.
 
@@ -60,6 +69,20 @@ The first check does not import the orders already on eMAG. To follow one of the
 Linked orders then follow eMAG like imported ones (cancellations, returns, refunds). A
 shipped cash-on-delivery order is also marked Delivered once eMAG reports the cash as
 collected. For the parcel itself, add its AWB number (see Parcel tracking).
+
+## Product matching
+
+eMAG orders are matched to Atelier products by code, never by name, so the eMAG listing
+title can differ from the Atelier product name. A listing matches the product whose
+**eMAG part number** equals the listing's part number (its eMAG product id or PNK work
+too); a product with a blank eMAG part number matches on its **product code**. A product
+sold under different part numbers (for example per country) takes them all,
+comma-separated.
+
+**Settings > eMAG sync > Check product matching** reads your listings for one country and
+shows the product each one goes to; pick a product and press **Link** for the ones that do
+not match. Orders for an unmatched listing are still imported, but without a product (no
+inventory change) and they are listed under "eMAG products not linked to Atelier".
 
 ## Parcel tracking
 

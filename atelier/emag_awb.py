@@ -10,7 +10,7 @@ courier account and pickup address chosen for that country.
 """
 import time
 
-from emag_sync import CURRENCY, LABEL, EmagError, MultiSync, gross_price, log
+from emag_sync import CURRENCY, LABEL, EmagError, MultiSync, advance_status, gross_price, log
 
 
 def _f(v, default=0.0):
@@ -269,6 +269,7 @@ class Labels:
             if o is None:
                 return False
             o["emag"]["awb"] = awb
+            o["status"] = advance_status(o.get("status"), "In Progress")   # label made = being prepared
             return True
         self.store.mutate(fn)
         sync = self.syncs.get(country)

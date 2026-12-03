@@ -123,6 +123,7 @@ class AwbTests(unittest.TestCase):
         self.assertEqual(emag_awb.find_awb_ids({"reservation_id": 5}), {"reservation_id": 5})
 
     def test_create_prints_and_remembers(self):
+        self.store.data["orders"][0]["status"] = "Pending"
         res = self.labels.create(777, 0.62, 1, 127)
         self.assertTrue(res["ok"])
         self.assertTrue(res["printed"])
@@ -133,6 +134,7 @@ class AwbTests(unittest.TestCase):
         pdf_call = [c for c in self.client.calls if c[0] == "/awb/read_pdf"][0]
         self.assertEqual(pdf_call[1], {"emag_id": 9001, "awb_format": "A6"})
         self.assertEqual(self.store.data["orders"][0]["emag"]["awb"]["number"], "4EMG1234")
+        self.assertEqual(self.store.data["orders"][0]["status"], "In Progress")   # label made = being prepared
         self.assertEqual(self.sync.state["orders"]["777"]["awb"], [{"emag_id": 9001}])
         # never a second AWB for the same order
         with self.assertRaises(emag_sync.EmagError):
