@@ -15,16 +15,26 @@ Atelier can watch your eMAG Marketplace account. Every few minutes it:
 - sends a Home Assistant notification for new orders, cancellations, shipping updates,
   new return requests, return status changes, finalized refunds and low inventory.
 
+It works with eMAG Romania, Bulgaria and Hungary. They are separate eMAG platforms, so
+each is checked on its own and notifications say which one an order is from
+("New eMAG HU order"). Prices of BG orders (EUR) and HU orders (HUF) are recorded in RON
+at the National Bank of Romania exchange rate of the day; the order note keeps the
+original amount. If no rate can be fetched, the price is left at 0 and the note says so.
+
 ### Setup
 
 1. **API user.** In the eMAG Marketplace seller portal, make sure your user has API rights.
-2. **IP whitelist.** eMAG only accepts API calls from whitelisted IP addresses. Send eMAG
-   your home internet's public IP (search "what is my IP" from a device at home). If your
-   provider changes that IP from time to time, the sync stops when it changes; you will get
-   an "eMAG sync problem" notification.
+2. **IP whitelist.** eMAG only accepts API calls from whitelisted IP addresses. Add your
+   home internet's public IP in the seller portal (My account > Technical details > Add new
+   IP address); use the IP Home Assistant sees, not one shown on a device using a VPN.
+   Selling on emag.bg or emag.hu too? Check the same page in those seller portals
+   (marketplace.emag.bg, marketplace.emag.hu) and add the IP there if it is not listed.
+   If your provider changes that IP, the sync stops until you update the whitelist; you
+   get an "eMAG sync problem" notification.
 3. **Configuration tab** of this app:
    - `emag_username` / `emag_password`: your eMAG API login.
-   - `emag_country`: `ro`, `bg` or `hu`.
+   - `emag_countries`: the marketplaces you sell on (`ro`, `bg`, `hu`; all three by
+     default). Remove the ones you do not use, or each check reports an error for them.
    - `notify_service`: your phone's notify service, e.g. `mobile_app_galaxy_s22_ultra`
      (Developer tools > Actions, search "notify."). Leave it empty to get the alerts as
      Home Assistant notifications instead.
@@ -57,7 +67,9 @@ the path eMAG labels take (PDF to image): the black square must print black.
 ## eMAG shipping labels (AWB)
 
 1. In Atelier open **Settings > Shipping labels**: pick your courier account and pickup
-   address (both come from your eMAG account), fill in the sender name and phone, and save.
+   address (both come from your eMAG account; one pair per eMAG country), fill in the
+   sender name and phone, and save. Labels for BG/HU orders are created through that
+   country's eMAG, with the cash-on-delivery amount in its currency (EUR / HUF).
 2. In **Orders**, eMAG orders have a 📦 button. It reads the order from eMAG and shows the
    courier details, a suggested weight (products' material weight + 0.2 kg) and, for cash
    on delivery, the amount the courier will collect with its breakdown. Check that amount

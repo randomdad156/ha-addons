@@ -78,7 +78,8 @@ class AwbTests(unittest.TestCase):
         self.store = MemStore(atelier())
         self.sync = FakeSync(self.client, self.tmp)
         self.printed = []
-        self.labels = emag_awb.Labels(self.sync, self.store, self.printed.append, lambda pdf: b"TSPL:" + pdf)
+        self.labels = emag_awb.Labels({"ro": self.sync}, self.store, self.printed.append,
+                                      lambda pdf: b"TSPL:" + pdf)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -161,6 +162,41 @@ class AwbTests(unittest.TestCase):
         with self.assertRaises(emag_sync.EmagError):
             self.labels.create(777, 1, 1, 127)
         self.assertFalse([c for c in self.client.calls if c[0] == "/awb/save"])
+
+    def test_other_country_uses_its_own_api_currency_and_settings(self):
+        hu_client = FakeClient(cod_order(id=777))
+        hu_sync = FakeSync(hu_client, self.tmp)
+        labels = emag_awb.Labels({"ro": self.sync, "hu": hu_sync}, self.store, self.printed.append,
+                                 lambda pdf: b"TSPL:" + pdf)
+        # RO order 777 already has a label; HU order 777 is a different order
+        self.labels.create(777, 1, 1, 127)
+        self.store.data["orders"].append({"id": "h1", "status": "In Progress", "items": [],
+                                          "emag": {"id": 777, "status": 2, "country": "hu"}})
+        p = labels.preview(777, "hu")
+        self.assertEqual((p["country"], p["currency"]), ("hu", "HUF"))
+        self.assertIn("Pick your pickup address for eMAG HU in Settings > Shipping labels.", p["problems"])
+        self.assertIsNone(p["existing"])
+        with self.assertRaises(emag_sync.EmagError):
+            labels.create(777, 1, 1, 15000, country="hu")
+        self.store.data["settings"]["shipping"]["countries"] = {"hu": {"addressId": "H9", "courierAccountId": 77}}
+        res = labels.create(777, 1, 1, 15000, country="hu")
+        self.assertTrue(res["ok"])
+        save = [c for c in hu_client.calls if c[0] == "/awb/save"][0][1]["data"][0]
+        self.assertEqual((save["currency"], save["cod"], save["courier_account_id"], save["sender"]["address_id"]),
+                         ("HUF", 15000.0, 77, "H9"))
+        self.assertEqual(save["sender"]["name"], "Atelier")  # shared sender details
+        self.assertEqual(self.store.data["orders"][1]["emag"]["awb"]["emag_id"], 9001)
+        self.assertEqual(hu_sync.state["orders"]["777"]["awb"], [{"emag_id": 9001}])
+        self.assertEqual(len([c for c in self.client.calls if c[0] == "/awb/save"]), 1)  # RO untouched
+        with self.assertRaises(emag_sync.EmagError):
+            labels.preview(777, "bg")  # BG not enabled
+
+    def test_shipping_for(self):
+        sh = {"senderName": "A", "addressId": "R1", "courierAccountId": 5,
+              "countries": {"bg": {"addressId": "B1", "courierAccountId": None}}}
+        self.assertEqual(emag_awb.shipping_for(sh, "ro"), {"senderName": "A", "addressId": "R1", "courierAccountId": 5})
+        self.assertEqual(emag_awb.shipping_for(sh, "bg"), {"senderName": "A", "addressId": "B1"})
+        self.assertEqual(emag_awb.shipping_for(sh, "hu"), {"senderName": "A"})
 
 
 class BitmapTests(unittest.TestCase):

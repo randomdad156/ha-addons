@@ -145,7 +145,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(o["platform"], "Emag 21")
         self.assertEqual(o["status"], "Pending")
         self.assertEqual(o["orderDate"], "2026-12-03")
-        self.assertEqual(o["emag"], {"id": 200, "status": 1})
+        self.assertEqual(o["emag"], {"id": 200, "status": 1, "country": "ro"})
         self.assertEqual(o["items"], [{"product": "Moon lamp", "quantity": 2, "itemSellPrice": 60.5,
                                        "emagKey": "lamp1"}])
         self.assertIn("eMAG #200", o["notes"])
@@ -449,6 +449,165 @@ class ServerTests(unittest.TestCase):
         code, body = self.req("/")
         self.assertEqual(body, b"<html>app</html>")
         self.assertEqual(self.req("/data", [1, 2])[0], 400)
+
+
+class FakeRates:
+    def __init__(self, rates):
+        self.rates = rates
+
+    def rate(self, currency):
+        return 1.0 if currency == "RON" else self.rates.get(currency)
+
+
+class CountryTests(unittest.TestCase):
+    """eMAG RO, BG and HU are separate platforms: one Sync each, sharing the Atelier data."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.store = MemStore(atelier_data())
+        self.notes = FakeNotifier()
+        self.clock = [NOW]
+        self.rates = FakeRates({"EUR": 5.0, "HUF": 0.0125})
+        self.clients = {c: FakeClient() for c in ("ro", "bg", "hu")}
+        self.syncs = {c: emag_sync.Sync(self.clients[c], self.store, self.notes, {"poll_minutes": 5},
+                                        emag_sync.state_file(self.tmp, c), clock=lambda: self.clock[0],
+                                        country=c, rates=self.rates) for c in self.clients}
+        self.multi = emag_sync.MultiSync(self.syncs)
+        for s in self.syncs.values():
+            self.assertTrue(s.run_once())
+        self.clock[0] += 300
+        self.notes.sent.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def cycle(self):
+        for s in self.syncs.values():
+            self.assertTrue(s.run_once(), s.state.get("last_error"))
+        self.clock[0] += 300
+
+    def test_same_order_number_in_two_countries_imports_both_and_converts_prices(self):
+        self.clients["ro"].orders = [emag_order(500)]
+        self.clients["hu"].orders = [emag_order(500, products=[
+            {"id": 1, "ext_part_number": "LAMP1", "status": 1, "quantity": 1, "sale_price": 10000,
+             "vat": "0.27", "currency": "HUF", "name": "Hold lampa"}])]
+        self.clients["bg"].orders = [emag_order(501, products=[
+            {"id": 1, "ext_part_number": "SV-01", "status": 1, "quantity": 2, "sale_price": 10,
+             "vat": "0.20", "name": "Ваза"}])]  # no currency on the line: platform default (EUR)
+        self.cycle()
+        orders = {(o["emag"]["country"], o["emag"]["id"]): o for o in self.store.data["orders"]}
+        self.assertEqual(set(orders), {("ro", 500), ("hu", 500), ("bg", 501)})
+        hu = orders[("hu", 500)]
+        self.assertEqual(hu["items"][0]["itemSellPrice"], 158.75)  # 12 700 HUF x 0.0125
+        self.assertIn("eMAG HU #500 - 12700.00 HUF (RON at BNR 0.0125)", hu["notes"])
+        bg = orders[("bg", 501)]
+        self.assertEqual(bg["items"][0]["itemSellPrice"], 60.0)  # 12 EUR x 5
+        self.assertEqual(bg["items"][0]["product"], "Spiral vase")
+        self.assertEqual(orders[("ro", 500)]["items"][0]["itemSellPrice"], 60.5)
+        # inventory decremented for RO (2 lamps) and HU (1 lamp): 7 - 4 - 2 = 1
+        self.assertEqual(self.store.data["inventory"][0]["qty"], 1)
+        titles = self.notes.titles()
+        self.assertIn("New eMAG order #500", titles)
+        self.assertIn("New eMAG HU order #500", titles)
+        self.assertIn("New eMAG BG order #501", titles)
+        hu_msg = [m for t, m, _ in self.notes.sent if t == "New eMAG HU order #500"][0]
+        self.assertIn("Total 12700.00 HUF", hu_msg)
+        tags = {t: tag for t, _, tag in self.notes.sent}
+        self.assertEqual(tags["New eMAG HU order #500"], "hu-emag-order-500")
+        self.assertEqual(tags["New eMAG order #500"], "emag-order-500")
+
+    def test_status_change_only_touches_its_own_country(self):
+        self.clients["ro"].orders = [emag_order(600)]
+        self.clients["bg"].orders = [emag_order(600)]
+        self.cycle()
+        self.clients["bg"].orders = [emag_order(600, status=0)]
+        self.cycle()
+        st = {o["emag"]["country"]: o["status"] for o in self.store.data["orders"]}
+        self.assertEqual(st, {"ro": "Pending", "bg": "Cancelled"})
+        self.assertIn("eMAG BG order cancelled", self.notes.titles())
+
+    def test_missing_rate_records_zero_and_says_so(self):
+        self.rates.rates = {}
+        self.clients["hu"].orders = [emag_order(700, products=[
+            {"id": 1, "ext_part_number": "LAMP1", "status": 1, "quantity": 1, "sale_price": 100,
+             "vat": "0", "currency": "HUF", "name": "x"}])]
+        self.cycle()
+        o = self.store.data["orders"][0]
+        self.assertEqual(o["items"][0]["itemSellPrice"], 0)
+        self.assertIn("no exchange rate", o["notes"])
+
+    def test_old_links_without_country_belong_to_ro(self):
+        self.store.data["orders"].append({"id": "a", "status": "Pending", "items": [],
+                                          "emag": {"id": 800, "status": 1}})
+        self.assertFalse(self.syncs["bg"]._set_order_status(self.store.data, 800, "In Progress", 2))
+        self.assertTrue(self.syncs["ro"]._set_order_status(self.store.data, 800, "In Progress", 2))
+
+    def test_multi_status_and_errors(self):
+        self.clients["hu"].fail = "eMAG refused the call (HTTP 403)"
+        self.syncs["hu"].run_once()
+        st = self.multi.status(self.store.data)
+        self.assertEqual([c["country"] for c in st["countries"]], ["ro", "bg", "hu"])
+        self.assertEqual(st["last_error"], "eMAG HU: eMAG refused the call (HTTP 403)")
+        self.assertIn("eMAG HU sync problem", self.notes.titles())
+        self.assertIs(self.multi.get("BG"), self.syncs["bg"])
+        with self.assertRaises(emag_sync.EmagError):
+            emag_sync.MultiSync({"ro": self.syncs["ro"]}).get("hu")
+
+    def test_countries_from_options_and_state_files(self):
+        self.assertEqual(emag_sync.countries_from({"emag_countries": ["ro", "HU", "xx", "ro"]}), ["ro", "hu"])
+        self.assertEqual(emag_sync.countries_from({"emag_country": "bg"}), ["bg"])
+        self.assertEqual(emag_sync.countries_from({"emag_countries": []}), ["ro"])
+        self.assertEqual(emag_sync.countries_from({"emag_countries": "ro, bg"}), ["ro", "bg"])
+        self.assertTrue(emag_sync.state_file("/d", "ro").endswith("emag-state.json"))
+        self.assertTrue(emag_sync.state_file("/d", "hu").endswith("emag-state-hu.json"))
+
+
+class RatesTests(unittest.TestCase):
+    XML = ('<DataSet><Body><Cube date="2026-12-03"><Rate currency="EUR">5.0912</Rate>'
+           '<Rate currency="HUF" multiplier="100">1.3050</Rate></Cube></Body></DataSet>')
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.fetches = 0
+        self.clock = [NOW]
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def opener(self, fail=False):
+        test = self
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return test.XML.encode()
+
+        def urlopen(req, timeout=None):
+            test.fetches += 1
+            if fail:
+                raise urllib.error.URLError("offline")
+            return Resp()
+        return urlopen
+
+    def test_parse_fetch_cache_and_offline(self):
+        path = os.path.join(self.tmp, "fx.json")
+        r = emag_sync.Rates(path, urlopen=self.opener(), clock=lambda: self.clock[0])
+        self.assertEqual(r.rate("EUR"), 5.0912)
+        self.assertAlmostEqual(r.rate("HUF"), 0.01305)
+        self.assertEqual(r.rate("RON"), 1.0)
+        self.assertEqual(self.fetches, 1)  # cached for the day
+        # restart while offline: the saved rates are still used
+        self.clock[0] += 13 * 3600
+        r2 = emag_sync.Rates(path, urlopen=self.opener(fail=True), clock=lambda: self.clock[0])
+        self.assertEqual(r2.rate("EUR"), 5.0912)
+        # nothing cached and offline: no rate
+        r3 = emag_sync.Rates(os.path.join(self.tmp, "none.json"), urlopen=self.opener(fail=True))
+        self.assertIsNone(r3.rate("EUR"))
 
 
 if __name__ == "__main__":

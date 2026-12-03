@@ -17,8 +17,8 @@ Routes (any ingress prefix):
   GET  .../printer/status   is the USB label printer there
   POST .../printer/test     print one test label (TSPL text)
   POST .../printer/test-pdf print a sample A6 PDF (PDF -> bitmap path)
-  POST .../emag/awb/preview|create|reprint   shipping labels (JSON body {order_id, ...})
-  POST .../emag/couriers|addresses           eMAG courier accounts / pickup addresses
+  POST .../emag/awb/preview|create|reprint   shipping labels (JSON body {order_id, country, ...})
+  POST .../emag/couriers|addresses           eMAG courier accounts / pickup addresses ({country})
 """
 import json, os, sys, time, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -144,12 +144,15 @@ ACTIONS = {
     "/printer/test": lambda b: {"ok": True, "bytes": printer_send(label_printer.test_label())},
     "/printer/test-pdf": lambda b: {"ok": True, "bytes": printer_send(
         label_printer.pdf_to_label(label_printer.sample_pdf()))},
-    "/emag/awb/preview": lambda b: dict(need_labels().preview(int(b["order_id"])), ok=True),
+    "/emag/awb/preview": lambda b: dict(need_labels().preview(int(b["order_id"]), b.get("country")), ok=True),
     "/emag/awb/create": lambda b: need_labels().create(int(b["order_id"]), b.get("weight"), b.get("parcels"),
-                                                       b.get("cod"), bool(b.get("print", True))),
-    "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"])),
-    "/emag/couriers": lambda b: {"ok": True, "results": need_labels().client.call("/courier_accounts/read") or []},
-    "/emag/addresses": lambda b: {"ok": True, "results": need_labels().client.call("/addresses/read") or []},
+                                                       b.get("cod"), bool(b.get("print", True)),
+                                                       b.get("country")),
+    "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"]), b.get("country")),
+    "/emag/couriers": lambda b: {"ok": True, "results": need_labels().client(b.get("country"))
+                                 .call("/courier_accounts/read") or []},
+    "/emag/addresses": lambda b: {"ok": True, "results": need_labels().client(b.get("country"))
+                                  .call("/addresses/read") or []},
 }
 
 

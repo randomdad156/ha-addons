@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.0 (2026-12-03)
+
+- eMAG Bulgaria and Hungary: orders from emag.bg and emag.hu are synced too (choose the countries in the app Configuration, `emag_countries`). Their prices are recorded in RON at the BNR exchange rate, with the original EUR/HUF amount in the order note, and notifications say which country an order is from. Shipping labels for BG/HU orders are created through that country's eMAG, in its currency, with the courier account and pickup address you pick per country in Settings > Shipping labels.
+
 ## 1.7.1 (2026-12-03)
 
 - Fixed missing text on PDF labels: the app now includes fonts, so labels whose PDF does not embed its fonts (like the test PDF) print their text, not just the lines and barcodes.

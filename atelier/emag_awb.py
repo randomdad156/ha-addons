@@ -3,10 +3,14 @@
 Creating an AWB books a real courier, so the app always shows a preview first
 (courier, parcels, weight, cash-on-delivery amount) and only creates it on an
 explicit confirm. Reprinting an existing AWB never creates a new one.
+
+eMAG RO, BG and HU are separate platforms: an order's label is created through
+its own country's API, in that country's currency (RON / EUR / HUF), with the
+courier account and pickup address chosen for that country.
 """
 import time
 
-from emag_sync import EmagError, gross_price, log
+from emag_sync import CURRENCY, LABEL, EmagError, MultiSync, gross_price, log
 
 
 def _f(v, default=0.0):
@@ -83,14 +87,15 @@ def sender(shipping):
     return s
 
 
-def preview(order, shipping):
+def preview(order, shipping, country="ro"):
     cod, parts = estimate_cod(order)
+    where = "" if country == "ro" else " for %s" % LABEL.get(country, country)
     details = order.get("details") or {}
     r = receiver(order)
     c = order.get("customer") or {}
     problems = []
     if not shipping.get("addressId") and not (shipping.get("senderLocalityId") and shipping.get("senderStreet")):
-        problems.append("Pick your pickup address in Settings > Shipping labels.")
+        problems.append("Pick your pickup address%s in Settings > Shipping labels." % where)
     if not shipping.get("senderName") or not shipping.get("senderPhone"):
         problems.append("Fill in the sender name and phone in Settings > Shipping labels.")
     if not r["locality_id"] or not r["street"]:
@@ -99,6 +104,8 @@ def preview(order, shipping):
         problems.append("This order is cancelled or returned on eMAG.")
     return {
         "order_id": order.get("id"),
+        "country": country,
+        "currency": CURRENCY.get(country, "RON"),
         "status": order.get("status"),
         "payment": {1: "cash on delivery", 2: "bank transfer", 3: "card"}.get(order.get("payment_mode_id"), ""),
         "cod": cod,
@@ -111,7 +118,7 @@ def preview(order, shipping):
     }
 
 
-def build_payload(order, shipping, weight, parcels, cod):
+def build_payload(order, shipping, weight, parcels, cod, currency="RON"):
     details = order.get("details") or {}
     payload = {
         "order_id": int(order["id"]),
@@ -122,7 +129,7 @@ def build_payload(order, shipping, weight, parcels, cod):
         "parcel_number": max(1, int(parcels or 1)),
         "weight": round(max(0.1, _f(weight, 0.5)), 2),
         "cod": round(max(0.0, _f(cod)), 2),
-        "currency": shipping.get("currency") or "RON",
+        "currency": currency,
         "observation": shipping.get("observation") or "",
     }
     if details.get("locker_id"):
@@ -137,6 +144,18 @@ def build_payload(order, shipping, weight, parcels, cod):
     if shipping.get("dropoffLocker"):
         payload["dropoff_locker"] = 1
     return payload
+
+
+def shipping_for(settings_shipping, country):
+    """Shipping settings for one country. Sender name/phone, weight and parcels are shared;
+    courier account and pickup address are per eMAG platform (RO keeps the top-level ones)."""
+    base = dict(settings_shipping or {})
+    per = (base.pop("countries", None) or {}).get(country) or {}
+    if country != "ro":
+        for k in ("courierAccountId", "addressId", "senderLocalityId", "senderStreet"):
+            base.pop(k, None)
+    base.update({k: v for k, v in per.items() if v not in (None, "")})
+    return base
 
 
 def find_awb_ids(results):
@@ -164,94 +183,102 @@ def find_awb_ids(results):
 
 
 class Labels:
-    def __init__(self, sync, store, printer_send, render_pdf):
-        self.sync = sync
-        self.client = sync.client
+    def __init__(self, syncs, store, printer_send, render_pdf):
+        self.syncs = syncs if isinstance(syncs, MultiSync) else MultiSync(syncs)
         self.store = store
         self.printer_send = printer_send  # bytes -> None, raises on failure
         self.render_pdf = render_pdf      # pdf bytes -> TSPL bytes
 
-    def _shipping(self):
-        d = self.store.read() or {}
-        return ((d.get("settings") or {}).get("shipping")) or {}
+    def client(self, country="ro"):
+        return self.syncs.get(country).client
 
-    def read_order(self, order_id):
-        res = self.client.call("/order/read", {"id": int(order_id)}) or []
+    def _shipping(self, country):
+        d = self.store.read() or {}
+        return shipping_for(((d.get("settings") or {}).get("shipping")) or {}, country)
+
+    def read_order(self, order_id, country="ro"):
+        res = self.client(country).call("/order/read", {"id": int(order_id)}) or []
         if isinstance(res, dict):
             res = [res]
         if not res:
-            raise EmagError("eMAG has no order #%s on this account." % order_id)
+            raise EmagError("%s has no order #%s on this account." % (LABEL.get(country, "eMAG"), order_id))
         return res[0]
 
-    def preview(self, order_id):
-        order = self.read_order(order_id)
-        p = preview(order, self._shipping())
-        p["existing"] = self._existing(order_id)
+    def preview(self, order_id, country="ro"):
+        country = (country or "ro").lower()
+        order = self.read_order(order_id, country)
+        p = preview(order, self._shipping(country), country)
+        p["existing"] = self._existing(order_id, country)
         return p
 
-    def _existing(self, order_id):
-        d = self.store.read() or {}
+    def _find(self, d, order_id, country):
         for o in d.get("orders") or []:
             em = o.get("emag") or {}
-            if str(em.get("id")) == str(order_id) and em.get("awb"):
-                return em["awb"]
+            if str(em.get("id")) == str(order_id) and (em.get("country") or "ro") == country:
+                return o
         return None
 
-    def create(self, order_id, weight, parcels, cod, do_print=True):
-        existing = self._existing(order_id)
+    def _existing(self, order_id, country="ro"):
+        o = self._find(self.store.read() or {}, order_id, country)
+        return ((o or {}).get("emag") or {}).get("awb") or None
+
+    def create(self, order_id, weight, parcels, cod, do_print=True, country="ro"):
+        country = (country or "ro").lower()
+        existing = self._existing(order_id, country)
         if existing:
             raise EmagError("Order #%s already has AWB %s - use Reprint." % (
                 order_id, existing.get("number") or existing.get("emag_id")))
-        order = self.read_order(order_id)
-        shipping = self._shipping()
-        problems = preview(order, shipping)["problems"]
+        client = self.client(country)
+        order = self.read_order(order_id, country)
+        shipping = self._shipping(country)
+        problems = preview(order, shipping, country)["problems"]
         if problems:
             raise EmagError(" ".join(problems))
-        payload = build_payload(order, shipping, weight, parcels, cod)
-        res = self.client.call("/awb/save", {"data": [payload]})
+        payload = build_payload(order, shipping, weight, parcels, cod, CURRENCY.get(country, "RON"))
+        res = client.call("/awb/save", {"data": [payload]})
         ids = find_awb_ids(res)
         if "emag_id" not in ids and ids.get("reservation_id"):
-            ids.update(find_awb_ids(self.client.call("/awb/read", {"reservation_id": ids["reservation_id"]})))
+            ids.update(find_awb_ids(client.call("/awb/read", {"reservation_id": ids["reservation_id"]})))
         if "emag_id" not in ids:
             raise EmagError("eMAG created the AWB but did not return its id; check the order in the eMAG "
                             "portal before trying again.")
         awb = {"emag_id": ids["emag_id"], "number": ids.get("awb_number") or "",
                "reservation_id": ids.get("reservation_id"), "created": int(time.time())}
-        log("AWB created for order %s: %s" % (order_id, awb))
-        self._remember(order_id, awb)
+        log("AWB created for %s order %s: %s" % (LABEL.get(country, country), order_id, awb))
+        self._remember(order_id, awb, country)
         out = {"ok": True, "awb": awb, "printed": False}
         if do_print:
-            out.update(self._print(awb))
+            out.update(self._print(awb, country))
         return out
 
-    def reprint(self, order_id):
-        existing = self._existing(order_id)
+    def reprint(self, order_id, country="ro"):
+        country = (country or "ro").lower()
+        existing = self._existing(order_id, country)
         if not existing:
             raise EmagError("Order #%s has no AWB created from Atelier yet." % order_id)
         out = {"ok": True, "awb": existing, "printed": False}
-        out.update(self._print(existing))
+        out.update(self._print(existing, country))
         return out
 
-    def _remember(self, order_id, awb):
+    def _remember(self, order_id, awb, country="ro"):
         def fn(d):
-            for o in d.get("orders") or []:
-                em = o.get("emag") or {}
-                if str(em.get("id")) == str(order_id):
-                    em["awb"] = awb
-                    o["emag"] = em
-                    return True
-            return False
+            o = self._find(d, order_id, country)
+            if o is None:
+                return False
+            o["emag"]["awb"] = awb
+            return True
         self.store.mutate(fn)
-        rec = self.sync.state["orders"].setdefault(str(order_id), {"status": 3, "seen": time.time()})
+        sync = self.syncs.get(country)
+        rec = sync.state["orders"].setdefault(str(order_id), {"status": 3, "seen": time.time()})
         ref = {"emag_id": awb["emag_id"]}
         rec.setdefault("awb", [])
         if ref not in rec["awb"]:
             rec["awb"].append(ref)
-        self.sync._save_state()
+        sync._save_state()
 
-    def _print(self, awb):
+    def _print(self, awb, country="ro"):
         try:
-            pdf = self.client.get_raw("/awb/read_pdf", {"emag_id": awb["emag_id"], "awb_format": "A6"})
+            pdf = self.client(country).get_raw("/awb/read_pdf", {"emag_id": awb["emag_id"], "awb_format": "A6"})
             if not pdf.startswith(b"%PDF"):
                 raise EmagError("eMAG did not return a PDF for AWB %s." % awb["emag_id"])
             self.printer_send(self.render_pdf(pdf))

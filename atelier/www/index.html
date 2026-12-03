@@ -165,10 +165,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.7.1';
+const APP_VERSION='1.8.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.8.0',date:'2026-12-03',notes:'eMAG Bulgaria and Hungary: orders from emag.bg and emag.hu are synced too (pick the countries in the app Configuration). Their prices are recorded in RON at the BNR exchange rate, with the original EUR/HUF amount kept in the order note; notifications say which country an order is from. Shipping labels for BG/HU orders are created through that country\'s eMAG, in its currency, with the courier account and pickup address you choose per country in Settings > Shipping labels.'},
   {v:'1.7.1',date:'2026-12-03',notes:'Fixed missing text on PDF labels: the app now includes fonts, so labels whose PDF does not embed its fonts (like the test PDF) print their text, not just the lines and barcodes.'},
   {v:'1.7.0',date:'2026-12-03',notes:'eMAG shipping labels: a label button on eMAG orders creates the AWB on eMAG (after you confirm courier, parcels, weight and the cash-on-delivery amount) and prints it on the USB label printer; Reprint prints it again without creating a new one. Set your courier account, pickup address and sender details in Settings > Shipping labels. Settings > Label printer can now also print a test PDF to check eMAG-style labels.'},
   {v:'1.6.0',date:'2026-12-03',notes:'Label printer: plug the USB label printer into the Home Assistant box and use Settings > Label printer to check it is connected and print a test label. Printing eMAG shipping labels comes next.'},
@@ -290,21 +291,24 @@ async function haPoll(){
 
 /* ---- eMAG shipping labels (AWB) ---- */
 async function haPost(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json();}
+const EMAG_LABEL={ro:'eMAG',bg:'eMAG BG',hu:'eMAG HU'};
+function emCountry(em){return (em&&em.country)||'ro';}
+function emLabel(em){return EMAG_LABEL[emCountry(em)]||'eMAG';}
 function shipSettings(){if(!state.settings.shipping)state.settings.shipping={defaultWeight:0.5,parcels:1,dropoffLocker:false};return state.settings.shipping;}
 function suggestedWeight(o){let g=0;(o.items||[]).forEach(it=>{const p=productByName(it.product);if(p)g+=(+p.materialWeight||0)*(+it.quantity||1);});const dflt=+shipSettings().defaultWeight||0.5;return g?Math.max(0.1,Math.round((g/1000+0.2)*100)/100):dflt;}
 async function awbDialog(id){
   const o=state.orders.find(x=>x.id===id);if(!o||!o.emag)return;
   const em=o.emag;
   if(em.awb){
-    openModal(`<h3>Shipping label &middot; eMAG #${em.id}</h3>
+    openModal(`<h3>Shipping label &middot; ${emLabel(em)} #${em.id}</h3>
       <div class="note">AWB <b>${escapeHtml(em.awb.number||String(em.awb.emag_id))}</b> was created ${em.awb.created?escapeHtml(new Date(em.awb.created*1000).toLocaleString()):''}.</div>
       <div class="note" id="awbOut" style="margin-top:10px"></div>
       <div class="actions"><button class="btn ghost" onclick="closeModal()">Close</button><button class="btn" id="awbReprint">Reprint label</button></div>`);
-    document.getElementById('awbReprint').onclick=async()=>{const out=document.getElementById('awbOut');out.textContent='Printing…';try{const j=await haPost('emag/awb/reprint',{order_id:em.id});out.textContent=j.ok?(j.printed?'Sent to the printer.':'Not printed: '+(j.print_error||'unknown problem')):j.error;}catch(e){out.textContent='Could not reach the Atelier service.';}};
+    document.getElementById('awbReprint').onclick=async()=>{const out=document.getElementById('awbOut');out.textContent='Printing…';try{const j=await haPost('emag/awb/reprint',{order_id:em.id,country:emCountry(em)});out.textContent=j.ok?(j.printed?'Sent to the printer.':'Not printed: '+(j.print_error||'unknown problem')):j.error;}catch(e){out.textContent='Could not reach the Atelier service.';}};
     return;
   }
-  openModal(`<h3>Shipping label &middot; eMAG #${em.id}</h3><div class="note" id="awbBody">Reading the order from eMAG…</div>`);
-  let pv;try{pv=await haPost('emag/awb/preview',{order_id:em.id});}catch(e){pv={ok:false,error:'Could not reach the Atelier service.'};}
+  openModal(`<h3>Shipping label &middot; ${emLabel(em)} #${em.id}</h3><div class="note" id="awbBody">Reading the order from eMAG…</div>`);
+  let pv;try{pv=await haPost('emag/awb/preview',{order_id:em.id,country:emCountry(em)});}catch(e){pv={ok:false,error:'Could not reach the Atelier service.'};}
   const body=document.getElementById('awbBody');if(!body)return;
   if(!pv.ok){body.innerHTML=`<div class="banner"><div>⚠️ ${escapeHtml(pv.error||'Unknown problem')}</div></div><div class="actions"><button class="btn ghost" onclick="closeModal()">Close</button></div>`;return;}
   if(pv.existing){closeModal();o.emag.awb=pv.existing;save();awbDialog(id);return;}
@@ -315,9 +319,9 @@ async function awbDialog(id){
     <div class="grid2">
       <label class="fld">Parcels<input type="number" min="1" step="1" id="awbParcels" value="${+sh.parcels||1}"></label>
       <label class="fld">Weight (kg)<input type="number" min="0.1" step="0.05" id="awbWeight" value="${suggestedWeight(o)}"></label>
-      <label class="fld" style="grid-column:1/3">Cash on delivery (${cur()}) ${isCod?'<span style="font-weight:400;color:var(--muted)">'+pv.cod_parts.map(p=>escapeHtml(p[0])+' '+fmt(p[1])).join(' + ')+'</span>':''}<input type="number" min="0" step="0.01" id="awbCod" value="${pv.cod}" ${isCod?'':'disabled'}></label>
+      <label class="fld" style="grid-column:1/3">Cash on delivery (${escapeHtml(pv.currency||cur())}) ${isCod?'<span style="font-weight:400;color:var(--muted)">'+pv.cod_parts.map(p=>escapeHtml(p[0])+' '+fmt(p[1])).join(' + ')+'</span>':''}<input type="number" min="0" step="0.01" id="awbCod" value="${pv.cod}" ${isCod?'':'disabled'}></label>
     </div>
-    ${isCod?'<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="awbCodOk"> I checked the cash-on-delivery amount against the order on eMAG</label>':''}
+    ${isCod?'<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="awbCodOk"> I checked the cash-on-delivery amount against the order on '+emLabel(em)+'</label>':''}
     <div class="note" style="margin-top:8px">Creating the label books the courier on eMAG${sh.dropoffLocker?' (you drop the parcel off yourself)':' (they come to your pickup address)'}. It then prints on the label printer.</div>
     <div class="note" id="awbOut" style="margin-top:10px"></div>
     <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="awbCreate" ${pv.problems.length?'disabled':''}>Create AWB &amp; print</button></div>`;
@@ -327,7 +331,7 @@ async function awbDialog(id){
     if(isCod&&!document.getElementById('awbCodOk').checked){out.textContent='Tick the box after checking the cash-on-delivery amount.';return;}
     btn.disabled=true;out.textContent='Creating the AWB on eMAG…';
     try{
-      const j=await haPost('emag/awb/create',{order_id:em.id,parcels:+val('awbParcels')||1,weight:+val('awbWeight')||0.5,cod:isCod?(+val('awbCod')||0):0,print:true});
+      const j=await haPost('emag/awb/create',{order_id:em.id,country:emCountry(em),parcels:+val('awbParcels')||1,weight:+val('awbWeight')||0.5,cod:isCod?(+val('awbCod')||0):0,print:true});
       if(!j.ok){out.textContent=j.error||'eMAG refused the AWB.';btn.disabled=false;return;}
       const cur0=state.orders.find(x=>x.id===id);if(cur0&&cur0.emag){cur0.emag.awb=j.awb;save();}
       out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).');
@@ -338,23 +342,34 @@ async function awbDialog(id){
 async function loadShippingPanel(){
   const el=document.getElementById('shippingPanel');if(!el)return;
   const sh=shipSettings();
-  const [c,a]=await Promise.all([haPost('emag/couriers').catch(()=>({ok:false})),haPost('emag/addresses').catch(()=>({ok:false}))]);
-  if(!c.ok&&!a.ok){el.innerHTML=`<div class="note">${escapeHtml((c&&c.error)||'eMAG is not connected yet.')} Shipping labels need the eMAG connection (see eMAG sync above).</div>`;return;}
-  const couriers=(c.results||[]).filter(x=>x.status!==0&&(x.courier_account_type===2||x.courier_account_type===3||x.courier_account_type===undefined));
-  const addrs=(a.results||[]).filter(x=>x.address_type_id===2||x.address_type_id===undefined);
-  if(!sh.addressId){const d=addrs.find(x=>x.is_default)||addrs[0];if(d)sh.addressId=String(d.address_id);}
-  el.innerHTML=`<div class="grid2">
-      <label class="fld">Courier account<select id="shCourier"><option value="">eMAG default</option>${couriers.map(x=>`<option value="${x.account_id}" ${String(sh.courierAccountId)===String(x.account_id)?'selected':''}>${escapeHtml((x.account_display_name||x.courier_name||'')+' ('+(x.courier_name||'')+')')}</option>`).join('')}</select></label>
-      <label class="fld">Pickup address<select id="shAddr">${addrs.map(x=>`<option value="${escapeHtml(String(x.address_id))}" ${String(sh.addressId)===String(x.address_id)?'selected':''}>${escapeHtml((x.city||'')+', '+(x.address||''))}${x.is_default?' (default)':''}</option>`).join('')||'<option value="">no pickup address on eMAG</option>'}</select></label>
+  let countries=['ro'];
+  try{const st=await (await fetch('emag/status',{cache:'no-store'})).json();if(st&&st.countries&&st.countries.length)countries=st.countries.map(c=>c.country);}catch(e){}
+  const lists=await Promise.all(countries.map(c=>Promise.all([haPost('emag/couriers',{country:c}).catch(()=>({ok:false})),haPost('emag/addresses',{country:c}).catch(()=>({ok:false}))])));
+  if(lists.every(([c,a])=>!c.ok&&!a.ok)){const c=lists[0][0];el.innerHTML=`<div class="note">${escapeHtml((c&&c.error)||'eMAG is not connected yet.')} Shipping labels need the eMAG connection (see eMAG sync above).</div>`;return;}
+  const per=c=>c==='ro'?sh:((sh.countries=sh.countries||{})[c]=sh.countries[c]||{});
+  const blocks=countries.map((cc,i)=>{
+    const [c,a]=lists[i];const cfg=per(cc);const multi=countries.length>1;
+    if(!c.ok&&!a.ok)return `<div style="font-weight:600;margin:10px 0 4px">eMAG ${cc.toUpperCase()}</div><div class="note">${escapeHtml(c.error||'Not connected.')}</div>`;
+    const couriers=(c.results||[]).filter(x=>x.status!==0&&(x.courier_account_type===2||x.courier_account_type===3||x.courier_account_type===undefined));
+    const addrs=(a.results||[]).filter(x=>x.address_type_id===2||x.address_type_id===undefined);
+    if(!cfg.addressId){const d=addrs.find(x=>x.is_default)||addrs[0];if(d)cfg.addressId=String(d.address_id);}
+    return `${multi?`<div style="font-weight:600;margin:10px 0 4px">eMAG ${cc.toUpperCase()}</div>`:''}<div class="grid2">
+      <label class="fld">Courier account<select id="shCourier_${cc}"><option value="">eMAG default</option>${couriers.map(x=>`<option value="${x.account_id}" ${String(cfg.courierAccountId)===String(x.account_id)?'selected':''}>${escapeHtml((x.account_display_name||x.courier_name||'')+' ('+(x.courier_name||'')+')')}</option>`).join('')}</select></label>
+      <label class="fld">Pickup address<select id="shAddr_${cc}">${addrs.map(x=>`<option value="${escapeHtml(String(x.address_id))}" ${String(cfg.addressId)===String(x.address_id)?'selected':''}>${escapeHtml((x.city||'')+', '+(x.address||''))}${x.is_default?' (default)':''}</option>`).join('')||'<option value="">no pickup address on eMAG</option>'}</select></label>
+    </div>`;}).join('');
+  el.innerHTML=`${blocks}
+    <div class="grid2" style="margin-top:10px">
       <label class="fld">Sender name<input id="shName" value="${escapeHtml(sh.senderName||'')}"></label>
       <label class="fld">Sender phone<input id="shPhone" value="${escapeHtml(sh.senderPhone||'')}" placeholder="07xxxxxxxx"></label>
       <label class="fld">Default weight (kg)<input type="number" step="0.05" min="0.1" id="shWeight" value="${+sh.defaultWeight||0.5}"></label>
       <label class="fld">Parcels per order<input type="number" step="1" min="1" id="shParcels" value="${+sh.parcels||1}"></label>
     </div>
     <label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="shDrop" ${sh.dropoffLocker?'checked':''}> I drop parcels off at a locker/office myself (no courier pickup)</label>
-    <div class="note" style="margin-top:6px">The weight on each label is suggested from the products' material weight + 0.2 kg packaging; you can change it before creating the label.</div>
+    <div class="note" style="margin-top:6px">The weight on each label is suggested from the products' material weight + 0.2 kg packaging; you can change it before creating the label.${countries.length>1?' Each eMAG country books its own courier, so pick the courier account and pickup address per country.':''}</div>
     <div class="row" style="margin-top:10px"><button class="btn" id="shSave">Save shipping settings</button></div>`;
-  document.getElementById('shSave').onclick=()=>{const s2=shipSettings();s2.courierAccountId=val('shCourier')?+val('shCourier'):null;s2.addressId=val('shAddr')||null;s2.senderName=val('shName').trim();s2.senderPhone=val('shPhone').replace(/[^0-9+]/g,'');s2.defaultWeight=+val('shWeight')||0.5;s2.parcels=Math.max(1,+val('shParcels')||1);s2.dropoffLocker=document.getElementById('shDrop').checked;save();toast('Shipping settings saved');};
+  document.getElementById('shSave').onclick=()=>{const s2=shipSettings();
+    countries.forEach(cc=>{const cfg=cc==='ro'?s2:((s2.countries=s2.countries||{})[cc]=s2.countries[cc]||{});const cs=document.getElementById('shCourier_'+cc),as=document.getElementById('shAddr_'+cc);if(cs)cfg.courierAccountId=cs.value?+cs.value:null;if(as)cfg.addressId=as.value||null;});
+    s2.senderName=val('shName').trim();s2.senderPhone=val('shPhone').replace(/[^0-9+]/g,'');s2.defaultWeight=+val('shWeight')||0.5;s2.parcels=Math.max(1,+val('shParcels')||1);s2.dropoffLocker=document.getElementById('shDrop').checked;save();toast('Shipping settings saved');};
 }
 
 /* ---- Label printer panel (Settings) ---- */
@@ -384,6 +399,7 @@ async function loadEmagPanel(){
   const ok=st.last_ok&&(!st.last_error);
   const prods=state.products.slice().sort((a,b)=>a.name.localeCompare(b.name));
   el.innerHTML=`<div class="note" style="margin-bottom:10px">Status: <b>${ok?'working':(st.last_error?'problem':'starting')}</b> &middot; last check ${escapeHtml(emagWhen(st.last_run))} &middot; checks every ${st.poll_minutes} min</div>
+    ${st.countries&&st.countries.length>1?`<div class="note" style="margin-bottom:10px">${st.countries.map(c=>`${escapeHtml(c.label)}: <b>${c.last_error?'problem':(c.last_ok?'working':'starting')}</b> (${c.imported_orders} imported)`).join(' &middot; ')}</div>`:''}
     ${st.last_error?`<div class="banner"><div>⚠️ ${escapeHtml(st.last_error)}</div></div>`:''}
     <div class="note" style="margin-bottom:10px">Orders imported into Atelier: <b>${st.imported_orders}</b> &middot; eMAG orders being followed: <b>${st.tracked_orders}</b> &middot; open returns: <b>${st.open_returns}</b>${st.initialized?'':' &middot; the first check records your existing orders without importing them'}</div>
     ${st.unlinked&&st.unlinked.length?`<div style="font-weight:600;margin:12px 0 6px">eMAG products not linked to Atelier</div><div class="note" style="margin-bottom:8px">Link each one so future orders use the right product (price stats and inventory). Already imported orders are updated too.</div>

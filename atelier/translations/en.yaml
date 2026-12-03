@@ -4,9 +4,12 @@ configuration:
     description: Your eMAG Marketplace API user (needs API rights). Leave empty to turn the eMAG sync off.
   emag_password:
     name: eMAG API password
+  emag_countries:
+    name: eMAG countries
+    description: The eMAG marketplaces you sell on (ro = emag.ro, bg = emag.bg, hu = emag.hu). Each is checked separately with the same login.
   emag_country:
-    name: eMAG country
-    description: Which eMAG marketplace your shop is on.
+    name: eMAG country (old setting)
+    description: Only used when eMAG countries is empty. Leave it empty.
   poll_minutes:
     name: Check every (minutes)
     description: How often to check eMAG for orders, shipping updates and returns (2-60).

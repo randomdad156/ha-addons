@@ -27,6 +27,12 @@ BASES = {
     "bg": "https://marketplace-api.emag.bg/api-3",
     "hu": "https://marketplace-api.emag.hu/api-3",
 }
+COUNTRIES = ("ro", "bg", "hu")
+# platform currency (eMAG BG switched from BGN to EUR on 1 Jan 2026)
+CURRENCY = {"ro": "RON", "bg": "EUR", "hu": "HUF"}
+LABEL = {"ro": "eMAG", "bg": "eMAG BG", "hu": "eMAG HU"}
+BNR_URL = "https://www.bnr.ro/nbrfxrates.xml"
+FX_MAX_AGE_S = 12 * 3600
 
 ORDER_STATUS = {0: "Canceled", 1: "New", 2: "In progress", 3: "Prepared", 4: "Finalized", 5: "Returned"}
 # eMAG order status -> Atelier order status
@@ -178,6 +184,57 @@ class Notifier:
             return False
 
 
+class Rates:
+    """RON exchange rates from the National Bank of Romania (BNR) daily XML, cached in a file.
+    Used to record eMAG BG/HU order prices in RON like the rest of Atelier."""
+
+    def __init__(self, path, urlopen=None, clock=time.time):
+        self.path = path
+        self._urlopen = urlopen or urllib.request.urlopen
+        self.clock = clock
+        self._lock = threading.Lock()
+        try:
+            with open(path, encoding="utf-8") as f:
+                self.cache = json.load(f) or {}
+        except Exception:
+            self.cache = {}
+
+    @staticmethod
+    def parse(xml):
+        rates = {}
+        for m in re.finditer(r'<Rate currency="([A-Z]{3})"(?:\s+multiplier="(\d+)")?\s*>([0-9.]+)</Rate>', xml):
+            rates[m.group(1)] = float(m.group(3)) / float(m.group(2) or 1)
+        return rates
+
+    def _refresh(self):
+        try:
+            with self._urlopen(urllib.request.Request(BNR_URL), timeout=15) as resp:
+                rates = self.parse(resp.read().decode("utf-8", "replace"))
+        except Exception as e:
+            log("exchange rates not refreshed: %s" % e)
+            return
+        if not rates:
+            return
+        self.cache = {"fetched": self.clock(), "rates": rates}
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.cache, f)
+            os.replace(tmp, self.path)
+        except Exception:
+            pass
+
+    def rate(self, currency):
+        """RON per 1 unit of currency, or None when no rate is known."""
+        currency = (currency or "RON").upper()
+        if currency == "RON":
+            return 1.0
+        with self._lock:
+            if self.clock() - float(self.cache.get("fetched") or 0) > FX_MAX_AGE_S:
+                self._refresh()
+            return (self.cache.get("rates") or {}).get(currency)
+
+
 def gross_price(line):
     """Unit price the customer paid (eMAG sends sale_price without VAT plus a VAT rate)."""
     try:
@@ -277,8 +334,13 @@ def awb_status_text(result):
 
 
 class Sync:
-    def __init__(self, client, store, notifier, options, state_path, clock=time.time):
+    def __init__(self, client, store, notifier, options, state_path, clock=time.time, country="ro",
+                 rates=None):
         self.client = client
+        self.country = country if country in BASES else "ro"
+        self.label = LABEL[self.country]
+        self.currency = CURRENCY[self.country]
+        self.rates = rates
         self.store = store
         self.notifier = notifier
         self.opts = options
@@ -307,7 +369,13 @@ class Sync:
         os.replace(tmp, self.state_path)
 
     def _notify(self, title, message, tag=None):
-        self.notifier.send(title, message, tag)
+        if tag and self.country != "ro":
+            tag = "%s-%s" % (self.country, tag)
+        self.notifier.send(title.replace("eMAG", self.label, 1), message, tag)
+
+    def _mine(self, em):
+        """Is this Atelier order's eMAG link from this sync's country? (older links have no country = RO)"""
+        return (em.get("country") or "ro") == self.country
 
     # ---------- main cycle ----------
     def run_once(self):
@@ -342,7 +410,7 @@ class Sync:
             return True
 
     def _fail(self, msg):
-        log("sync failed: " + msg)
+        log("%s sync failed: %s" % (self.label, msg))
         if msg != self.state.get("last_error"):
             self._notify("eMAG sync problem", msg, "emag-error")
         self.state["last_error"] = msg
@@ -442,12 +510,19 @@ class Sync:
     def _import_order(self, d, o, result):
         orders = d.setdefault("orders", [])
         oid = int(o["id"])
-        if any((x.get("emag") or {}).get("id") == oid for x in orders):
+        if any((x.get("emag") or {}).get("id") == oid and self._mine(x.get("emag") or {}) for x in orders):
             return False
         products = d.get("products") or []
         inventory = d.get("inventory") or []
         threshold = float((d.get("settings") or {}).get("lowStockThreshold", 5) or 0)
         items, unlinked, first_product = [], [], None
+        currency = self.currency
+        for line in o.get("products") or []:
+            if line.get("currency"):
+                currency = str(line["currency"]).upper()
+                break
+        rate = self.rates.rate(currency) if (self.rates and currency != "RON") else (1.0 if currency == "RON" else None)
+        original_total = 0.0
         before = {it.get("id"): float(it.get("qty") or 0) for it in inventory}
         for line in o.get("products") or []:
             try:
@@ -460,8 +535,11 @@ class Sync:
                 continue
             prod = match_product(products, line)
             key = line_key(line)
+            price = gross_price(line)
+            original_total += price * qty
             items.append({"product": prod.get("name") if prod else (line.get("name") or key),
-                          "quantity": qty, "itemSellPrice": gross_price(line), "emagKey": key})
+                          "quantity": qty, "itemSellPrice": round(price * rate, 2) if rate else 0,
+                          "emagKey": key})
             if prod:
                 first_product = first_product or prod
                 for m in prod.get("materials") or []:
@@ -481,7 +559,10 @@ class Sync:
         c = o.get("customer") or {}
         city = c.get("shipping_city") or c.get("billing_city") or ""
         status = TO_ATELIER.get(int(o.get("status", 1)), "Pending")
-        note = "eMAG #%s" % oid
+        note = "%s #%s" % (self.label, oid)
+        if currency != "RON":
+            note += " - %.2f %s" % (original_total, currency)
+            note += (" (RON at BNR %.4f)" % rate) if rate else " (no exchange rate: set the RON price by hand)"
         pay = PAYMENT.get(o.get("payment_mode_id"))
         if pay:
             note += " - " + pay
@@ -498,9 +579,12 @@ class Sync:
             "pointOfContact": c.get("shipping_contact") or c.get("name") or "",
             "notes": note,
             "items": items,
-            "emag": {"id": oid, "status": int(o.get("status", 1))},
+            "emag": {"id": oid, "status": int(o.get("status", 1)), "country": self.country},
         })
         result["imported"] = True
+        result["currency"] = currency
+        result["original_total"] = original_total
+        result["rate"] = rate
         result["items"] = items
         result["unlinked"] = unlinked
         result["city"] = city
@@ -513,7 +597,7 @@ class Sync:
     def _set_order_status(self, d, oid, new_status, emag_status=None):
         for x in d.get("orders") or []:
             em = x.get("emag") or {}
-            if str(em.get("id")) == str(oid):
+            if str(em.get("id")) == str(oid) and self._mine(em):
                 changed = False
                 if emag_status is not None and em.get("status") != emag_status:
                     em["status"] = emag_status
@@ -528,10 +612,14 @@ class Sync:
     def _notify_new_order(self, o, result):
         oid = o["id"]
         items = result.get("items")
-        if not items:
+        if items:
+            total = result.get("original_total") or 0.0
+            currency = result.get("currency") or self.currency
+        else:
             items = [{"product": l.get("name") or "?", "quantity": l.get("quantity") or 1,
                       "itemSellPrice": gross_price(l)} for l in (o.get("products") or [])]
-        total = sum(float(i["itemSellPrice"]) * int(i["quantity"]) for i in items)
+            total = sum(float(i["itemSellPrice"]) * int(i["quantity"]) for i in items)
+            currency = self.currency
         lines = ["%dx %s" % (int(i["quantity"]), i["product"]) for i in items]
         extra = []
         pay = PAYMENT.get(o.get("payment_mode_id"))
@@ -543,7 +631,7 @@ class Sync:
             extra.append(city)
         if o.get("delivery_mode") == "pickup":
             extra.append("locker")
-        msg = "\n".join(lines) + "\nTotal %.2f%s" % (total, (" - " + ", ".join(extra)) if extra else "")
+        msg = "\n".join(lines) + "\nTotal %.2f %s%s" % (total, currency, (" - " + ", ".join(extra)) if extra else "")
         if result.get("unlinked"):
             msg += "\nNot linked to an Atelier product: %s (link it in Atelier > Settings > eMAG sync)" % \
                    ", ".join(result["unlinked"])
@@ -665,6 +753,8 @@ class Sync:
                     for k, v in st["unlinked"].items() if k not in linked_keys]
         return {
             "configured": True,
+            "country": self.country,
+            "label": self.label,
             "running": self.running,
             "last_run": st.get("last_run"),
             "last_ok": st.get("last_ok"),
@@ -696,6 +786,68 @@ class Sync:
             self._wake.wait(self.poll_minutes() * 60 + random.uniform(0, 30))
 
 
+class MultiSync:
+    """One Sync per eMAG country (each country is a separate eMAG platform and API)."""
+
+    def __init__(self, syncs):
+        self.syncs = syncs  # country -> Sync, in display order
+
+    def get(self, country):
+        country = (country or "ro").lower()
+        if country not in self.syncs:
+            raise EmagError("eMAG %s is not enabled in the Atelier app Configuration (emag_countries)." %
+                            country.upper())
+        return self.syncs[country]
+
+    def trigger(self):
+        for s in self.syncs.values():
+            s.trigger()
+
+    def status(self, data=None):
+        parts = [s.status(data) for s in self.syncs.values()]
+        unlinked, seen = [], set()
+        for p in parts:
+            for u in p["unlinked"]:
+                if u["key"] not in seen:
+                    seen.add(u["key"])
+                    unlinked.append(u)
+        errors = ["%s: %s" % (p["label"], p["last_error"]) for p in parts if p.get("last_error")]
+        runs = [p["last_run"] for p in parts if p.get("last_run")]
+        oks = [p.get("last_ok") for p in parts]
+        return {
+            "configured": True,
+            "countries": [{"country": p["country"], "label": p["label"], "last_run": p["last_run"],
+                           "last_ok": p["last_ok"], "last_error": p["last_error"],
+                           "imported_orders": p["imported_orders"]} for p in parts],
+            "running": any(p["running"] for p in parts),
+            "last_run": min(runs) if len(runs) == len(parts) and runs else None,
+            "last_ok": min(oks) if all(oks) else None,
+            "last_error": " / ".join(errors) or None,
+            "initialized": all(p["initialized"] for p in parts),
+            "tracked_orders": sum(p["tracked_orders"] for p in parts),
+            "imported_orders": sum(p["imported_orders"] for p in parts),
+            "open_returns": sum(p["open_returns"] for p in parts),
+            "unlinked": unlinked,
+            "poll_minutes": parts[0]["poll_minutes"] if parts else 5,
+        }
+
+
+def countries_from(opts):
+    raw = opts.get("emag_countries")
+    if isinstance(raw, str):
+        raw = re.split(r"[\s,;]+", raw)
+    out = []
+    for c in raw or [opts.get("emag_country") or "ro"]:
+        c = str(c or "").strip().lower()
+        if c in BASES and c not in out:
+            out.append(c)
+    return out or ["ro"]
+
+
+def state_file(data_dir, country):
+    return os.path.join(data_dir, "emag-state.json" if country == "ro" else "emag-state-%s.json" % country)
+
+
 def load_options(path="/data/options.json"):
     try:
         with open(path, encoding="utf-8") as f:
@@ -705,16 +857,22 @@ def load_options(path="/data/options.json"):
 
 
 def start(store, data_dir="/data"):
-    """Start the background sync if eMAG credentials are configured. Returns the Sync or None."""
+    """Start the background sync (one per enabled eMAG country) if credentials are configured.
+    Returns a MultiSync or None."""
     opts = load_options(os.path.join(data_dir, "options.json"))
     user = (opts.get("emag_username") or "").strip()
     pw = opts.get("emag_password") or ""
     if not user or not pw:
         log("eMAG sync off: set emag_username and emag_password in the add-on Configuration tab.")
         return None
-    client = EmagClient(user, pw, (opts.get("emag_country") or "ro").lower())
-    sync = Sync(client, store, Notifier(opts.get("notify_service")), opts,
-                os.path.join(data_dir, "emag-state.json"))
-    threading.Thread(target=sync.loop, name="emag-sync", daemon=True).start()
-    log("eMAG sync started (every %d min)" % sync.poll_minutes())
-    return sync
+    notifier = Notifier(opts.get("notify_service"))
+    rates = Rates(os.path.join(data_dir, "fx-rates.json"))
+    syncs = {}
+    for c in countries_from(opts):
+        syncs[c] = Sync(EmagClient(user, pw, c), store, notifier, opts, state_file(data_dir, c),
+                        country=c, rates=rates)
+        threading.Thread(target=syncs[c].loop, name="emag-sync-" + c, daemon=True).start()
+    multi = MultiSync(syncs)
+    log("eMAG sync started for %s (every %d min)" % (", ".join(LABEL[c] for c in syncs),
+                                                     next(iter(syncs.values())).poll_minutes()))
+    return multi
