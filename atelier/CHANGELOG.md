@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.0 (2026-12-04)
+
+- Parcel tracking: type the AWB number in the order editor (labels made in Atelier fill it in by themselves) and Atelier follows the parcel with the courier (eMAG Courier / EasyBox and Sameday AWBs). The courier status shows under the order status in Orders - click it for the full history - and the order moves to Shipped and Delivered by itself. Notifications for deliveries, failed delivery attempts, parcels waiting in a locker and parcels coming back.
+
 ## 1.9.0 (2026-12-04)
 
 - Orders that were already on eMAG before the sync started can now be followed too: link an order you entered by hand with the new eMAG order # field in the order editor, or add an eMAG order to Atelier by its number in Settings > eMAG sync. Linked orders follow eMAG (cancellations, returns, refunds), and shipped cash-on-delivery orders are marked Delivered once eMAG reports the cash as collected.

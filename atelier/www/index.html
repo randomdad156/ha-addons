@@ -165,10 +165,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.9.0';
+const APP_VERSION='1.10.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.10.0',date:'2026-12-04',notes:'Parcel tracking: type the AWB number in the order editor (labels made in Atelier fill it in by themselves) and Atelier follows the parcel with the courier (eMAG Courier / Sameday AWBs). The courier status shows under the order status in Orders - click it for the full history - and the order moves to Shipped and Delivered by itself. Notifications for deliveries, failed delivery attempts, parcels waiting in a locker and parcels coming back.'},
   {v:'1.9.0',date:'2026-12-04',notes:'Orders that were already on eMAG before the sync started can now be followed too: link an order you entered by hand with the new eMAG order # field in the order editor, or add an eMAG order to Atelier by its number in Settings > eMAG sync. Linked orders follow eMAG (cancellations, returns, refunds), and shipped cash-on-delivery orders are marked Delivered once eMAG reports the cash as collected. The label button now refuses orders eMAG already shows as finalized, so a second courier is never booked by mistake.'},
   {v:'1.8.0',date:'2026-12-03',notes:'eMAG Bulgaria and Hungary: orders from emag.bg and emag.hu are synced too (pick the countries in the app Configuration). Their prices are recorded in RON at the BNR exchange rate, with the original EUR/HUF amount kept in the order note; notifications say which country an order is from. Shipping labels for BG/HU orders are created through that country\'s eMAG, in its currency, with the courier account and pickup address you choose per country in Settings > Shipping labels.'},
   {v:'1.7.1',date:'2026-12-03',notes:'Fixed missing text on PDF labels: the app now includes fonts, so labels whose PDF does not embed its fonts (like the test PDF) print their text, not just the lines and barcodes.'},
@@ -295,6 +296,20 @@ async function haPost(path,body){const r=await fetch(path,{method:'POST',headers
 const EMAG_LABEL={ro:'eMAG',bg:'eMAG BG',hu:'eMAG HU'};
 function emCountry(em){return (em&&em.country)||'ro';}
 function emLabel(em){return EMAG_LABEL[emCountry(em)]||'eMAG';}
+function orderAwb(o){const t=o.tracking||{};if(t.number)return t.number;const a=(o.emag&&o.emag.awb)||{};return a.number||'';}
+function trkWhen(iso){if(!iso)return '';const d=new Date(iso);if(isNaN(d))return '';return d.toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}
+function trackLine(o){const t=o.tracking;if(!HA_BUILD||!orderAwb(o))return '';
+  if(!t||!t.checked)return `<div class="trk" data-trk="${o.id}" style="font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer">🚚 checking AWB…</div>`;
+  if(t.error)return `<div class="trk" data-trk="${o.id}" style="font-size:11px;color:var(--bad,#e5484d);margin-top:3px;cursor:pointer">⚠️ AWB not found</div>`;
+  const ico=t.isReturn?'↩️':(t.stateId===5?'✅':(t.stateId===10?'⚠️':'🚚'));
+  return `<div class="trk" data-trk="${o.id}" title="${escapeHtml(t.text||'')}" style="font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ico} ${escapeHtml(t.state||'')} &middot; ${escapeHtml(trkWhen(t.date))}</div>`;}
+function trackDialog(id){const o=state.orders.find(x=>x.id===id);if(!o)return;const t=o.tracking||{};const awb=orderAwb(o);
+  const hist=(t.history||[]).map(e=>`<tr><td style="white-space:nowrap;vertical-align:top">${escapeHtml(trkWhen(e.date))}</td><td><b>${escapeHtml(e.state)}</b>${e.text&&e.text!==e.state?'<div class="note">'+escapeHtml(e.text)+'</div>':''}${e.reason?'<div class="note">'+escapeHtml(e.reason)+'</div>':''}</td><td style="vertical-align:top">${escapeHtml(e.place||'')}</td></tr>`).join('');
+  openModal(`<h3>Parcel &middot; AWB ${escapeHtml(awb)}</h3>
+    <div class="note" style="margin-bottom:8px">${escapeHtml(o.pointOfContact||'')}${o.emag&&o.emag.id?' &middot; '+emLabel(o.emag)+' #'+o.emag.id:''} &middot; ${escapeHtml(t.courier||'Sameday')}${t.checked?' &middot; checked '+escapeHtml(new Date(t.checked*1000).toLocaleString()):''}</div>
+    ${t.error?`<div class="banner"><div>⚠️ ${escapeHtml(t.error)} Check the number in the order editor.</div></div>`:''}
+    ${hist?`<div class="tablewrap" style="max-height:50vh;overflow:auto"><table><tbody>${hist}</tbody></table></div>`:(t.error?'':'<div class="note">Not checked yet - it takes up to a few minutes.</div>')}
+    <div class="actions"><a class="btn ghost" href="https://sameday.ro/#awb=${encodeURIComponent(awb)}" target="_blank" rel="noopener">Open on sameday.ro</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
 function shipSettings(){if(!state.settings.shipping)state.settings.shipping={defaultWeight:0.5,parcels:1,dropoffLocker:false};return state.settings.shipping;}
 function suggestedWeight(o){let g=0;(o.items||[]).forEach(it=>{const p=productByName(it.product);if(p)g+=(+p.materialWeight||0)*(+it.quantity||1);});const dflt=+shipSettings().defaultWeight||0.5;return g?Math.max(0.1,Math.round((g/1000+0.2)*100)/100):dflt;}
 async function awbDialog(id){
@@ -759,10 +774,10 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td>${orderItems(o).map(i=>`<div>${(+i.quantity||0)>1?i.quantity+'\u00d7 ':''}${escapeHtml(i.product)}</div>`).join('')}${o.notes?` <span class="pill" title="${escapeHtml(o.notes)}">note</span>`:''}</td>
       <td class="num">${orderQty(o)}</td>
       <td>${escapeHtml(o.platform)}</td>
-      <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></td>
+      <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}</td>
       <td>${escapeHtml(o.pointOfContact||'')}</td>
-      <td style="text-align:right">${HA_BUILD&&o.emag?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
+      <td style="text-align:right">${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
   document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();const el=document.getElementById('oq');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(_){}}};
@@ -772,6 +787,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   content.querySelectorAll('th[data-s]').forEach(th=>th.onclick=()=>{const s=th.dataset.s;if(f.sort===s)f.dir*=-1;else{f.sort=s;f.dir=1;}renderOrders();});
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>orderModal(b.dataset.edit));
   content.querySelectorAll('[data-awb]').forEach(b=>b.onclick=()=>awbDialog(b.dataset.awb));
+  content.querySelectorAll('[data-trk]').forEach(b=>b.onclick=()=>trackDialog(b.dataset.trk));
   content.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>confirmDel('order',b.dataset.del));
   content.querySelectorAll('select[data-status]').forEach(sel=>sel.onchange=()=>{const o=state.orders.find(x=>x.id===sel.dataset.status);if(o){o.status=sel.value;sel.className='statussel b-'+sel.value.replace(' ','');save();toast('Status → '+sel.value);}});
 }
@@ -788,7 +804,8 @@ function orderModal(id){
       <label class="fld">Status<select id="f_status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></label>
       <label class="fld">Point of contact<input id="f_contact" value="${escapeHtml(o.pointOfContact||'')}"></label>
       ${HA_BUILD?`<label class="fld">eMAG order # <span style="font-weight:400;color:var(--muted)">(links this order to eMAG)</span><input id="f_emagId" inputmode="numeric" value="${o.emag&&o.emag.id?o.emag.id:''}" placeholder="blank = not an eMAG order" ${o.emag&&o.emag.awb?'disabled':''}></label>
-      <label class="fld">eMAG country<select id="f_emagCountry" ${o.emag&&o.emag.awb?'disabled':''}>${['ro','bg','hu'].map(c=>`<option value="${c}" ${emCountry(o.emag)===c?'selected':''}>eMAG ${c.toUpperCase()}</option>`).join('')}</select></label>`:''}
+      <label class="fld">eMAG country<select id="f_emagCountry" ${o.emag&&o.emag.awb?'disabled':''}>${['ro','bg','hu'].map(c=>`<option value="${c}" ${emCountry(o.emag)===c?'selected':''}>eMAG ${c.toUpperCase()}</option>`).join('')}</select></label>
+      <label class="fld" style="grid-column:1/3">AWB number <span style="font-weight:400;color:var(--muted)">(follows the parcel with the courier - eMAG Courier / Sameday)</span><input id="f_awb" value="${escapeHtml(orderAwb(o))}" placeholder="e.g. 4EMG…" ${o.emag&&o.emag.awb?'disabled':''}></label>`:''}
       <div style="grid-column:1/3"><div style="font-size:12px;font-weight:500;margin-bottom:6px">Items</div>
         <div id="f_items" style="display:flex;flex-direction:column;gap:8px"></div>
         <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" class="btn sm ghost" id="f_addItem">+ Add item</button><span class="note" id="f_ototal"></span></div>
@@ -833,9 +850,15 @@ function orderModal(id){
           obj.emag={id:eid,country:ec};relinked=true;}}
       else if(o.emag){obj.emag=null;}
     }
-    if(id){const t=state.orders.find(x=>x.id===id);Object.assign(t,obj);if(t.emag===null)delete t.emag;}else{if(obj.emag===null)delete obj.emag;obj.id=uid();obj.createdAt=Date.now();state.orders.push(obj);obj.items.forEach(it=>{const _pr=productByName(it.product);if(_pr&&_pr.materials&&_pr.materials.length){_pr.materials.forEach(m=>{const _it=invById(m.invId);if(_it)_it.qty=Math.max(0,(+_it.qty||0)-(+m.qty||0)*(+it.quantity||0));});}});}
+    let retrack=false;
+    if(HA_BUILD&&document.getElementById('f_awb')&&!(o.emag&&o.emag.awb)){
+      const awb=String(val('f_awb')).replace(/[^0-9A-Za-z]/g,'').toUpperCase(),cur0=((o.tracking||{}).number||'').replace(/[^0-9A-Za-z]/g,'').toUpperCase();
+      if(awb!==cur0){obj.tracking=awb?{number:awb}:null;retrack=!!awb;}
+    }
+    if(id){const t=state.orders.find(x=>x.id===id);Object.assign(t,obj);if(t.emag===null)delete t.emag;if(t.tracking===null)delete t.tracking;}else{if(obj.emag===null)delete obj.emag;if(obj.tracking===null)delete obj.tracking;obj.id=uid();obj.createdAt=Date.now();state.orders.push(obj);obj.items.forEach(it=>{const _pr=productByName(it.product);if(_pr&&_pr.materials&&_pr.materials.length){_pr.materials.forEach(m=>{const _it=invById(m.invId);if(_it)_it.qty=Math.max(0,(+_it.qty||0)-(+m.qty||0)*(+it.quantity||0));});}});}
     closeModal();save();renderOrders();toast(relinked?'Order saved - linking to eMAG…':'Order saved');
     if(relinked)setTimeout(()=>{fetch('emag/sync',{method:'POST'}).catch(()=>{});},2500);
+    if(retrack)setTimeout(()=>{fetch('tracking/check',{method:'POST'}).catch(()=>{});setTimeout(haPoll,6000);},2500);
   };
 }
 

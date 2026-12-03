@@ -18,6 +18,7 @@ Routes (any ingress prefix):
   POST .../printer/test     print one test label (TSPL text)
   POST .../printer/test-pdf print a sample A6 PDF (PDF -> bitmap path)
   POST .../emag/awb/preview|create|reprint   shipping labels (JSON body {order_id, country, ...})
+  POST .../tracking/check                    check courier tracking now (after typing an AWB number)
   POST .../emag/import                       add one existing eMAG order ({order_id, country})
   POST .../emag/couriers|addresses           eMAG courier accounts / pickup addresses ({country})
 """
@@ -28,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emag_sync  # noqa: E402
 import label_printer  # noqa: E402
 import emag_awb  # noqa: E402
+import tracking  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -123,6 +125,7 @@ _print_lock = threading.Lock()
 
 
 LABELS = None
+TRACKER = None
 
 
 def printer_send(data):
@@ -156,6 +159,7 @@ ACTIONS = {
                                                        b.get("cod"), bool(b.get("print", True)),
                                                        b.get("country")),
     "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"]), b.get("country")),
+    "/tracking/check": lambda b: (TRACKER.trigger() if TRACKER else None) or {"ok": bool(TRACKER)},
     "/emag/import": lambda b: need_sync(b.get("country")).import_one(int(b["order_id"])),
     "/emag/couriers": lambda b: {"ok": True, "results": need_labels().client(b.get("country"))
                                  .call("/courier_accounts/read") or []},
@@ -238,6 +242,8 @@ if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
     SYNC = emag_sync.start(STORE, DATA_DIR)
     LABELS = make_labels(SYNC)
+    TRACKER = tracking.start(STORE, emag_sync.Notifier(
+        emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("notify_service")))
     PRINTER_DEVICE = (emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("printer_device")
                       or PRINTER_DEVICE)
     print("Label printer: %s (%s)" % (PRINTER_DEVICE, "found" if os.path.exists(PRINTER_DEVICE)

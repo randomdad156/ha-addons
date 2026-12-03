@@ -57,11 +57,26 @@ The first check does not import the orders already on eMAG. To follow one of the
   existing eMAG order** and press **Add**. It is imported with its products and lowers
   inventory, like a new order.
 
-Linked orders then follow eMAG like imported ones (cancellations, returns, refunds). eMAG
-only reports courier tracking for labels created through its API (from Atelier), not for
-labels made in the eMAG portal; for those, a shipped cash-on-delivery order is marked
-Delivered once eMAG reports the cash as collected (checked hourly for 30 days). Card-paid
-orders with portal labels need marking as Delivered by hand.
+Linked orders then follow eMAG like imported ones (cancellations, returns, refunds). A
+shipped cash-on-delivery order is also marked Delivered once eMAG reports the cash as
+collected. For the parcel itself, add its AWB number (see Parcel tracking).
+
+## Parcel tracking
+
+Type the AWB number in the order editor (**AWB number**; labels created in Atelier fill it
+in by themselves). Atelier asks the courier about the parcel every 30 minutes until it is
+delivered (for up to 45 days):
+
+- the latest courier status shows under the order status in **Orders**; click it for the
+  full history and a link to the courier's tracking page;
+- the order moves to **Shipped** and then **Delivered** by itself (never backwards, and
+  never for cancelled or returned orders);
+- you get a notification when a parcel is delivered, when a delivery attempt fails, when
+  it waits in a locker / pickup point, and when it is coming back.
+
+It works with eMAG Courier / EasyBox AWBs ("4EMG..."), which Sameday carries, and with
+Sameday AWBs. Only the AWB number is sent to the courier. A number the courier does not
+know is shown as "AWB not found" (checked three times, then left alone until you change it).
 
 ### Linking products
 
@@ -94,8 +109,9 @@ the path eMAG labels take (PDF to image): the black square must print black.
    printer. The button then turns into 🏷️ **Reprint**, which never creates a second AWB.
 
 If printing fails, the AWB still exists on eMAG; fix the printer and use Reprint.
-Shipping updates for these AWBs are followed automatically by the eMAG sync. The 📦 button
-refuses orders that eMAG already shows as finalized, since they already have a label.
+Shipping updates for these AWBs are followed automatically. The 📦 button is hidden for
+orders that already have an AWB number and refuses orders that eMAG already shows as
+finalized, since they already have a label.
 
 ### Known limits
 
