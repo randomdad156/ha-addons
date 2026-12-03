@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.1 (2026-12-04)
+
+- Layout: the app now uses the full width of the screen, long product and contact names wrap instead of pushing the edit/delete buttons off-screen, and those buttons stay pinned to the right of the Orders table. On phones the menu moves to a bottom bar, tables show each row as a card, and dialogs fit the screen.
+
 ## 1.10.0 (2026-12-04)
 
 - Parcel tracking: type the AWB number in the order editor (labels made in Atelier fill it in by themselves) and Atelier follows the parcel with the courier (eMAG Courier / EasyBox and Sameday AWBs). The courier status shows under the order status in Orders - click it for the full history - and the order moves to Shipped and Delivered by itself. Notifications for deliveries, failed delivery attempts, parcels waiting in a locker and parcels coming back.

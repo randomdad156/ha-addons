@@ -39,7 +39,7 @@ a{color:var(--accent)}
 .topbar{padding:16px 24px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:16px;position:sticky;top:0;background:rgba(15,17,23,.85);backdrop-filter:blur(8px);z-index:5}
 .topbar h1{margin:0;font-size:20px;font-weight:650}
 .topbar .sub{color:var(--muted);font-size:12.5px;margin-top:2px}
-.content{padding:24px;max-width:1180px}
+.content{padding:24px;width:100%}
 /* Generic */
 .row{display:flex;gap:12px;flex-wrap:wrap}
 .btn{background:var(--accent);border:none;color:#fff;padding:9px 14px;border-radius:8px;font-weight:600;font-size:13px}
@@ -64,6 +64,9 @@ th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);white
 th{color:var(--muted);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;cursor:pointer;user-select:none}
 tbody tr:hover{background:var(--panel2)}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.wrap{white-space:normal;min-width:150px}
+td.acts{position:sticky;right:0;background:var(--panel);text-align:right}
+tbody tr:hover td.acts{background:var(--panel2)}
 .tablewrap{overflow:auto;border-radius:8px}
 .badge{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600}
 .b-Delivered{background:rgba(76,201,160,.16);color:#5fd6ad}
@@ -100,6 +103,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
 .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-top:8px}
 .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .note{font-size:12px;color:var(--muted);line-height:1.6}
+.note,.hint{overflow-wrap:anywhere}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:11px 18px;border-radius:10px;box-shadow:var(--shadow);opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;z-index:80;font-size:13px}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(-4px)}
 .banner{background:rgba(109,139,255,.1);border:1px solid rgba(109,139,255,.4);border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:13px;display:flex;gap:12px;align-items:center;justify-content:space-between}
@@ -107,7 +111,43 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
 .subnav{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
 .subnav button{background:var(--panel2);border:1px solid var(--line);color:var(--muted);padding:7px 14px;border-radius:8px;font-size:13px}
 .subnav button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
-@media(max-width:760px){.sidebar{width:60px}.brand span,.nav button span.lbl,.storage{display:none}.grid2{grid-template-columns:1fr}}
+@media(max-width:760px){
+  body{font-size:13.5px}
+  .app{flex-direction:column}
+  .sidebar{position:fixed;left:0;right:0;bottom:0;top:auto;width:100%;height:auto;flex-direction:row;z-index:40;border-right:none;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+  .brand,.storage{display:none}
+  .nav{flex-direction:row;padding:4px;gap:0;overflow-x:auto;flex:1}
+  .nav button{flex:1 1 0;min-width:48px;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;font-size:10px;text-align:center;border-radius:8px}
+  .nav .ico{width:auto;font-size:18px;line-height:1}
+  .nav button span.lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .main{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+  .topbar{padding:10px 12px;flex-wrap:wrap;gap:8px}
+  .topbar h1{font-size:17px}
+  .topbar .sub{display:none}
+  .content{padding:12px}
+  .panel{padding:14px}
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .kpi{padding:12px}.kpi .val{font-size:19px}
+  .grid2{grid-template-columns:1fr}
+  .filters>*{flex:1 1 140px;min-width:0}
+  input[type=search]{min-width:0;width:100%}
+  .modal-bg{padding:10px 6px;align-items:flex-start}
+  .modal{padding:16px;border-radius:12px}
+  .modal .actions{flex-wrap:wrap}
+  .banner{flex-wrap:wrap}
+  /* tables become one card per row (labels come from the header) */
+  table.rtable,table.rtable tbody,table.rtable tr,table.rtable td{display:block;width:100%}
+  table.rtable thead{display:none}
+  table.rtable tr{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:10px;padding:6px 12px}
+  table.rtable tbody tr:hover{background:var(--panel)}
+  table.rtable td{position:relative;border:none;padding:6px 0 6px 38%;text-align:right;white-space:normal;min-height:30px;min-width:0}
+  table.rtable td::before{content:attr(data-label);position:absolute;left:0;top:7px;width:36%;text-align:left;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.3px}
+  table.rtable td[data-label=""]{padding-left:0}
+  table.rtable td.acts{position:static;background:none;border-top:1px solid var(--line);margin-top:4px;padding-top:8px}
+  table.rtable td input,table.rtable td select{max-width:100%}
+  .tablewrap{overflow:visible}
+  .panel[style*="padding:0"] .tablewrap{padding:10px}
+}
 </style>
 </head>
 <body>
@@ -165,10 +205,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.10.0';
+const APP_VERSION='1.10.1';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.10.1',date:'2026-12-04',notes:'Layout: the app now uses the full width of the screen, long product and contact names wrap instead of pushing the edit/delete buttons off-screen, and the buttons stay pinned to the right of the Orders table. On phones the menu moves to a bottom bar, tables show each row as a card, and dialogs fit the screen.'},
   {v:'1.10.0',date:'2026-12-04',notes:'Parcel tracking: type the AWB number in the order editor (labels made in Atelier fill it in by themselves) and Atelier follows the parcel with the courier (eMAG Courier / Sameday AWBs). The courier status shows under the order status in Orders - click it for the full history - and the order moves to Shipped and Delivered by itself. Notifications for deliveries, failed delivery attempts, parcels waiting in a locker and parcels coming back.'},
   {v:'1.9.0',date:'2026-12-04',notes:'Orders that were already on eMAG before the sync started can now be followed too: link an order you entered by hand with the new eMAG order # field in the order editor, or add an eMAG order to Atelier by its number in Settings > eMAG sync. Linked orders follow eMAG (cancellations, returns, refunds), and shipped cash-on-delivery orders are marked Delivered once eMAG reports the cash as collected. The label button now refuses orders eMAG already shows as finalized, so a second courier is never booked by mistake.'},
   {v:'1.8.0',date:'2026-12-03',notes:'eMAG Bulgaria and Hungary: orders from emag.bg and emag.hu are synced too (pick the countries in the app Configuration). Their prices are recorded in RON at the BNR exchange rate, with the original EUR/HUF amount kept in the order note; notifications say which country an order is from. Shipping labels for BG/HU orders are created through that country\'s eMAG, in its currency, with the courier account and pickup address you choose per country in Settings > Shipping labels.'},
@@ -310,6 +351,7 @@ function trackDialog(id){const o=state.orders.find(x=>x.id===id);if(!o)return;co
     ${t.error?`<div class="banner"><div>⚠️ ${escapeHtml(t.error)} Check the number in the order editor.</div></div>`:''}
     ${hist?`<div class="tablewrap" style="max-height:50vh;overflow:auto"><table><tbody>${hist}</tbody></table></div>`:(t.error?'':'<div class="note">Not checked yet - it takes up to a few minutes.</div>')}
     <div class="actions"><a class="btn ghost" href="https://sameday.ro/#awb=${encodeURIComponent(awb)}" target="_blank" rel="noopener">Open on sameday.ro</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
+function labelTables(root){(root||document).querySelectorAll('.content table').forEach(t=>{const head=t.tHead;if(!head||!head.rows.length)return;t.classList.add('rtable');const names=[...head.rows[0].cells].map(c=>c.textContent.trim());[...t.tBodies].forEach(b=>[...b.rows].forEach(r=>{if(r.cells.length===1)return;[...r.cells].forEach((c,i)=>{if(!c.hasAttribute('data-label'))c.setAttribute('data-label',names[i]||'');});}));});}
 function shipSettings(){if(!state.settings.shipping)state.settings.shipping={defaultWeight:0.5,parcels:1,dropoffLocker:false};return state.settings.shipping;}
 function suggestedWeight(o){let g=0;(o.items||[]).forEach(it=>{const p=productByName(it.product);if(p)g+=(+p.materialWeight||0)*(+it.quantity||1);});const dflt=+shipSettings().defaultWeight||0.5;return g?Math.max(0.1,Math.round((g/1000+0.2)*100)/100):dflt;}
 async function awbDialog(id){
@@ -771,13 +813,13 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
     <th data-s="pointOfContact">Contact</th><th></th></tr></thead><tbody>
     ${rows.length?rows.map(o=>`<tr>
       <td>${o.orderDate||''}</td>
-      <td>${orderItems(o).map(i=>`<div>${(+i.quantity||0)>1?i.quantity+'\u00d7 ':''}${escapeHtml(i.product)}</div>`).join('')}${o.notes?` <span class="pill" title="${escapeHtml(o.notes)}">note</span>`:''}</td>
+      <td class="wrap">${orderItems(o).map(i=>`<div>${(+i.quantity||0)>1?i.quantity+'\u00d7 ':''}${escapeHtml(i.product)}</div>`).join('')}${o.notes?` <span class="pill" title="${escapeHtml(o.notes)}">note</span>`:''}</td>
       <td class="num">${orderQty(o)}</td>
       <td>${escapeHtml(o.platform)}</td>
       <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}</td>
-      <td>${escapeHtml(o.pointOfContact||'')}</td>
-      <td style="text-align:right">${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
+      <td class="wrap">${escapeHtml(o.pointOfContact||'')}</td>
+      <td class="acts">${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
   document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();const el=document.getElementById('oq');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(_){}}};
@@ -1293,6 +1335,7 @@ document.getElementById('btnExport').onclick=exportData;
 document.getElementById('btnImport').onclick=()=>document.getElementById('fileInput').click();
 window.setView=setView;window.closeModal=closeModal;
 
+new MutationObserver(()=>labelTables(content)).observe(content,{childList:true,subtree:true});
 const _bv=document.getElementById('brandVer');if(_bv){_bv.textContent='v'+APP_VERSION;_bv.onclick=showChangelog;}
 document.title='Atelier (HA) v'+APP_VERSION;
 (async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();if(HA_BUILD){setInterval(haPoll,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)haPoll();});}})();
