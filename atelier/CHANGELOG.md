@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1 (2026-12-03)
+
+- Fixed missing text on PDF labels: the app now includes fonts, so labels whose PDF does not embed its fonts (like the test PDF) print their text, not just the lines and barcodes.
+
 ## 1.7.0 (2026-12-03)
 
 - eMAG shipping labels: a label button on eMAG orders creates the AWB on eMAG (after you confirm courier, parcels, weight and the cash-on-delivery amount) and prints it on the USB label printer; Reprint prints it again without creating a new one. Set your courier account, pickup address and sender details in Settings > Shipping labels.

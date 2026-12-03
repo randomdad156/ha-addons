@@ -165,10 +165,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.7.0';
+const APP_VERSION='1.7.1';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.7.1',date:'2026-12-03',notes:'Fixed missing text on PDF labels: the app now includes fonts, so labels whose PDF does not embed its fonts (like the test PDF) print their text, not just the lines and barcodes.'},
   {v:'1.7.0',date:'2026-12-03',notes:'eMAG shipping labels: a label button on eMAG orders creates the AWB on eMAG (after you confirm courier, parcels, weight and the cash-on-delivery amount) and prints it on the USB label printer; Reprint prints it again without creating a new one. Set your courier account, pickup address and sender details in Settings > Shipping labels. Settings > Label printer can now also print a test PDF to check eMAG-style labels.'},
   {v:'1.6.0',date:'2026-12-03',notes:'Label printer: plug the USB label printer into the Home Assistant box and use Settings > Label printer to check it is connected and print a test label. Printing eMAG shipping labels comes next.'},
   {v:'1.5.0',date:'2026-12-03',notes:'eMAG sync: new eMAG orders are added to Atelier automatically (with inventory decrement), their status follows eMAG, and Home Assistant notifies you about new orders, cancellations, shipping updates, return requests, refunds and low inventory. Link eMAG products to Atelier products in Settings > eMAG sync or in the product editor. Saves are now safe across several open tabs: changes made elsewhere are merged instead of overwritten, and the app refreshes itself when the data changes.'},

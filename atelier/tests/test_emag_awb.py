@@ -189,6 +189,12 @@ class BitmapTests(unittest.TestCase):
     def test_pdf_to_label(self):
         out = label_printer.pdf_to_label(label_printer.sample_pdf())
         self.assertIn(b"BITMAP 0,36,100,1128,0,", out)
+        # the text block (between the square and the stripes, inside the border) must have ink:
+        # without fonts installed only the border bytes are dark (~460), with fonts ~1600
+        start = out.index(b"BITMAP 0,36,100,1128,0,") + len(b"BITMAP 0,36,100,1128,0,")
+        px = out[start:start + 100 * 1128]
+        dark = sum(1 for r in range(330, 560) for c in range(30, 99) if px[r * 100 + c] != 0xFF)
+        self.assertGreater(dark, 1000, "label text did not render - are fonts installed?")
 
 
 if __name__ == "__main__":
