@@ -74,8 +74,10 @@ delivered (for up to 45 days):
 - you get a notification when a parcel is delivered, when a delivery attempt fails, when
   it waits in a locker / pickup point, and when it is coming back.
 
-It works with eMAG Courier / EasyBox AWBs ("4EMG..."), which Sameday carries, and with
-Sameday AWBs. Only the AWB number is sent to the courier. A number the courier does not
+It works with eMAG Courier / EasyBox AWBs ("4EMG..."), which Sameday carries, with
+Sameday AWBs, and with Packeta parcels (eMAG Hungary "Pactic Packeta" labels: 10-digit
+numbers, or Z + 10 digits); the courier is recognised from the number. Only the AWB number
+is sent to the courier. A number the courier does not
 know is shown as "AWB not found" (checked three times, then left alone until you change it).
 
 ### Linking products

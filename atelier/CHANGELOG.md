@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.11.0 (2026-12-04)
+
+- Parcel tracking now also follows Packeta parcels (Hungary, 10-digit numbers) besides eMAG Courier / Sameday ones; the courier is recognised from the number.
+- The parcel status under each order is shown in full (it was cut off with "…"), with an icon for in-locker, delivered, failed and returning parcels.
+
 ## 1.10.1 (2026-12-04)
 
 - Layout: the app now uses the full width of the screen, long product and contact names wrap instead of pushing the edit/delete buttons off-screen, and those buttons stay pinned to the right of the Orders table. On phones the menu moves to a bottom bar, tables show each row as a card, and dialogs fit the screen.

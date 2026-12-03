@@ -1,15 +1,21 @@
 """Courier tracking by AWB number.
 
-eMAG's API only reports AWBs created through the API. Labels made in the eMAG portal
-("4EMG..." numbers, eMAG Courier / EasyBox) are carried by Sameday, whose public tracking
-answers by AWB number. Every few minutes this looks at the Atelier orders that have an
-AWB number and are not finished yet (at most every 30 minutes per parcel), stores the
-latest courier status and history on the order, moves the order to Shipped / Delivered,
-and notifies about deliveries, failed delivery attempts, parcels waiting in a locker and
-parcels on their way back.
+eMAG's API only reports AWBs created through it, and the eMAG portal itself only shows
+"AWB created / handed to the courier". The couriers know much more, and both carriers
+behind eMAG labels answer publicly by number:
+
+- Sameday ("4EMG..." eMAG Courier / EasyBox labels, RO and BG): JSON tracking API;
+- Packeta (Pactic Packeta labels for Hungary, 10-digit numbers or "Z" + 10 digits): its
+  tracking page carries the parcel data as embedded JSON.
+
+Every few minutes this looks at the Atelier orders that have an AWB number and are not
+finished yet (at most every 30 minutes per parcel), stores the latest courier status and
+history on the order, moves the order to Shipped / Delivered, and notifies about
+deliveries, failed delivery attempts, parcels waiting in a locker and parcels coming back.
 
 Python stdlib only. Only the AWB number is sent to the courier.
 """
+import html
 import json
 import re
 import threading
@@ -19,18 +25,20 @@ import urllib.parse
 import urllib.request
 
 SAMEDAY_URL = "https://api.sameday.ro/api/public/awb/%s/awb-history"
-TRACK_PAGE = "https://sameday.ro/#awb=%s"
+SAMEDAY_PAGE = "https://sameday.ro/#awb=%s"
+PACKETA_PAGE = "https://tracking.packeta.com/en/Z%s"
 
-DELIVERED = 5
-FAILED_ATTEMPT = 10
-AT_PICKUP_POINT = 18
 CHECK_EVERY_S = 30 * 60
 GIVE_UP_S = 45 * 86400
-MAX_MISSES = 3            # "AWB not found" this many times (hours apart) -> stop asking
+MAX_MISSES = 3            # "AWB not found" this many times (30 min apart) -> stop asking
 MAX_PER_RUN = 25
 MAX_HISTORY = 20
 FINAL_STATUSES = ("Cancelled", "Returned")
 RANK = {"Pending": 0, "In Progress": 1, "Shipped": 2, "Delivered": 3}
+UA = "Mozilla/5.0 (compatible; Atelier-HA-addon)"
+
+# kinds: created, transit, out, pickup, failed, delivered, cancelled (+ isReturn flag)
+SAMEDAY_KIND = {1: "created", 4: "out", 5: "delivered", 10: "failed", 18: "pickup"}
 
 
 def log(msg):
@@ -39,6 +47,11 @@ def log(msg):
 
 def clean_awb(v):
     return re.sub(r"[^0-9A-Za-z]", "", str(v or "")).upper()
+
+
+def courier_for(awb):
+    """Packeta barcodes are 10 digits (shown as Z + 10 digits); everything else goes to Sameday."""
+    return "packeta" if re.fullmatch(r"Z?\d{10}", awb or "") else "sameday"
 
 
 def order_awb(o):
@@ -51,45 +64,117 @@ def order_awb(o):
 
 
 def advance(current, new):
-    if current in RANK and new in RANK and RANK[new] <= RANK[current]:
-        return current
     if current in FINAL_STATUSES:
         return current
+    if current in RANK and new in RANK and RANK[new] <= RANK[current]:
+        return current
     return new
+
+
+def strip_html(s):
+    return html.unescape(re.sub(r"<[^>]+>", "", str(s or ""))).strip()
+
+
+def iso(s):
+    """'2026-12-02 21:10:18' -> '2026-12-02T21:10:18' (ISO strings pass through)."""
+    s = str(s or "").strip()
+    return s.replace(" ", "T", 1) if re.match(r"\d{4}-\d\d-\d\d \d", s) else s
 
 
 class TrackError(Exception):
     pass
 
 
-def parse(data):
-    """Sameday awb-history answer -> summary dict with the newest event first."""
+# ---------- Sameday ----------
+def parse_sameday(data):
     events = []
     for e in (data or {}).get("awbHistory") or []:
         try:
             sid = int(e.get("statusStateId"))
         except (TypeError, ValueError):
             sid = None
-        events.append({
-            "date": str(e.get("statusDate") or ""),
-            "stateId": sid,
-            "state": str(e.get("statusState") or "").strip(),
-            "text": str(e.get("status") or "").strip(),
-            "place": str(e.get("county") or "").strip(),
-            "reason": str(e.get("reason") or "").strip(),
-        })
+        events.append({"date": str(e.get("statusDate") or ""), "stateId": sid,
+                       "state": str(e.get("statusState") or "").strip(), "text": str(e.get("status") or "").strip(),
+                       "place": str(e.get("county") or "").strip(), "reason": str(e.get("reason") or "").strip()})
     events.sort(key=lambda x: x["date"], reverse=True)
     last = events[0] if events else {}
-    return {
-        "courier": "Sameday",
-        "stateId": last.get("stateId"),
-        "state": last.get("state") or "",
-        "text": last.get("text") or "",
-        "date": last.get("date") or "",
-        "isReturn": bool((data or {}).get("isReturn")),
-        "locker": bool((data or {}).get("isLockerService")),
-        "history": events[:MAX_HISTORY],
-    }
+    sid = last.get("stateId")
+    kind = SAMEDAY_KIND.get(sid, "transit" if events else "created")
+    return {"courier": "Sameday", "stateId": sid, "kind": kind, "state": last.get("state") or "",
+            "text": last.get("text") or "", "date": last.get("date") or "",
+            "isReturn": bool((data or {}).get("isReturn")), "history": events[:MAX_HISTORY]}
+
+
+# ---------- Packeta ----------
+NUXT_TAGS = {"ShallowReactive", "Reactive", "Ref", "ShallowRef"}
+
+
+def nuxt_payload(page):
+    """Decode Nuxt's __NUXT_DATA__ (devalue: a flat array, values are indexes into it)."""
+    m = re.search(r'<script[^>]*id="__NUXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+    if not m:
+        raise TrackError("Packeta page without parcel data (page layout changed?)")
+    arr = json.loads(m.group(1))
+
+    def r(i, depth=0):
+        if depth > 60 or not isinstance(i, int) or isinstance(i, bool) or i < 0 or i >= len(arr):
+            return None
+        v = arr[i]
+        if isinstance(v, list):
+            if v and isinstance(v[0], str) and v[0] in NUXT_TAGS:
+                return r(v[1], depth + 1) if len(v) > 1 else None
+            return [r(x, depth + 1) for x in v]
+        if isinstance(v, dict):
+            return {k: r(x, depth + 1) for k, x in v.items()}
+        return v
+    return r(0)
+
+
+def packeta_kind(text):
+    t = (text or "").lower()
+    if re.search(r"return|sent back|back to the sender", t):
+        return "transit", True
+    if re.search(r"cancel", t):
+        return "cancelled", False
+    if re.search(r"has been delivered|was delivered|picked up by|collected", t):
+        return "delivered", False
+    if re.search(r"ready for pick|ready to be picked|waiting for (you|the recipient)|can be picked|stored until", t):
+        return "pickup", False
+    if re.search(r"out for delivery|on (its|the) way to you|courier (will|is) deliver", t):
+        return "out", False
+    if re.search(r"waiting for the (package|parcel) handover|waiting for the sender|data received", t):
+        return "created", False
+    return "transit", False
+
+
+def parse_packeta(payload):
+    """Packeta tracking-page data -> the same summary shape as Sameday, or None when unknown."""
+    pk = (((payload or {}).get("data") or {}).get("getPacket")) or {}
+    item = pk.get("item") if pk.get("status") == "success" else None
+    if not isinstance(item, dict) or not item.get("barcode"):
+        return None
+    events = []
+    for d in item.get("trackingDetails") or []:
+        txt = strip_html(d.get("text"))
+        events.append({"date": iso(d.get("time")), "stateId": None, "state": txt, "text": "", "place": "",
+                       "reason": ""})
+    for carrier in ((pk.get("extTracking") or {}).get("items") or []):
+        for e in carrier.get("events") or []:
+            events.append({"date": iso(e.get("date")), "stateId": None,
+                           "state": "%s: %s" % (carrier.get("carrierName") or "carrier", strip_html(e.get("status"))),
+                           "text": strip_html(e.get("note")), "place": "", "reason": ""})
+    events.sort(key=lambda x: x["date"][:19], reverse=True)
+    state = strip_html(item.get("packetStatus"))
+    kind, is_return = packeta_kind(state)
+    return {"courier": "Packeta", "stateId": None, "kind": kind, "state": state,
+            "text": "Pickup point: %s" % item["branchAddress"] if item.get("branchAddress") else "",
+            "date": events[0]["date"] if events else "", "isReturn": is_return, "history": events[:MAX_HISTORY]}
+
+
+def page_url(courier, awb):
+    if courier == "packeta":
+        return PACKETA_PAGE % awb.lstrip("Z")
+    return SAMEDAY_PAGE % awb
 
 
 class Tracker:
@@ -101,21 +186,41 @@ class Tracker:
         self._wake = threading.Event()
         self._lock = threading.Lock()
 
-    # ---------- courier ----------
-    def fetch(self, awb):
-        """Sameday history for an AWB, or None when the courier does not know the number."""
-        url = SAMEDAY_URL % urllib.parse.quote(awb)
-        req = urllib.request.Request(url, headers={"Accept": "application/json",
-                                                   "User-Agent": "Atelier-HA-addon"})
+    # ---------- couriers ----------
+    def _get(self, url, accept):
+        req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": UA})
         try:
             with self._urlopen(req, timeout=20) as resp:
-                return json.loads(resp.read().decode("utf-8", "replace"))
+                return resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
             raise TrackError("courier tracking answered HTTP %d" % e.code)
-        except (urllib.error.URLError, OSError, ValueError) as e:
+        except (urllib.error.URLError, OSError) as e:
             raise TrackError("courier tracking unreachable (%s)" % e)
+
+    def fetch(self, awb):
+        """Summary for an AWB, or None when the courier does not know the number."""
+        courier = courier_for(awb)
+        if courier == "packeta":
+            page = self._get(PACKETA_PAGE % awb.lstrip("Z"), "text/html")
+            if page is None:
+                return None
+            try:
+                info = parse_packeta(nuxt_payload(page))
+            except ValueError as e:
+                raise TrackError("Packeta page not readable (%s)" % e)
+        else:
+            body = self._get(SAMEDAY_URL % urllib.parse.quote(awb), "application/json")
+            if body is None:
+                return None
+            try:
+                info = parse_sameday(json.loads(body))
+            except ValueError as e:
+                raise TrackError("Sameday answer not readable (%s)" % e)
+        if info is not None:
+            info["url"] = page_url(courier, awb)
+        return info
 
     # ---------- which orders ----------
     def due(self, o, now):
@@ -139,55 +244,61 @@ class Tracker:
             todo = [(o.get("id"), order_awb(o)) for o in d.get("orders") or [] if self.due(o, now)][:MAX_PER_RUN]
             for oid, awb in todo:
                 try:
-                    data = self.fetch(awb)
+                    info = self.fetch(awb)
                 except TrackError as e:
                     log("%s: %s" % (awb, e))
                     continue
                 notes = []
-                self.store.mutate(lambda dd, i=oid, a=awb, r=data: self._apply(dd, i, a, r, now, notes))
+                self.store.mutate(lambda dd, i=oid, a=awb, r=info: self._apply(dd, i, a, r, now, notes))
                 for title, msg, tag in notes:
                     self.notifier.send(title, msg, tag)
             return len(todo)
 
-    def _apply(self, d, oid, awb, data, now, notes):
+    @staticmethod
+    def _kind_of(t):
+        return t.get("kind") or SAMEDAY_KIND.get(t.get("stateId"), "transit")
+
+    def _apply(self, d, oid, awb, info, now, notes):
         o = next((x for x in d.get("orders") or [] if x.get("id") == oid), None)
         if o is None or order_awb(o) != awb:
             return False     # deleted or edited meanwhile
         old = o.get("tracking") or {}
         same = clean_awb(old.get("number")) == awb
         t = {"number": awb, "first": old.get("first") if same and old.get("first") else now, "checked": now}
-        if data is None:
+        if info is None:
             misses = (old.get("misses") or 0) + 1 if same else 1
-            t.update({"error": "The courier (Sameday) does not know this AWB number.", "misses": misses,
-                      "final": misses >= MAX_MISSES})
+            name = "Packeta" if courier_for(awb) == "packeta" else "Sameday"
+            t.update({"courier": name, "error": "The courier (%s) does not know this AWB number." % name,
+                      "misses": misses, "final": misses >= MAX_MISSES, "url": page_url(courier_for(awb), awb)})
             o["tracking"] = t
             return True
-        info = parse(data)
         t.update(info)
-        t["final"] = info["stateId"] == DELIVERED
+        kind = info["kind"]
+        t["final"] = kind in ("delivered", "cancelled")
         o["tracking"] = t
         first_look = not (same and old.get("checked") and not old.get("error"))
         # Atelier status follows the parcel
-        if info["stateId"] == DELIVERED and not info["isReturn"]:
+        if kind == "delivered" and not info["isReturn"]:
             o["status"] = advance(o.get("status"), "Delivered")
-        elif info["history"] and not info["isReturn"] and info["stateId"] not in (None, 1):
+        elif info["history"] and not info["isReturn"] and kind not in ("created", "cancelled"):
             o["status"] = advance(o.get("status"), "Shipped")
         # notifications on changes only (not for the first look, and not for labels the eMAG sync follows)
-        if first_look or (o.get("emag") or {}).get("awb") or old.get("date") == info["date"]:
+        if first_look or (o.get("emag") or {}).get("awb") or (old.get("date"), old.get("state")) == (info["date"], info["state"]):
             return True
         who = o.get("pointOfContact") or ""
         em = o.get("emag") or {}
         ref = ("eMAG #%s" % em["id"]) if em.get("id") else ""
         label = " - ".join(x for x in (who, ref) if x) or "order"
         tag = "track-" + awb
+        old_kind = self._kind_of(old)
         if info["isReturn"] and not old.get("isReturn"):
-            notes.append(("Parcel coming back", "%s (AWB %s): %s" % (label, awb, info["text"] or info["state"]), tag))
-        elif info["stateId"] == DELIVERED and not info["isReturn"]:
+            notes.append(("Parcel coming back", "%s (AWB %s): %s" % (label, awb, info["state"] or info["text"]), tag))
+        elif kind == "delivered" and not info["isReturn"]:
             notes.append(("Parcel delivered", "%s (AWB %s) was delivered." % (label, awb), tag))
-        elif info["stateId"] == FAILED_ATTEMPT:
+        elif kind == "failed":
             reason = info["history"][0].get("reason") if info["history"] else ""
             notes.append(("Delivery attempt failed", "%s (AWB %s)%s" % (label, awb, ": " + reason if reason else ""), tag))
-        elif info["stateId"] == AT_PICKUP_POINT and old.get("stateId") != AT_PICKUP_POINT:
+        elif kind == "pickup" and old_kind != "pickup":
             notes.append(("Parcel waiting at the pickup point", "%s (AWB %s) is in the locker / pickup point, "
                           "waiting for the customer." % (label, awb), tag))
         return True
@@ -210,5 +321,5 @@ class Tracker:
 def start(store, notifier):
     tracker = Tracker(store, notifier)
     threading.Thread(target=tracker.loop, name="tracking", daemon=True).start()
-    log("courier tracking started (Sameday / eMAG Courier AWBs)")
+    log("courier tracking started (Sameday / eMAG Courier, Packeta)")
     return tracker

@@ -65,6 +65,9 @@ th{color:var(--muted);font-weight:600;font-size:11.5px;text-transform:uppercase;
 tbody tr:hover{background:var(--panel2)}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 td.wrap{white-space:normal;min-width:150px}
+.trk{font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;white-space:normal;min-width:240px;max-width:460px;line-height:1.35}
+.trk.bad{color:var(--danger)}
+.trk:hover{color:var(--text)}
 td.acts{position:sticky;right:0;background:var(--panel);text-align:right}
 tbody tr:hover td.acts{background:var(--panel2)}
 .tablewrap{overflow:auto;border-radius:8px}
@@ -145,6 +148,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
   table.rtable td[data-label=""]{padding-left:0}
   table.rtable td.acts{position:static;background:none;border-top:1px solid var(--line);margin-top:4px;padding-top:8px}
   table.rtable td input,table.rtable td select{max-width:100%}
+  .trk{min-width:0;max-width:none}
   .tablewrap{overflow:visible}
   .panel[style*="padding:0"] .tablewrap{padding:10px}
 }
@@ -205,10 +209,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.10.1';
+const APP_VERSION='1.11.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.11.0',date:'2026-12-04',notes:'Parcel tracking now also follows Packeta parcels (Hungary, 10-digit numbers) besides eMAG Courier / Sameday ones; the courier is recognised from the number. The parcel status under each order is shown in full (it was cut off with "…"), with an icon for in-locker, delivered, failed and returning parcels.'},
   {v:'1.10.1',date:'2026-12-04',notes:'Layout: the app now uses the full width of the screen, long product and contact names wrap instead of pushing the edit/delete buttons off-screen, and the buttons stay pinned to the right of the Orders table. On phones the menu moves to a bottom bar, tables show each row as a card, and dialogs fit the screen.'},
   {v:'1.10.0',date:'2026-12-04',notes:'Parcel tracking: type the AWB number in the order editor (labels made in Atelier fill it in by themselves) and Atelier follows the parcel with the courier (eMAG Courier / Sameday AWBs). The courier status shows under the order status in Orders - click it for the full history - and the order moves to Shipped and Delivered by itself. Notifications for deliveries, failed delivery attempts, parcels waiting in a locker and parcels coming back.'},
   {v:'1.9.0',date:'2026-12-04',notes:'Orders that were already on eMAG before the sync started can now be followed too: link an order you entered by hand with the new eMAG order # field in the order editor, or add an eMAG order to Atelier by its number in Settings > eMAG sync. Linked orders follow eMAG (cancellations, returns, refunds), and shipped cash-on-delivery orders are marked Delivered once eMAG reports the cash as collected. The label button now refuses orders eMAG already shows as finalized, so a second courier is never booked by mistake.'},
@@ -340,17 +345,17 @@ function emLabel(em){return EMAG_LABEL[emCountry(em)]||'eMAG';}
 function orderAwb(o){const t=o.tracking||{};if(t.number)return t.number;const a=(o.emag&&o.emag.awb)||{};return a.number||'';}
 function trkWhen(iso){if(!iso)return '';const d=new Date(iso);if(isNaN(d))return '';return d.toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}
 function trackLine(o){const t=o.tracking;if(!HA_BUILD||!orderAwb(o))return '';
-  if(!t||!t.checked)return `<div class="trk" data-trk="${o.id}" style="font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer">🚚 checking AWB…</div>`;
-  if(t.error)return `<div class="trk" data-trk="${o.id}" style="font-size:11px;color:var(--bad,#e5484d);margin-top:3px;cursor:pointer">⚠️ AWB not found</div>`;
-  const ico=t.isReturn?'↩️':(t.stateId===5?'✅':(t.stateId===10?'⚠️':'🚚'));
-  return `<div class="trk" data-trk="${o.id}" title="${escapeHtml(t.text||'')}" style="font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ico} ${escapeHtml(t.state||'')} &middot; ${escapeHtml(trkWhen(t.date))}</div>`;}
+  if(!t||!t.checked)return `<div class="trk" data-trk="${o.id}">🚚 checking AWB…</div>`;
+  if(t.error)return `<div class="trk bad" data-trk="${o.id}">⚠️ AWB not found</div>`;
+  const k=t.kind||({5:'delivered',10:'failed',18:'pickup'}[t.stateId]);const ico=t.isReturn?'↩️':(k==='delivered'?'✅':(k==='failed'?'⚠️':(k==='pickup'?'📍':(k==='created'?'🕓':'🚚'))));
+  return `<div class="trk" data-trk="${o.id}" title="${escapeHtml(t.text||'')}">${ico} ${escapeHtml(t.state||'')} &middot; ${escapeHtml(trkWhen(t.date))}</div>`;}
 function trackDialog(id){const o=state.orders.find(x=>x.id===id);if(!o)return;const t=o.tracking||{};const awb=orderAwb(o);
   const hist=(t.history||[]).map(e=>`<tr><td style="white-space:nowrap;vertical-align:top">${escapeHtml(trkWhen(e.date))}</td><td><b>${escapeHtml(e.state)}</b>${e.text&&e.text!==e.state?'<div class="note">'+escapeHtml(e.text)+'</div>':''}${e.reason?'<div class="note">'+escapeHtml(e.reason)+'</div>':''}</td><td style="vertical-align:top">${escapeHtml(e.place||'')}</td></tr>`).join('');
   openModal(`<h3>Parcel &middot; AWB ${escapeHtml(awb)}</h3>
     <div class="note" style="margin-bottom:8px">${escapeHtml(o.pointOfContact||'')}${o.emag&&o.emag.id?' &middot; '+emLabel(o.emag)+' #'+o.emag.id:''} &middot; ${escapeHtml(t.courier||'Sameday')}${t.checked?' &middot; checked '+escapeHtml(new Date(t.checked*1000).toLocaleString()):''}</div>
     ${t.error?`<div class="banner"><div>⚠️ ${escapeHtml(t.error)} Check the number in the order editor.</div></div>`:''}
     ${hist?`<div class="tablewrap" style="max-height:50vh;overflow:auto"><table><tbody>${hist}</tbody></table></div>`:(t.error?'':'<div class="note">Not checked yet - it takes up to a few minutes.</div>')}
-    <div class="actions"><a class="btn ghost" href="https://sameday.ro/#awb=${encodeURIComponent(awb)}" target="_blank" rel="noopener">Open on sameday.ro</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
+    <div class="actions"><a class="btn ghost" href="${escapeHtml(t.url||('https://sameday.ro/#awb='+encodeURIComponent(awb)))}" target="_blank" rel="noopener">Open on ${escapeHtml((t.courier||'Sameday'))} website</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
 function labelTables(root){(root||document).querySelectorAll('.content table').forEach(t=>{const head=t.tHead;if(!head||!head.rows.length)return;t.classList.add('rtable');const names=[...head.rows[0].cells].map(c=>c.textContent.trim());[...t.tBodies].forEach(b=>[...b.rows].forEach(r=>{if(r.cells.length===1)return;[...r.cells].forEach((c,i)=>{if(!c.hasAttribute('data-label'))c.setAttribute('data-label',names[i]||'');});}));});}
 function shipSettings(){if(!state.settings.shipping)state.settings.shipping={defaultWeight:0.5,parcels:1,dropoffLocker:false};return state.settings.shipping;}
 function suggestedWeight(o){let g=0;(o.items||[]).forEach(it=>{const p=productByName(it.product);if(p)g+=(+p.materialWeight||0)*(+it.quantity||1);});const dflt=+shipSettings().defaultWeight||0.5;return g?Math.max(0.1,Math.round((g/1000+0.2)*100)/100):dflt;}
@@ -847,7 +852,7 @@ function orderModal(id){
       <label class="fld">Point of contact<input id="f_contact" value="${escapeHtml(o.pointOfContact||'')}"></label>
       ${HA_BUILD?`<label class="fld">eMAG order # <span style="font-weight:400;color:var(--muted)">(links this order to eMAG)</span><input id="f_emagId" inputmode="numeric" value="${o.emag&&o.emag.id?o.emag.id:''}" placeholder="blank = not an eMAG order" ${o.emag&&o.emag.awb?'disabled':''}></label>
       <label class="fld">eMAG country<select id="f_emagCountry" ${o.emag&&o.emag.awb?'disabled':''}>${['ro','bg','hu'].map(c=>`<option value="${c}" ${emCountry(o.emag)===c?'selected':''}>eMAG ${c.toUpperCase()}</option>`).join('')}</select></label>
-      <label class="fld" style="grid-column:1/3">AWB number <span style="font-weight:400;color:var(--muted)">(follows the parcel with the courier - eMAG Courier / Sameday)</span><input id="f_awb" value="${escapeHtml(orderAwb(o))}" placeholder="e.g. 4EMG…" ${o.emag&&o.emag.awb?'disabled':''}></label>`:''}
+      <label class="fld" style="grid-column:1/3">AWB number <span style="font-weight:400;color:var(--muted)">(follows the parcel with the courier - eMAG Courier / Sameday, Packeta)</span><input id="f_awb" value="${escapeHtml(orderAwb(o))}" placeholder="e.g. 4EMG…" ${o.emag&&o.emag.awb?'disabled':''}></label>`:''}
       <div style="grid-column:1/3"><div style="font-size:12px;font-weight:500;margin-bottom:6px">Items</div>
         <div id="f_items" style="display:flex;flex-direction:column;gap:8px"></div>
         <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" class="btn sm ghost" id="f_addItem">+ Add item</button><span class="note" id="f_ototal"></span></div>

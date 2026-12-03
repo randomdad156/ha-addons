@@ -26,9 +26,43 @@ LOCKER = ev("2026-12-03T15:15:19+02:00", 18, "Colet încărcat în punctul de li
 DELIVERED = ev("2026-12-03T16:11:51+02:00", 5, "Coletul a fost livrat cu succes")
 
 
+def devalue(root):
+    """Encode like Nuxt's __NUXT_DATA__: a flat array where containers hold indexes."""
+    arr = []
+
+    def put(v):
+        i = len(arr)
+        arr.append(None)
+        if isinstance(v, dict):
+            arr[i] = {k: put(x) for k, x in v.items()}
+        elif isinstance(v, list):
+            arr[i] = [put(x) for x in v]
+        else:
+            arr[i] = v
+        return i
+    arr.append(["ShallowReactive", 1])
+    put(root)
+    return arr
+
+
+def packeta_page(get_packet):
+    data = devalue({"data": {"getPacket": get_packet}, "state": {}})
+    return ('<html><body><div id="__nuxt"></div><script type="application/json" data-nuxt-data="nuxt-app" '
+            'id="__NUXT_DATA__">%s</script></body></html>' % json.dumps(data))
+
+
+def packeta_packet(status, details, ext=()):
+    return {"status": "success", "errors": [],
+            "item": {"barcode": "1234567890", "packetStatus": status, "packetStatusId": "1",
+                     "branchAddress": "HU Test Box", "trackingDetails": [{"time": t, "text": x} for t, x in details]},
+            "extTracking": {"status": "success", "items": [{"carrierName": "HU Test Box",
+                                                          "events": [{"date": d, "status": st, "note": None} for d, st in ext]}]}}
+
+
 class FakeCourier:
     def __init__(self):
         self.answers = {}
+        self.packeta = {}
         self.calls = []
         self.down = False
 
@@ -37,6 +71,19 @@ class FakeCourier:
         self.calls.append(url)
         if self.down:
             raise urllib.error.URLError("offline")
+        if "tracking.packeta.com" in url:
+            page = self.packeta.get(url.rsplit("/Z", 1)[1], packeta_page({"status": "error", "item": None}))
+
+            class Page:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def read(self):
+                    return page.encode()
+            return Page()
         awb = url.split("/awb/")[1].split("/")[0]
         if awb not in self.answers:
             raise urllib.error.HTTPError(url, 404, "not found", {}, io.BytesIO(b'{"error":{"code":404}}'))
@@ -161,6 +208,65 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(self.order("b")["status"], "Cancelled")
         self.assertEqual(tracking.advance("Delivered", "Shipped"), "Delivered")
         self.assertEqual(tracking.clean_awb(" 4emg-24 200 "), "4EMG24200")
+
+
+class PacketaTests(unittest.TestCase):
+    def setUp(self):
+        self.store = MemStore({"orders": [{"id": "h", "status": "In Progress", "pointOfContact": "Client H", "items": [],
+                                           "emag": {"id": 9, "status": 4, "country": "hu"},
+                                           "tracking": {"number": "1234567890"}}]})
+        self.courier = FakeCourier()
+        self.notes = FakeNotifier()
+        self.clock = [NOW]
+        self.t = tracking.Tracker(self.store, self.notes, urlopen=self.courier, clock=lambda: self.clock[0])
+        self.o = self.store.data["orders"][0]
+
+    def step(self, page):
+        self.courier.packeta["1234567890"] = page
+        self.clock[0] += tracking.CHECK_EVERY_S
+        self.notes.sent.clear()
+        self.t.run_once()
+
+    def test_courier_is_picked_from_the_number(self):
+        self.assertEqual(tracking.courier_for("1234567890"), "packeta")
+        self.assertEqual(tracking.courier_for("Z1234567890"), "packeta")
+        self.assertEqual(tracking.courier_for("4EMGXX000000001"), "sameday")
+        self.assertEqual(tracking.courier_for("123456789"), "sameday")
+
+    def test_packeta_journey(self):
+        created = [("2026-12-02 21:10:17", "We are aware of your parcel and are waiting for the sender.")]
+        self.step(packeta_page(packeta_packet("We are waiting for the package handover", created,
+                                              [("2026-12-02T21:10:18+01:00", "Created")])))
+        t = self.o["tracking"]
+        self.assertTrue(self.courier.calls[-1].endswith("tracking.packeta.com/en/Z1234567890"))
+        self.assertEqual((t["courier"], t["kind"], t["state"]), ("Packeta", "created", "We are waiting for the package handover"))
+        self.assertEqual(t["history"][0]["state"], "HU Test Box: Created")
+        self.assertEqual(t["history"][1]["date"], "2026-12-02T21:10:17")
+        self.assertEqual(t["url"], "https://tracking.packeta.com/en/Z1234567890")
+        self.assertEqual(self.o["status"], "In Progress")     # not handed over yet
+        transit = created + [("2026-12-03 09:00:00", "The parcel is on its way.")]
+        self.step(packeta_page(packeta_packet("The parcel is on its way", transit)))
+        self.assertEqual(self.o["status"], "Shipped")
+        self.assertEqual(self.notes.sent, [])
+        ready = transit + [("2026-12-04 10:00:00", "Ready for pick-up.")]
+        self.step(packeta_page(packeta_packet("The parcel is ready for pick-up", ready)))
+        self.assertEqual(self.notes.titles(), ["Parcel waiting at the pickup point"])
+        done = ready + [("2026-12-05 12:00:00", "Delivered.")]
+        self.step(packeta_page(packeta_packet("The package has been delivered", done)))
+        self.assertEqual(self.o["status"], "Delivered")
+        self.assertTrue(self.o["tracking"]["final"])
+        self.assertEqual(self.notes.titles(), ["Parcel delivered"])  # portal label: tracking is the only notifier
+
+    def test_unknown_packeta_number(self):
+        self.t.run_once()
+        self.assertIn("Packeta", self.o["tracking"]["error"])
+
+    def test_html_is_stripped_and_kinds(self):
+        self.assertEqual(tracking.strip_html('Number: <a href="x">CL1</a> &amp; more'), "Number: CL1 & more")
+        self.assertEqual(tracking.packeta_kind("The parcel has been returned to the sender")[1], True)
+        self.assertEqual(tracking.packeta_kind("The package has been delivered")[0], "delivered")
+        with self.assertRaises(tracking.TrackError):
+            tracking.nuxt_payload("<html>no data</html>")
 
 
 if __name__ == "__main__":
