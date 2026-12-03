@@ -51,12 +51,26 @@ Plug a 4x6 USB thermal label printer (tested model: Y813BT) into the Home Assist
 and switch it on, then restart this app. It appears as `/dev/usb/lp0`; change
 `printer_device` only if your printer shows up elsewhere. In Atelier open
 **Settings > Label printer** and press **Print test label**. If the printer is plugged in
-after the app started, restart the app so it gets access to it.
+after the app started, restart the app so it gets access to it. **Print test PDF** checks
+the path eMAG labels take (PDF to image): the black square must print black.
+
+## eMAG shipping labels (AWB)
+
+1. In Atelier open **Settings > Shipping labels**: pick your courier account and pickup
+   address (both come from your eMAG account), fill in the sender name and phone, and save.
+2. In **Orders**, eMAG orders have a 📦 button. It reads the order from eMAG and shows the
+   courier details, a suggested weight (products' material weight + 0.2 kg) and, for cash
+   on delivery, the amount the courier will collect with its breakdown. Check that amount
+   against the order on eMAG and tick the box.
+3. **Create AWB & print** books the courier on eMAG and prints the A6 label on the label
+   printer. The button then turns into 🏷️ **Reprint**, which never creates a second AWB.
+
+If printing fails, the AWB still exists on eMAG; fix the printer and use Reprint.
+Shipping updates for these AWBs are followed automatically by the eMAG sync.
 
 ### Known limits
 
-- Shipping updates come from eMAG's AWB records. eMAG's order data does not document
-  AWB numbers, so updates appear only for AWBs that eMAG reports on the order (and for
-  AWBs created through the API, coming in a later version). The add-on log shows which
-  order fields eMAG sends ("order fields seen").
-- Invoices, AWB creation and label printing are not part of this version.
+- Shipping updates come from eMAG's AWB records. For AWBs created in the eMAG portal they
+  appear only if eMAG reports the AWB on the order; AWBs created from Atelier are always
+  followed. The add-on log shows which order fields eMAG sends ("order fields seen").
+- Invoices are not part of this version.

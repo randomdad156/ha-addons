@@ -19,6 +19,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASES = {
@@ -85,26 +86,37 @@ class EmagClient:
         self._min_interval = min_interval
         self._last = 0.0
 
-    def call(self, path, payload=None, method="POST"):
+    def _fetch(self, path, data, method):
         wait = self._last + self._min_interval - time.time()
         if wait > 0:
             time.sleep(wait)
         self._last = time.time()
-        data = json.dumps(payload or {}).encode() if method == "POST" else None
         req = urllib.request.Request(self.base + path, data=data, headers=self.headers, method=method)
         try:
             with self._urlopen(req, timeout=30) as resp:
-                body = resp.read()
+                return resp.read()
         except urllib.error.HTTPError as e:
             text = e.read()[:300].decode("utf-8", "replace")
             if e.code == 401:
                 raise EmagError("eMAG refused the login (HTTP 401). Check the API username/password, "
                                 "that the user has API rights, and that your IP is whitelisted.")
+            if e.code == 403:
+                raise EmagError("eMAG refused the call (HTTP 403): your IP is probably not whitelisted yet "
+                                "(eMAG seller portal > My account > Technical details). %s" % text[:120])
             if e.code == 429:
                 raise EmagError("eMAG rate limit hit (HTTP 429); will retry next cycle.")
             raise EmagError("eMAG HTTP %d on %s: %s" % (e.code, path, text))
         except urllib.error.URLError as e:
             raise EmagError("Could not reach eMAG (%s)" % e.reason)
+
+    def get_raw(self, path, params):
+        """GET returning raw bytes (e.g. the AWB PDF)."""
+        query = urllib.parse.urlencode(params)
+        return self._fetch(path + "?" + query, None, "GET")
+
+    def call(self, path, payload=None, method="POST"):
+        data = json.dumps(payload or {}).encode() if method == "POST" else None
+        body = self._fetch(path, data, method)
         try:
             j = json.loads(body)
         except Exception:

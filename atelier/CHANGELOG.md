@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0 (2026-12-03)
+
+- eMAG shipping labels: a label button on eMAG orders creates the AWB on eMAG (after you confirm courier, parcels, weight and the cash-on-delivery amount) and prints it on the USB label printer; Reprint prints it again without creating a new one. Set your courier account, pickup address and sender details in Settings > Shipping labels.
+- Settings > Label printer can now print a test PDF, to check eMAG-style labels print the right way round.
+
 ## 1.6.0 (2026-12-03)
 
 - Label printer: plug the USB label printer into the Home Assistant box and use Settings > Label printer in Atelier to check it is connected and print a test label. Printing eMAG shipping labels comes next.

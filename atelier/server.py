@@ -15,7 +15,10 @@ Routes (any ingress prefix):
   GET  .../emag/status  eMAG sync status for the Settings panel
   POST .../emag/sync    run the eMAG sync now
   GET  .../printer/status   is the USB label printer there
-  POST .../printer/test     print one test label
+  POST .../printer/test     print one test label (TSPL text)
+  POST .../printer/test-pdf print a sample A6 PDF (PDF -> bitmap path)
+  POST .../emag/awb/preview|create|reprint   shipping labels (JSON body {order_id, ...})
+  POST .../emag/couriers|addresses           eMAG courier accounts / pickup addresses
 """
 import json, os, sys, time, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emag_sync  # noqa: E402
 import label_printer  # noqa: E402
+import emag_awb  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -117,13 +121,45 @@ PRINTER_DEVICE = os.environ.get("ATELIER_PRINTER", label_printer.DEFAULT_DEVICE)
 _print_lock = threading.Lock()
 
 
-def print_test():
+LABELS = None
+
+
+def printer_send(data):
     with _print_lock:
-        try:
-            n = label_printer.send(label_printer.test_label(), PRINTER_DEVICE)
-            return 200, {"ok": True, "bytes": n}
-        except label_printer.PrinterError as e:
-            return 200, {"ok": False, "error": str(e)}
+        return label_printer.send(data, PRINTER_DEVICE)
+
+
+def make_labels(sync):
+    return emag_awb.Labels(sync, STORE, printer_send, label_printer.pdf_to_label) if sync else None
+
+
+def need_labels():
+    if not LABELS:
+        raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
+    return LABELS
+
+
+# POST actions: name -> fn(body) -> result dict. Errors become {"ok": false, "error": ...}.
+ACTIONS = {
+    "/printer/test": lambda b: {"ok": True, "bytes": printer_send(label_printer.test_label())},
+    "/printer/test-pdf": lambda b: {"ok": True, "bytes": printer_send(
+        label_printer.pdf_to_label(label_printer.sample_pdf()))},
+    "/emag/awb/preview": lambda b: dict(need_labels().preview(int(b["order_id"])), ok=True),
+    "/emag/awb/create": lambda b: need_labels().create(int(b["order_id"]), b.get("weight"), b.get("parcels"),
+                                                       b.get("cod"), bool(b.get("print", True))),
+    "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"])),
+    "/emag/couriers": lambda b: {"ok": True, "results": need_labels().client.call("/courier_accounts/read") or []},
+    "/emag/addresses": lambda b: {"ok": True, "results": need_labels().client.call("/addresses/read") or []},
+}
+
+
+def run_action(name, body):
+    try:
+        return ACTIONS[name](body)
+    except (emag_sync.EmagError, label_printer.PrinterError) as e:
+        return {"ok": False, "error": str(e)}
+    except (KeyError, ValueError, TypeError) as e:
+        return {"ok": False, "error": "Bad request: %s" % e}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -169,10 +205,17 @@ class Handler(BaseHTTPRequestHandler):
                 SYNC.trigger()
             self._send(200, json.dumps({"ok": bool(SYNC)}).encode())
             return
-        if p.endswith("/printer/test"):
-            code, res = print_test()
-            self._send(code, json.dumps(res).encode())
-            return
+        for name in ACTIONS:
+            if p.endswith(name):
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                raw = self.rfile.read(length) if length else b""
+                try:
+                    body = json.loads(raw) if raw else {}
+                except Exception:
+                    body = {}
+                res = run_action(name, body if isinstance(body, dict) else {})
+                self._send(200, json.dumps(res).encode())
+                return
         self.send_response(404)
         self.end_headers()
 
@@ -183,6 +226,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
     SYNC = emag_sync.start(STORE, DATA_DIR)
+    LABELS = make_labels(SYNC)
     PRINTER_DEVICE = (emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("printer_device")
                       or PRINTER_DEVICE)
     print("Label printer: %s (%s)" % (PRINTER_DEVICE, "found" if os.path.exists(PRINTER_DEVICE)

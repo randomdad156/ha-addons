@@ -50,6 +50,119 @@ def test_label(width_mm=100, height_mm=150, gap_mm=2, when=None):
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
+LABEL_W_DOTS = 800   # 100 mm at 203 dpi
+LABEL_H_DOTS = 1200  # 150 mm at 203 dpi
+
+
+def parse_pbm(data):
+    """Binary PBM (P4) -> (width, height, packed rows; 1 bit = black)."""
+    if not data.startswith(b"P4"):
+        raise PrinterError("Unexpected image format from the PDF converter.")
+    tokens, i = [], 2
+    while len(tokens) < 2:
+        while data[i:i + 1].isspace():
+            i += 1
+        if data[i:i + 1] == b"#":
+            while data[i:i + 1] not in (b"\n", b""):
+                i += 1
+            continue
+        j = i
+        while not data[j:j + 1].isspace():
+            j += 1
+        tokens.append(int(data[i:j]))
+        i = j
+    i += 1  # single whitespace after the height
+    w, h = tokens
+    row = (w + 7) // 8
+    pixels = data[i:i + row * h]
+    if len(pixels) < row * h:
+        raise PrinterError("Truncated image from the PDF converter.")
+    return w, h, pixels
+
+
+def bitmap_label(w, h, pixels, width_mm=100, height_mm=150, gap_mm=2):
+    """TSPL label with one full bitmap. TSPL BITMAP draws 0 bits as black, so PBM bits are inverted."""
+    row = (w + 7) // 8
+    if w > LABEL_W_DOTS or h > LABEL_H_DOTS:
+        raise PrinterError("Label image is %dx%d dots, larger than the 4x6 label." % (w, h))
+    x = ((LABEL_W_DOTS - w) // 2) // 8 * 8
+    y = (LABEL_H_DOTS - h) // 2
+    inverted = bytes(b ^ 0xFF for b in pixels)
+    head = "\r\n".join([
+        "SIZE %d mm,%d mm" % (width_mm, height_mm),
+        "GAP %d mm,0 mm" % gap_mm,
+        "DIRECTION 1",
+        "REFERENCE 0,0",
+        "DENSITY 8",
+        "SPEED 4",
+        "CLS",
+        "BITMAP %d,%d,%d,%d,0," % (x, y, row, h),
+    ]).encode("ascii")
+    return head + inverted + b"\r\nPRINT 1,1\r\n"
+
+
+def pdf_to_label(pdf, pdftoppm="pdftoppm"):
+    """Render page 1 of a PDF (e.g. an eMAG A6 AWB) to fit the 4x6 label, as TSPL."""
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "in.pdf")
+        with open(src, "wb") as f:
+            f.write(pdf)
+        out = os.path.join(tmp, "page")
+        # fit inside 800x1200 dots keeping the aspect ratio (A6 ends up ~800x1131)
+        cmd = [pdftoppm, "-f", "1", "-l", "1", "-mono", "-singlefile",
+               "-scale-to-x", str(LABEL_W_DOTS), "-scale-to-y", "-1", src, out]
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=60)
+        except FileNotFoundError:
+            raise PrinterError("PDF converter (pdftoppm) is missing - update the Atelier app.")
+        except subprocess.CalledProcessError as e:
+            raise PrinterError("Could not read the label PDF: %s" % e.stderr.decode("utf-8", "replace")[:200])
+        with open(out + ".pbm", "rb") as f:
+            w, h, px = parse_pbm(f.read())
+        if h > LABEL_H_DOTS:  # unusually tall page: fit to height instead
+            cmd[cmd.index("-scale-to-x") + 1] = "-1"
+            cmd[cmd.index("-scale-to-y") + 1] = str(LABEL_H_DOTS)
+            subprocess.run(cmd, check=True, capture_output=True, timeout=60)
+            with open(out + ".pbm", "rb") as f:
+                w, h, px = parse_pbm(f.read())
+    return bitmap_label(w, h, px)
+
+
+def sample_pdf():
+    """A small A6 PDF (like an AWB) to test the PDF -> label path end to end."""
+    w, h = 298, 420  # A6 in points
+    content = "\n".join([
+        "4 w 14 14 270 392 re S",
+        "0 g 24 330 60 60 re f",
+        "BT /F1 26 Tf 100 360 Td (ATELIER) Tj ET",
+        "BT /F1 14 Tf 100 338 Td (PDF label test) Tj ET",
+        "BT /F1 11 Tf 30 290 Td (The black square must be black,) Tj ET",
+        "BT /F1 11 Tf 30 274 Td (text on white. Then eMAG AWBs) Tj ET",
+        "BT /F1 11 Tf 30 258 Td (will print correctly.) Tj ET",
+    ] + ["%d 40 %d 160 re f" % (30 + i * 9, 3 if i % 3 else 5) for i in range(26)])
+    objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>" % (w, h),
+        "<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for n, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += ("%d 0 obj\n%s\nendobj\n" % (n, body)).encode("latin-1")
+    xref = len(out)
+    out += ("xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)).encode()
+    for off in offsets:
+        out += ("%010d 00000 n \n" % off).encode()
+    out += ("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)).encode()
+    return out
+
+
 def status(device=DEFAULT_DEVICE):
     exists = os.path.exists(device)
     return {

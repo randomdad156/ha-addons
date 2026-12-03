@@ -1,0 +1,195 @@
+"""Tests for eMAG shipping labels (AWB) and the PDF -> label bitmap path. No network."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import emag_awb  # noqa: E402
+import emag_sync  # noqa: E402
+import label_printer  # noqa: E402
+from test_emag_sync import MemStore, FakeNotifier  # noqa: E402
+
+
+def cod_order(**extra):
+    o = {
+        "id": 777, "status": 2, "payment_mode_id": 1, "shipping_tax": 15.99,
+        "details": {"locker_id": "", "locker_name": ""},
+        "customer": {"name": "Ion Popescu", "shipping_contact": "Ion Popescu", "shipping_phone": "0722000000",
+                     "shipping_locality_id": "8801", "shipping_street": "Str. Lunga 1",
+                     "shipping_city": "Cluj-Napoca", "shipping_postal_code": "400000", "legal_entity": 0},
+        "products": [
+            {"status": 1, "quantity": 2, "sale_price": 50, "vat": "0.21", "name": "Lampa"},
+            {"status": 0, "quantity": 1, "sale_price": 99, "vat": "0.21", "name": "Removed"},
+        ],
+        "vouchers": [{"sale_price": -8.26, "sale_price_vat": -1.74}],
+    }
+    o.update(extra)
+    return o
+
+
+SHIPPING = {"addressId": "A1", "senderName": "Atelier", "senderPhone": "0700000000", "courierAccountId": 55}
+
+
+class FakeClient:
+    def __init__(self, order):
+        self.order = order
+        self.calls = []
+        self.save_result = [{"reservation_id": 31, "awb": [{"emag_id": 9001, "awb_number": "4EMG1234"}]}]
+        self.pdf = b"%PDF-1.4 fake"
+
+    def call(self, path, payload=None, method="POST"):
+        self.calls.append((path, payload))
+        if path == "/order/read":
+            return [json.loads(json.dumps(self.order))]
+        if path == "/awb/save":
+            return self.save_result
+        if path == "/awb/read":
+            return [{"awb": [{"emag_id": 9002, "awb_number": "4EMG9"}]}]
+        return []
+
+    def get_raw(self, path, params):
+        self.calls.append((path, params))
+        return self.pdf
+
+
+class FakeSync:
+    def __init__(self, client, tmp):
+        self.client = client
+        self.state = {"orders": {}, "rmas": {}, "unlinked": {}}
+        self.saved = 0
+
+    def _save_state(self):
+        self.saved += 1
+
+
+def atelier(shipping=SHIPPING):
+    return {"settings": {"shipping": dict(shipping)}, "orders": [
+        {"id": "x1", "status": "In Progress", "items": [], "emag": {"id": 777, "status": 2}}]}
+
+
+class AwbTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.client = FakeClient(cod_order())
+        self.store = MemStore(atelier())
+        self.sync = FakeSync(self.client, self.tmp)
+        self.printed = []
+        self.labels = emag_awb.Labels(self.sync, self.store, self.printed.append, lambda pdf: b"TSPL:" + pdf)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_estimate_cod_includes_shipping_and_vouchers_not_removed_lines(self):
+        cod, parts = emag_awb.estimate_cod(cod_order())
+        self.assertEqual(cod, 126.99)  # 2 x 60.50 + 15.99 - 10.00
+        self.assertEqual([p[0] for p in parts], ["Products", "Shipping", "Vouchers"])
+        self.assertEqual(emag_awb.estimate_cod(cod_order(payment_mode_id=3))[0], 0.0)
+
+    def test_preview_lists_problems(self):
+        p = self.labels.preview(777)
+        self.assertEqual(p["problems"], [])
+        self.assertEqual(p["city"], "Cluj-Napoca")
+        self.assertEqual(p["items"], [{"name": "Lampa", "quantity": 2}])
+        self.assertIsNone(p["existing"])
+        self.store.data["settings"]["shipping"] = {}
+        p = self.labels.preview(777)
+        self.assertEqual(len(p["problems"]), 2)
+
+    def test_payload(self):
+        order = cod_order(details={"locker_id": "L-9", "locker_name": "easybox Mall"})
+        pl = emag_awb.build_payload(order, SHIPPING, 0.62, 1, 127)
+        self.assertEqual(pl["order_id"], 777)
+        self.assertEqual(pl["sender"]["address_id"], "A1")
+        self.assertEqual(pl["receiver"]["locality_id"], 8801)
+        self.assertEqual(pl["receiver"]["phone1"], "0722000000")
+        self.assertEqual((pl["parcel_number"], pl["envelope_number"], pl["is_oversize"]), (1, 0, 0))
+        self.assertEqual((pl["weight"], pl["cod"], pl["currency"]), (0.62, 127.0, "RON"))
+        self.assertEqual(pl["locker_id"], "L-9")
+        self.assertEqual(pl["courier_account_id"], 55)
+        self.assertNotIn("dropoff_locker", pl)
+
+    def test_enforced_courier_wins(self):
+        order = cod_order(enforced_vendor_courier_accounts=[{"account_id": 66}])
+        self.assertEqual(emag_awb.build_payload(order, SHIPPING, 1, 1, 0)["courier_account_id"], 66)
+
+    def test_find_awb_ids(self):
+        self.assertEqual(emag_awb.find_awb_ids(self.client.save_result),
+                         {"reservation_id": 31, "emag_id": 9001, "awb_number": "4EMG1234"})
+        self.assertEqual(emag_awb.find_awb_ids({"reservation_id": 5}), {"reservation_id": 5})
+
+    def test_create_prints_and_remembers(self):
+        res = self.labels.create(777, 0.62, 1, 127)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["printed"])
+        self.assertEqual(self.printed, [b"TSPL:%PDF-1.4 fake"])
+        save = [c for c in self.client.calls if c[0] == "/awb/save"][0][1]
+        self.assertEqual(list(save), ["data"])  # save actions wrap the payload in data
+        self.assertEqual(save["data"][0]["cod"], 127.0)
+        pdf_call = [c for c in self.client.calls if c[0] == "/awb/read_pdf"][0]
+        self.assertEqual(pdf_call[1], {"emag_id": 9001, "awb_format": "A6"})
+        self.assertEqual(self.store.data["orders"][0]["emag"]["awb"]["number"], "4EMG1234")
+        self.assertEqual(self.sync.state["orders"]["777"]["awb"], [{"emag_id": 9001}])
+        # never a second AWB for the same order
+        with self.assertRaises(emag_sync.EmagError):
+            self.labels.create(777, 0.62, 1, 127)
+        self.assertEqual(len([c for c in self.client.calls if c[0] == "/awb/save"]), 1)
+        # reprint downloads and prints again without creating
+        self.assertTrue(self.labels.reprint(777)["printed"])
+        self.assertEqual(len(self.printed), 2)
+
+    def test_reservation_only_answer_reads_the_awb(self):
+        self.client.save_result = [{"reservation_id": 31}]
+        res = self.labels.create(777, 1, 1, 127)
+        self.assertEqual(res["awb"]["emag_id"], 9002)
+
+    def test_print_failure_keeps_the_awb(self):
+        def broken(_):
+            raise label_printer.PrinterError("Printer not found")
+        self.labels.printer_send = broken
+        res = self.labels.create(777, 1, 1, 127)
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["printed"])
+        self.assertIn("Printer not found", res["print_error"])
+        self.assertIn("awb", self.store.data["orders"][0]["emag"])
+
+    def test_problems_block_creation(self):
+        self.store.data["settings"]["shipping"] = {}
+        with self.assertRaises(emag_sync.EmagError):
+            self.labels.create(777, 1, 1, 127)
+        self.assertFalse([c for c in self.client.calls if c[0] == "/awb/save"])
+
+
+class BitmapTests(unittest.TestCase):
+    def test_parse_pbm_and_bitmap_label(self):
+        # 16x2 image: first row all black, second row all white
+        pbm = b"P4\n# comment\n16 2\n" + bytes([0xFF, 0xFF, 0x00, 0x00])
+        w, h, px = label_printer.parse_pbm(pbm)
+        self.assertEqual((w, h, px), (16, 2, bytes([0xFF, 0xFF, 0x00, 0x00])))
+        out = label_printer.bitmap_label(w, h, px)
+        self.assertIn(b"BITMAP 392,599,2,2,0,", out)
+        start = out.index(b"BITMAP 392,599,2,2,0,") + len(b"BITMAP 392,599,2,2,0,")
+        self.assertEqual(out[start:start + 4], bytes([0x00, 0x00, 0xFF, 0xFF]))  # TSPL: 0 = black
+        self.assertTrue(out.endswith(b"\r\nPRINT 1,1\r\n"))
+
+    def test_too_large_is_refused(self):
+        with self.assertRaises(label_printer.PrinterError):
+            label_printer.bitmap_label(808, 10, bytes(101 * 10))
+
+    def test_sample_pdf_is_a_pdf(self):
+        pdf = label_printer.sample_pdf()
+        self.assertTrue(pdf.startswith(b"%PDF-1.4"))
+        self.assertTrue(pdf.rstrip().endswith(b"%%EOF"))
+        self.assertIn(b"/MediaBox [0 0 298 420]", pdf)
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "pdftoppm not installed here (it is in the add-on image)")
+    def test_pdf_to_label(self):
+        out = label_printer.pdf_to_label(label_printer.sample_pdf())
+        self.assertIn(b"BITMAP 0,36,100,1128,0,", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

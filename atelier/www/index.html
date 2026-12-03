@@ -165,10 +165,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.6.0';
+const APP_VERSION='1.7.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.7.0',date:'2026-12-03',notes:'eMAG shipping labels: a label button on eMAG orders creates the AWB on eMAG (after you confirm courier, parcels, weight and the cash-on-delivery amount) and prints it on the USB label printer; Reprint prints it again without creating a new one. Set your courier account, pickup address and sender details in Settings > Shipping labels. Settings > Label printer can now also print a test PDF to check eMAG-style labels.'},
   {v:'1.6.0',date:'2026-12-03',notes:'Label printer: plug the USB label printer into the Home Assistant box and use Settings > Label printer to check it is connected and print a test label. Printing eMAG shipping labels comes next.'},
   {v:'1.5.0',date:'2026-12-03',notes:'eMAG sync: new eMAG orders are added to Atelier automatically (with inventory decrement), their status follows eMAG, and Home Assistant notifies you about new orders, cancellations, shipping updates, return requests, refunds and low inventory. Link eMAG products to Atelier products in Settings > eMAG sync or in the product editor. Saves are now safe across several open tabs: changes made elsewhere are merged instead of overwritten, and the app refreshes itself when the data changes.'},
   {v:'1.4.2',date:'2026-12-02',notes:'Fixed the Orders search box losing focus after every typed character - you can now type a whole search without re-clicking the field.'},
@@ -286,18 +287,91 @@ async function haPoll(){
   }catch(e){}
 }
 
+/* ---- eMAG shipping labels (AWB) ---- */
+async function haPost(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json();}
+function shipSettings(){if(!state.settings.shipping)state.settings.shipping={defaultWeight:0.5,parcels:1,dropoffLocker:false};return state.settings.shipping;}
+function suggestedWeight(o){let g=0;(o.items||[]).forEach(it=>{const p=productByName(it.product);if(p)g+=(+p.materialWeight||0)*(+it.quantity||1);});const dflt=+shipSettings().defaultWeight||0.5;return g?Math.max(0.1,Math.round((g/1000+0.2)*100)/100):dflt;}
+async function awbDialog(id){
+  const o=state.orders.find(x=>x.id===id);if(!o||!o.emag)return;
+  const em=o.emag;
+  if(em.awb){
+    openModal(`<h3>Shipping label &middot; eMAG #${em.id}</h3>
+      <div class="note">AWB <b>${escapeHtml(em.awb.number||String(em.awb.emag_id))}</b> was created ${em.awb.created?escapeHtml(new Date(em.awb.created*1000).toLocaleString()):''}.</div>
+      <div class="note" id="awbOut" style="margin-top:10px"></div>
+      <div class="actions"><button class="btn ghost" onclick="closeModal()">Close</button><button class="btn" id="awbReprint">Reprint label</button></div>`);
+    document.getElementById('awbReprint').onclick=async()=>{const out=document.getElementById('awbOut');out.textContent='Printing…';try{const j=await haPost('emag/awb/reprint',{order_id:em.id});out.textContent=j.ok?(j.printed?'Sent to the printer.':'Not printed: '+(j.print_error||'unknown problem')):j.error;}catch(e){out.textContent='Could not reach the Atelier service.';}};
+    return;
+  }
+  openModal(`<h3>Shipping label &middot; eMAG #${em.id}</h3><div class="note" id="awbBody">Reading the order from eMAG…</div>`);
+  let pv;try{pv=await haPost('emag/awb/preview',{order_id:em.id});}catch(e){pv={ok:false,error:'Could not reach the Atelier service.'};}
+  const body=document.getElementById('awbBody');if(!body)return;
+  if(!pv.ok){body.innerHTML=`<div class="banner"><div>⚠️ ${escapeHtml(pv.error||'Unknown problem')}</div></div><div class="actions"><button class="btn ghost" onclick="closeModal()">Close</button></div>`;return;}
+  if(pv.existing){closeModal();o.emag.awb=pv.existing;save();awbDialog(id);return;}
+  const sh=shipSettings();const isCod=pv.payment==='cash on delivery';
+  body.innerHTML=`<div class="note" style="margin-bottom:8px">${pv.items.map(i=>escapeHtml(i.quantity+'× '+i.name)).join('<br>')}</div>
+    <div class="note" style="margin-bottom:10px">To <b>${escapeHtml(pv.city||'?')}</b>${pv.locker?' &middot; locker <b>'+escapeHtml(pv.locker)+'</b>':''} &middot; ${escapeHtml(pv.payment||'')}${pv.courier_locked?' &middot; eMAG requires a specific courier for this order':''}</div>
+    ${pv.problems.length?`<div class="banner"><div>⚠️ ${pv.problems.map(escapeHtml).join('<br>')}</div></div>`:''}
+    <div class="grid2">
+      <label class="fld">Parcels<input type="number" min="1" step="1" id="awbParcels" value="${+sh.parcels||1}"></label>
+      <label class="fld">Weight (kg)<input type="number" min="0.1" step="0.05" id="awbWeight" value="${suggestedWeight(o)}"></label>
+      <label class="fld" style="grid-column:1/3">Cash on delivery (${cur()}) ${isCod?'<span style="font-weight:400;color:var(--muted)">'+pv.cod_parts.map(p=>escapeHtml(p[0])+' '+fmt(p[1])).join(' + ')+'</span>':''}<input type="number" min="0" step="0.01" id="awbCod" value="${pv.cod}" ${isCod?'':'disabled'}></label>
+    </div>
+    ${isCod?'<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="awbCodOk"> I checked the cash-on-delivery amount against the order on eMAG</label>':''}
+    <div class="note" style="margin-top:8px">Creating the label books the courier on eMAG${sh.dropoffLocker?' (you drop the parcel off yourself)':' (they come to your pickup address)'}. It then prints on the label printer.</div>
+    <div class="note" id="awbOut" style="margin-top:10px"></div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="awbCreate" ${pv.problems.length?'disabled':''}>Create AWB &amp; print</button></div>`;
+  const btn=document.getElementById('awbCreate');
+  btn.onclick=async()=>{
+    const out=document.getElementById('awbOut');
+    if(isCod&&!document.getElementById('awbCodOk').checked){out.textContent='Tick the box after checking the cash-on-delivery amount.';return;}
+    btn.disabled=true;out.textContent='Creating the AWB on eMAG…';
+    try{
+      const j=await haPost('emag/awb/create',{order_id:em.id,parcels:+val('awbParcels')||1,weight:+val('awbWeight')||0.5,cod:isCod?(+val('awbCod')||0):0,print:true});
+      if(!j.ok){out.textContent=j.error||'eMAG refused the AWB.';btn.disabled=false;return;}
+      const cur0=state.orders.find(x=>x.id===id);if(cur0&&cur0.emag){cur0.emag.awb=j.awb;save();}
+      out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).');
+      btn.textContent='Done';btn.onclick=()=>{closeModal();render();};btn.disabled=false;
+    }catch(e){out.textContent='Could not reach the Atelier service. Check the order on eMAG before trying again.';btn.disabled=false;}
+  };
+}
+async function loadShippingPanel(){
+  const el=document.getElementById('shippingPanel');if(!el)return;
+  const sh=shipSettings();
+  const [c,a]=await Promise.all([haPost('emag/couriers').catch(()=>({ok:false})),haPost('emag/addresses').catch(()=>({ok:false}))]);
+  if(!c.ok&&!a.ok){el.innerHTML=`<div class="note">${escapeHtml((c&&c.error)||'eMAG is not connected yet.')} Shipping labels need the eMAG connection (see eMAG sync above).</div>`;return;}
+  const couriers=(c.results||[]).filter(x=>x.status!==0&&(x.courier_account_type===2||x.courier_account_type===3||x.courier_account_type===undefined));
+  const addrs=(a.results||[]).filter(x=>x.address_type_id===2||x.address_type_id===undefined);
+  if(!sh.addressId){const d=addrs.find(x=>x.is_default)||addrs[0];if(d)sh.addressId=String(d.address_id);}
+  el.innerHTML=`<div class="grid2">
+      <label class="fld">Courier account<select id="shCourier"><option value="">eMAG default</option>${couriers.map(x=>`<option value="${x.account_id}" ${String(sh.courierAccountId)===String(x.account_id)?'selected':''}>${escapeHtml((x.account_display_name||x.courier_name||'')+' ('+(x.courier_name||'')+')')}</option>`).join('')}</select></label>
+      <label class="fld">Pickup address<select id="shAddr">${addrs.map(x=>`<option value="${escapeHtml(String(x.address_id))}" ${String(sh.addressId)===String(x.address_id)?'selected':''}>${escapeHtml((x.city||'')+', '+(x.address||''))}${x.is_default?' (default)':''}</option>`).join('')||'<option value="">no pickup address on eMAG</option>'}</select></label>
+      <label class="fld">Sender name<input id="shName" value="${escapeHtml(sh.senderName||'')}"></label>
+      <label class="fld">Sender phone<input id="shPhone" value="${escapeHtml(sh.senderPhone||'')}" placeholder="07xxxxxxxx"></label>
+      <label class="fld">Default weight (kg)<input type="number" step="0.05" min="0.1" id="shWeight" value="${+sh.defaultWeight||0.5}"></label>
+      <label class="fld">Parcels per order<input type="number" step="1" min="1" id="shParcels" value="${+sh.parcels||1}"></label>
+    </div>
+    <label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="shDrop" ${sh.dropoffLocker?'checked':''}> I drop parcels off at a locker/office myself (no courier pickup)</label>
+    <div class="note" style="margin-top:6px">The weight on each label is suggested from the products' material weight + 0.2 kg packaging; you can change it before creating the label.</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="shSave">Save shipping settings</button></div>`;
+  document.getElementById('shSave').onclick=()=>{const s2=shipSettings();s2.courierAccountId=val('shCourier')?+val('shCourier'):null;s2.addressId=val('shAddr')||null;s2.senderName=val('shName').trim();s2.senderPhone=val('shPhone').replace(/[^0-9+]/g,'');s2.defaultWeight=+val('shWeight')||0.5;s2.parcels=Math.max(1,+val('shParcels')||1);s2.dropoffLocker=document.getElementById('shDrop').checked;save();toast('Shipping settings saved');};
+}
+
 /* ---- Label printer panel (Settings) ---- */
 async function loadPrinterPanel(){
   const el=document.getElementById('printerPanel');if(!el)return;
   let st;try{const r=await fetch('printer/status',{cache:'no-store'});st=await r.json();}catch(e){el.innerHTML='<div class="note">Could not reach the printer service.</div>';return;}
   el.innerHTML=`<div class="note" style="margin-bottom:10px">Printer: <b>${st.connected?'connected':'not found'}</b> <span class="hint">${escapeHtml(st.device||'')}</span></div>
     ${st.connected?'':'<div class="note" style="margin-bottom:10px">Plug the label printer into a USB port of the Home Assistant box, switch it on, then restart the Atelier app (Settings &rarr; Apps &rarr; Atelier &rarr; Restart).</div>'}
-    <div class="row"><button class="btn ghost" id="printTest" ${st.connected?'':'disabled'}>Print test label</button></div>
+    <div class="row"><button class="btn ghost" id="printTest" ${st.connected?'':'disabled'}>Print test label</button><button class="btn ghost" id="printTestPdf" ${st.connected?'':'disabled'}>Print test PDF</button></div>
     <div class="note" id="printResult" style="margin-top:8px"></div>`;
   const b=document.getElementById('printTest');if(b)b.onclick=async()=>{b.disabled=true;const out=document.getElementById('printResult');out.textContent='Printing…';
     try{const r=await fetch('printer/test',{method:'POST'});const j=await r.json();out.textContent=j.ok?'Sent to the printer. A 4×6 label with "ATELIER", a barcode and a QR code should come out. If nothing prints, or it prints gibberish, tell Claude what you see.':('Not printed: '+j.error);}
     catch(e){out.textContent='Could not reach the printer service.';}
     b.disabled=false;};
+  const bp=document.getElementById('printTestPdf');if(bp)bp.onclick=async()=>{bp.disabled=true;const out=document.getElementById('printResult');out.textContent='Printing…';
+    try{const j=await haPost('printer/test-pdf');out.textContent=j.ok?'Sent. The label should show a black square top-left and black text on white, like an eMAG AWB. If it comes out inverted (white on black), tell Claude.':('Not printed: '+j.error);}
+    catch(e){out.textContent='Could not reach the printer service.';}
+    bp.disabled=false;};
 }
 
 /* ---- eMAG sync panel (Settings) ---- */
@@ -657,7 +731,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}</td>
       <td>${escapeHtml(o.pointOfContact||'')}</td>
-      <td style="text-align:right"><button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
+      <td style="text-align:right">${HA_BUILD&&o.emag?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
   document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();const el=document.getElementById('oq');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(_){}}};
@@ -666,6 +740,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   document.getElementById('omonth').onchange=e=>{f.month=e.target.value;renderOrders();};
   content.querySelectorAll('th[data-s]').forEach(th=>th.onclick=()=>{const s=th.dataset.s;if(f.sort===s)f.dir*=-1;else{f.sort=s;f.dir=1;}renderOrders();});
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>orderModal(b.dataset.edit));
+  content.querySelectorAll('[data-awb]').forEach(b=>b.onclick=()=>awbDialog(b.dataset.awb));
   content.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>confirmDel('order',b.dataset.del));
   content.querySelectorAll('select[data-status]').forEach(sel=>sel.onchange=()=>{const o=state.orders.find(x=>x.id===sel.dataset.status);if(o){o.status=sel.value;sel.className='statussel b-'+sel.value.replace(' ','');save();toast('Status → '+sel.value);}});
 }
@@ -1027,6 +1102,10 @@ function renderSettings(){
     <div id="emagPanel" class="note">Loading…</div>
   </div>
   <div class="panel">
+    <h2>Shipping labels <span class="hint">eMAG AWB</span></h2>
+    <div id="shippingPanel" class="note">Loading…</div>
+  </div>
+  <div class="panel">
     <h2>Label printer <span class="hint">USB &middot; 4&times;6 thermal</span></h2>
     <div id="printerPanel" class="note">Loading…</div>
   </div>
@@ -1072,7 +1151,7 @@ function renderSettings(){
   document.getElementById('d_import').onclick=()=>document.getElementById('fileInput').click();
   document.getElementById('d_reset').onclick=()=>openConfirm('Erase ALL data and start from an empty app (no products, platforms, inventory, orders or expenses)? This cannot be undone — export a backup first.',()=>{state=migrate(deepClone(SEED));save();toast('Reset to empty');render();});
   document.getElementById('b_now').onclick=async()=>{const ok=await makeBackup();toast(ok?'Backup saved':'Backup not available here');loadBackupList();};
-  loadBackupList();if(HA_BUILD){loadEmagPanel();loadPrinterPanel();}
+  loadBackupList();if(HA_BUILD){loadEmagPanel();loadShippingPanel();loadPrinterPanel();}
 }
 function geniusModal(i){
   const b=(i!=null)?state.geniusBands[i]:{min:0,max:0,commission:0,tva:21,totalTax:0};
