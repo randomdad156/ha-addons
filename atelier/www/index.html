@@ -152,6 +152,8 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
   .tablewrap{overflow:visible}
   .panel[style*="padding:0"] .tablewrap{padding:10px}
 }
+.ordnote{color:var(--muted);font-size:11px;margin-top:2px;line-height:1.35}
+.ordnote a{color:inherit}
 </style>
 </head>
 <body>
@@ -209,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.14.2';
+const APP_VERSION='1.14.3';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.14.3',date:'2026-12-04',notes:'Orders list: the order note is shown under the products (it was a "note" pill you had to hover), and the customer phone is shown under the contact, as a link you can tap to call. New eMAG orders keep the phone, open orders imported before get theirs filled in from eMAG, and older orders with the phone typed in the contact ("Name | phone") show it the same way. The order editor has a new Phone field, and search finds orders by phone.'},
   {v:'1.14.2',date:'2026-12-04',notes:'Phone notifications (new orders, parcels, returns) are now sent as high priority, so Android shows them right away instead of holding them back while the phone is idle.'},
   {v:'1.14.1',date:'2026-12-04',notes:'Parcel tracking with many AWBs at once: numbers you just added are checked first, in quick batches of 25 (a few minutes for 150 instead of hours), so they no longer sit at "checking AWB". Couriers keep the history for a few months only, so an AWB the courier no longer knows on an order that is already Delivered, Returned or Cancelled now shows as "old AWB - no courier history" instead of an error, and is not asked about again.'},
   {v:'1.14.0',date:'2026-12-04',notes:'The label weight is now calculated from the order: the material weight of each product, plus the inventory materials it uses (e.g. a tea light) by their new Weight per unit field in Inventory, plus one box - the heaviest Packaging weight (new product field) among the products, or the box weight in Settings > Shipping labels (200 g by default). It is rounded up to 10 g, the label dialog shows how it adds up and what is missing, and each product card shows its parcel weight.'},
@@ -368,6 +371,12 @@ function shipSettings(){if(!state.settings.shipping)state.settings.shipping={def
 function boxWeightDefault(){return +((state.settings.shipping||{}).boxWeight)||200;}
 function productExtrasGrams(p){let g=0;(p.materials||[]).forEach(m=>{const it=invById(m.invId);if(it)g+=(+it.weight||0)*(+m.qty||0);});return g;}
 function productParcelGrams(p){return (+p.materialWeight||0)+productExtrasGrams(p)+((+p.packagingWeight)||boxWeightDefault());}
+function contactCell(o){
+  /* older orders kept the phone in the contact as "Name | phone" */
+  let name=o.pointOfContact||'',phone=o.phone||'';
+  const m=!phone&&name.match(/^(.*?)\s*\|\s*(\+?[\d\s().-]{6,})\s*$/);
+  if(m){name=m[1];phone=m[2];}
+  return escapeHtml(name)+(phone?`<div class="ordnote"><a href="tel:${escapeHtml(phone.replace(/[^\d+]/g,''))}">${escapeHtml(phone)}</a></div>`:'');}
 function suggestedWeight(o){let g=0,box=0,known=false;(o.items||[]).forEach(it=>{const p=productByName(it.product);if(!p)return;known=true;const q=+it.quantity||1;g+=((+p.materialWeight||0)+productExtrasGrams(p))*q;box=Math.max(box,+p.packagingWeight||0);});
   if(!known)return +shipSettings().defaultWeight||0.5;g+=box||boxWeightDefault();return Math.max(0.1,Math.ceil(Math.round(g)/10)/100);}
 async function awbDialog(id){
@@ -881,7 +890,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   const statuses=['Pending','In Progress','Shipped','Delivered','Returned','Cancelled'];
   let rows=ordersForYear();
   const f=orderFilters;
-  if(f.q)rows=rows.filter(o=>(orderLabel(o)+' '+o.pointOfContact+' '+o.notes).toLowerCase().includes(f.q.toLowerCase()));
+  if(f.q)rows=rows.filter(o=>(orderLabel(o)+' '+o.pointOfContact+' '+(o.phone||'')+' '+o.notes).toLowerCase().includes(f.q.toLowerCase()));
   if(f.status)rows=rows.filter(o=>o.status===f.status);
   if(f.platform)rows=rows.filter(o=>o.platform===f.platform);
   if(f.month!=='')rows=rows.filter(o=>monthOf(o.orderDate)==+f.month);
@@ -902,12 +911,12 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
     <th data-s="pointOfContact">Contact</th><th></th></tr></thead><tbody>
     ${rows.length?rows.map(o=>`<tr>
       <td>${o.orderDate||''}</td>
-      <td class="wrap">${orderItems(o).map(i=>`<div>${(+i.quantity||0)>1?i.quantity+'\u00d7 ':''}${escapeHtml(i.product)}</div>`).join('')}${o.notes?` <span class="pill" title="${escapeHtml(o.notes)}">note</span>`:''}</td>
+      <td class="wrap">${orderItems(o).map(i=>`<div>${(+i.quantity||0)>1?i.quantity+'\u00d7 ':''}${escapeHtml(i.product)}</div>`).join('')}${o.notes?`<div class="ordnote">${escapeHtml(o.notes)}</div>`:''}</td>
       <td class="num">${orderQty(o)}</td>
       <td>${escapeHtml(o.platform)}</td>
       <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}</td>
-      <td class="wrap">${escapeHtml(o.pointOfContact||'')}</td>
+      <td class="wrap">${contactCell(o)}</td>
       <td class="acts">${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
@@ -934,6 +943,7 @@ function orderModal(id){
       <label class="fld">Order date<input type="date" id="f_orderDate" value="${o.orderDate||''}"></label>
       <label class="fld">Status<select id="f_status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></label>
       <label class="fld">Point of contact<input id="f_contact" value="${escapeHtml(o.pointOfContact||'')}"></label>
+      <label class="fld">Phone<input id="f_phone" type="tel" value="${escapeHtml(o.phone||'')}"></label>
       ${HA_BUILD?`<label class="fld">eMAG order # <span style="font-weight:400;color:var(--muted)">(links this order to eMAG)</span><input id="f_emagId" inputmode="numeric" value="${o.emag&&o.emag.id?o.emag.id:''}" placeholder="blank = not an eMAG order" ${o.emag&&o.emag.awb?'disabled':''}></label>
       <label class="fld">eMAG country<select id="f_emagCountry" ${o.emag&&o.emag.awb?'disabled':''}>${['ro','bg','hu'].map(c=>`<option value="${c}" ${emCountry(o.emag)===c?'selected':''}>eMAG ${c.toUpperCase()}</option>`).join('')}</select></label>
       <label class="fld" style="grid-column:1/3">AWB number <span style="font-weight:400;color:var(--muted)">(follows the parcel with the courier - eMAG Courier / Sameday, Packeta)</span><input id="f_awb" value="${escapeHtml(orderAwb(o))}" placeholder="e.g. 4EMG…" ${o.emag&&o.emag.awb?'disabled':''}></label>`:''}
@@ -971,7 +981,7 @@ function orderModal(id){
   document.getElementById('f_platform').onchange=rowsHtml;
   rowsHtml();
   document.getElementById('f_save').onclick=()=>{
-    const obj={platform:val('f_platform'),orderDate:val('f_orderDate'),status:val('f_status'),pointOfContact:val('f_contact'),notes:val('f_notes'),items:items.map(i=>({product:i.product,quantity:+i.quantity||1,itemSellPrice:+i.itemSellPrice||0}))};
+    const obj={platform:val('f_platform'),orderDate:val('f_orderDate'),status:val('f_status'),pointOfContact:val('f_contact'),phone:val('f_phone').trim(),notes:val('f_notes'),items:items.map(i=>({product:i.product,quantity:+i.quantity||1,itemSellPrice:+i.itemSellPrice||0}))};
     let relinked=false;
     if(HA_BUILD&&document.getElementById('f_emagId')&&!(o.emag&&o.emag.awb)){
       const eid=parseInt(String(val('f_emagId')).replace(/\D/g,''),10),ec=val('f_emagCountry')||'ro';

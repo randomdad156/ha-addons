@@ -57,6 +57,7 @@ ORDER_OVERLAP_S = 3 * 3600      # re-read a 3 h window so time-zone drift never 
 FIRST_RUN_LOOKBACK_S = 3 * 86400
 RMA_LOOKBACK_S = 60 * 86400
 AWB_TRACK_DAYS = 30
+PHONE_BACKFILL_MAX = 30         # open orders imported before phones were kept: read at most this many per pass
 KEEP_ORDERS_DAYS = 120
 LINK_BUDGET = 15                # eMAG order reads per cycle for orders linked by hand / COD checks
 COD_RECHECK_S = 3600            # how often to re-read a shipped cash-on-delivery order
@@ -150,6 +151,16 @@ class EmagClient:
             if len(res) < per_page:
                 break
         return out
+
+
+def customer_phone(o):
+    """The phone the courier uses for this order (shipping first)."""
+    c = (o or {}).get("customer") or {}
+    for k in ("shipping_phone", "phone_1", "billing_phone", "phone_2"):
+        v = str(c.get(k) or "").strip()
+        if v:
+            return v
+    return ""
 
 
 class Notifier:
@@ -442,6 +453,8 @@ class Sync:
                 self._sync_linked(now)
                 self._sync_awbs(now)
                 self._sync_rmas(now, first)
+                if not first:
+                    self._backfill_phones()
             except EmagError as e:
                 self._fail(str(e))
                 return False
@@ -528,6 +541,11 @@ class Sync:
                     rec["awb"].append(r)
             if o.get("payment_mode_id") == 1:
                 rec["cod"] = True
+            if rec.get("linked") and not rec.get("phone"):
+                phone = customer_phone(o)
+                if phone:
+                    self.store.mutate(lambda d: self._fill_phone(d, oid, phone))
+                rec["phone"] = True
             old = rec.get("status")
             if old != status:
                 rec["status"] = status
@@ -557,6 +575,33 @@ class Sync:
                          "emag-order-" + oid)
         elif status == 4:
             self._notify("eMAG order finalized", "Order #%s is finalized on eMAG." % oid, "emag-order-" + oid)
+
+    def _fill_phone(self, d, oid, phone):
+        """Keep the customer's phone on an order imported before phones were stored."""
+        if not phone:
+            return False
+        for x in d.get("orders") or []:
+            em = x.get("emag") or {}
+            if em.get("id") == int(oid) and self._mine(em) and not x.get("phone"):
+                x["phone"] = phone
+                return True
+        return False
+
+    def _backfill_phones(self):
+        """Once per order: read the open eMAG orders that have no phone yet and keep it."""
+        d = self.store.read() or {}
+        done = self.state.setdefault("phone_read", [])
+        todo = [(x.get("emag") or {}).get("id") for x in d.get("orders") or []
+                if (x.get("emag") or {}).get("id") and self._mine(x.get("emag") or {}) and not x.get("phone")
+                and x.get("status") not in ("Delivered", "Returned", "Cancelled")
+                and str((x.get("emag") or {}).get("id")) not in done][:PHONE_BACKFILL_MAX]
+        for oid in todo:
+            done.append(str(oid))
+            o = self._read_order(oid)
+            phone = customer_phone(o) if o else ""
+            if phone:
+                self.store.mutate(lambda d, oid=oid, phone=phone: self._fill_phone(d, oid, phone))
+        del done[:-500]
 
     def _platform_for(self, d, product):
         if product:
@@ -638,6 +683,7 @@ class Sync:
             "platform": self._platform_for(d, first_product),
             "status": status,
             "pointOfContact": c.get("shipping_contact") or c.get("name") or "",
+            "phone": customer_phone(o),
             "notes": note,
             "items": items,
             "emag": {"id": oid, "status": int(o.get("status", 1)), "country": self.country},

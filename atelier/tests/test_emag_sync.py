@@ -164,6 +164,34 @@ class SyncTests(unittest.TestCase):
         self.assertIn("2x Moon lamp", new)
         self.assertIn("Total 121.00", new)
 
+    def test_new_order_keeps_the_phone(self):
+        s = self.make()
+        self.run_cycle(s)
+        o = emag_order(210)
+        o["customer"].update({"shipping_phone": "0700000001", "billing_phone": "0700000002"})
+        self.client.orders = [o]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["phone"], "0700000001")
+
+    def test_phone_filled_on_orders_imported_before(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(211), emag_order(212)]
+        self.run_cycle(s)
+        self.assertEqual([x.get("phone") for x in self.store.data["orders"]], ["", ""])
+        self.store.data["orders"][1]["status"] = "Delivered"     # finished: left alone
+        for x in self.client.orders:
+            x["customer"]["phone_1"] = "0700000003"
+        # 211 comes back in the poll window; 212 is only reachable by a direct read
+        self.client.lookup = [dict(self.client.orders[1])]
+        self.client.orders = [self.client.orders[0]]
+        self.run_cycle(s)
+        self.assertEqual([x.get("phone") for x in self.store.data["orders"]], ["0700000003", ""])
+        reads = [c for c in self.client.calls if c[0] == "/order/read" and isinstance(c[1], dict) and "id" in c[1]]
+        self.run_cycle(s)                                         # not asked again
+        self.assertEqual(len([c for c in self.client.calls if c[0] == "/order/read"
+                              and isinstance(c[1], dict) and "id" in c[1]]), len(reads))
+
     def test_order_seen_twice_is_imported_once(self):
         s = self.make()
         self.run_cycle(s)
