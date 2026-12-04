@@ -64,15 +64,18 @@ def receiver(order):
     c = order.get("customer") or {}
     name = first(c, "shipping_contact", "name", "billing_name")
     street = first(c, "shipping_street", "billing_street")
-    return {
+    r = {
         "name": first(c, "company") if c.get("legal_entity") == 1 and c.get("company") else name,
         "contact": name,
         "phone1": first(c, "shipping_phone", "phone_1", "billing_phone"),
         "legal_entity": 1 if c.get("legal_entity") == 1 else 0,
         "locality_id": int(_f(first(c, "shipping_locality_id", "billing_locality_id"), 0)),
         "street": street,
-        "zipcode": first(c, "shipping_postal_code", "billing_postal_code"),
     }
+    zipcode = first(c, "shipping_postal_code", "billing_postal_code")
+    if zipcode:                    # eMAG: at least 1 character when sent
+        r["zipcode"] = zipcode
+    return r
 
 
 def sender(shipping):
@@ -223,8 +226,8 @@ def build_payload(order, shipping, weight, parcels, cod, currency="RON"):
         "currency": currency,
         "observation": shipping.get("observation") or "",
     }
-    if details.get("locker_id"):
-        payload["locker_id"] = str(details["locker_id"])
+    # No locker_id: for a locker order eMAG takes the locker from the order itself (it is in the
+    # shipping street) and issues a locker AWB on the right account, as the eMAG portal does.
     enforced = order.get("enforced_vendor_courier_accounts") or []
     acct = shipping.get("courierAccountId")
     if enforced:
@@ -350,8 +353,10 @@ class Labels:
         try:
             res = client.call("/awb/save", {"data": [payload]})
         except EmagError as e:
-            log("AWB refused for %s order %s: %s; request: %s" % (
-                LABEL.get(country, country), order_id, e, json.dumps(redacted(payload))))
+            log("AWB refused for %s order %s: %s; request: %s; order: %s" % (
+                LABEL.get(country, country), order_id, e, json.dumps(redacted(payload)), json.dumps(
+                    {k: order.get(k) for k in ("status", "type", "is_complete", "delivery_mode",
+                                               "payment_mode_id", "enforced_vendor_courier_accounts")})))
             raise
         ids = find_awb_ids(res)
         if "emag_id" not in ids and ids.get("reservation_id"):

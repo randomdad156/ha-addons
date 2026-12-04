@@ -111,7 +111,11 @@ class AwbTests(unittest.TestCase):
         self.assertEqual(pl["receiver"]["phone1"], "0722000000")
         self.assertEqual((pl["parcel_number"], pl["envelope_number"], pl["is_oversize"]), (1, 0, 0))
         self.assertEqual((pl["weight"], pl["cod"], pl["currency"]), (0.62, 127.0, "RON"))
-        self.assertEqual(pl["locker_id"], "L-9")
+        self.assertNotIn("locker_id", pl)        # eMAG takes the locker from the order
+        self.assertEqual(pl["receiver"]["zipcode"], "400000")
+        no_zip = cod_order()
+        no_zip["customer"]["shipping_postal_code"] = ""
+        self.assertNotIn("zipcode", emag_awb.receiver(no_zip))   # empty: not sent (eMAG wants 1+ characters)
         self.assertEqual(pl["courier_account_id"], 55)
         self.assertNotIn("dropoff_locker", pl)
 

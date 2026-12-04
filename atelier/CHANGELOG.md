@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.6 (2026-12-04)
+
+- AWB creation: the request now matches what eMAG documents and what working integrations send. The locker is no longer sent separately (eMAG takes it from the order, as in the eMAG portal) and an empty customer postcode is left out instead of being sent blank. If eMAG still refuses, the add-on log also shows the order type, completeness and delivery mode.
+
 ## 1.14.5 (2026-12-04)
 
 - AWB creation: eMAG requires the sender town and street even when a pickup address is chosen, and Atelier was sending them empty. They are now taken from your eMAG pickup address. If eMAG still refuses a label, the add-on log shows the full request (without the customer details) to find out why.

@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.14.5';
+const APP_VERSION='1.14.6';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.14.6',date:'2026-12-04',notes:'AWB creation: the request now matches what eMAG documents and what working integrations send. The locker is no longer sent separately (eMAG takes it from the order, as in the eMAG portal) and an empty customer postcode is left out instead of being sent blank. If eMAG still refuses, the add-on log also shows the order type, completeness and delivery mode.'},
   {v:'1.14.5',date:'2026-12-04',notes:'AWB creation: eMAG requires the sender town and street even when a pickup address is chosen, and Atelier was sending them empty. They are now taken from your eMAG pickup address. If eMAG still refuses a label, the add-on log shows the full request (without the customer details) to find out why.'},
   {v:'1.14.4',date:'2026-12-04',notes:'Creating an AWB for an order that is still New on eMAG failed with "Order id does not exist" (eMAG makes labels only for orders in progress). Atelier now acknowledges the order on eMAG first, then makes the AWB; the label dialog says so.'},
   {v:'1.14.3',date:'2026-12-04',notes:'Orders list: the order note is shown under the products (it was a "note" pill you had to hover), and the customer phone is shown under the contact, as a link you can tap to call. New eMAG orders keep the phone, open orders imported before get theirs filled in from eMAG, and older orders with the phone typed in the contact ("Name | phone") show it the same way. The order editor has a new Phone field, and search finds orders by phone.'},
