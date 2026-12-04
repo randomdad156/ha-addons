@@ -190,6 +190,7 @@ class Labels:
         self.syncs = syncs if isinstance(syncs, MultiSync) else MultiSync(syncs)
         self.store = store
         self.printer_send = printer_send  # bytes -> None, raises on failure
+        self.gate = None                  # hours.Gate: no AWB / printing outside working hours
         self.render_pdf = render_pdf      # pdf bytes -> TSPL bytes
 
     def client(self, country="ro"):
@@ -225,8 +226,16 @@ class Labels:
         o = self._find(self.store.read() or {}, order_id, country)
         return ((o or {}).get("emag") or {}).get("awb") or None
 
-    def create(self, order_id, weight, parcels, cod, do_print=True, country="ro"):
+    def _require_open(self, what, force):
+        if self.gate is not None:
+            try:
+                self.gate.require(what, force)
+            except PermissionError as e:
+                raise EmagError(str(e))
+
+    def create(self, order_id, weight, parcels, cod, do_print=True, country="ro", force=False):
         country = (country or "ro").lower()
+        self._require_open("No AWB is made (it books the courier)", force)
         existing = self._existing(order_id, country)
         if existing:
             raise EmagError("Order #%s already has AWB %s - use Reprint." % (
@@ -254,8 +263,9 @@ class Labels:
             out.update(self._print(awb, country))
         return out
 
-    def reprint(self, order_id, country="ro"):
+    def reprint(self, order_id, country="ro", force=False):
         country = (country or "ro").lower()
+        self._require_open("Labels are not printed", force)
         existing = self._existing(order_id, country)
         if not existing:
             raise EmagError("Order #%s has no AWB created from Atelier yet." % order_id)

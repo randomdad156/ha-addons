@@ -31,6 +31,7 @@ import emag_sync  # noqa: E402
 import label_printer  # noqa: E402
 import emag_awb  # noqa: E402
 import tracking  # noqa: E402
+import hours  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -127,6 +128,16 @@ _print_lock = threading.Lock()
 
 LABELS = None
 TRACKER = None
+GATE = None
+NOTIFIER = None
+
+
+def require_open(what, body):
+    if GATE is not None:
+        try:
+            GATE.require(what, bool((body or {}).get("force")))
+        except PermissionError as e:
+            raise emag_sync.EmagError(str(e))
 
 
 def printer_send(data):
@@ -144,6 +155,18 @@ def need_sync(country):
     return SYNC.get(country)
 
 
+def need_sync_all():
+    if not SYNC:
+        raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
+    return SYNC
+
+
+def hours_status():
+    cfg = GATE.cfg() if GATE else hours.config({})
+    return {"ok": True, "open": hours.is_open(cfg), "describe": hours.describe(cfg),
+            "held": len(NOTIFIER.held) if NOTIFIER else 0}
+
+
 def need_labels():
     if not LABELS:
         raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
@@ -152,14 +175,18 @@ def need_labels():
 
 # POST actions: name -> fn(body) -> result dict. Errors become {"ok": false, "error": ...}.
 ACTIONS = {
-    "/printer/test": lambda b: {"ok": True, "bytes": printer_send(label_printer.test_label())},
-    "/printer/test-pdf": lambda b: {"ok": True, "bytes": printer_send(
-        label_printer.pdf_to_label(label_printer.sample_pdf()))},
+    "/printer/test": lambda b: require_open("Nothing is printed", b) or {
+        "ok": True, "bytes": printer_send(label_printer.test_label())},
+    "/printer/test-pdf": lambda b: require_open("Nothing is printed", b) or {
+        "ok": True, "bytes": printer_send(label_printer.pdf_to_label(label_printer.sample_pdf()))},
     "/emag/awb/preview": lambda b: dict(need_labels().preview(int(b["order_id"]), b.get("country")), ok=True),
     "/emag/awb/create": lambda b: need_labels().create(int(b["order_id"]), b.get("weight"), b.get("parcels"),
                                                        b.get("cod"), bool(b.get("print", True)),
-                                                       b.get("country")),
-    "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"]), b.get("country")),
+                                                       b.get("country"), bool(b.get("force"))),
+    "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"]), b.get("country"),
+                                                         bool(b.get("force"))),
+    "/emag/vacation": lambda b: need_sync_all().vacation(bool(b.get("on"))),
+    "/hours/status": lambda b: hours_status(),
     "/tracking/check": lambda b: (TRACKER.trigger() if TRACKER else None) or {"ok": bool(TRACKER)},
     "/emag/products": lambda b: need_sync(b.get("country")).check_products(STORE.read()),
     "/emag/import": lambda b: need_sync(b.get("country")).import_one(int(b["order_id"])),
@@ -242,10 +269,16 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
-    SYNC = emag_sync.start(STORE, DATA_DIR)
+    GATE = hours.Gate(STORE)
+    NOTIFIER = hours.QuietNotifier(emag_sync.Notifier(
+        emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("notify_service")),
+        GATE, os.path.join(DATA_DIR, "held-notifications.json"))
+    threading.Thread(target=NOTIFIER.loop, name="held-notifications", daemon=True).start()
+    SYNC = emag_sync.start(STORE, DATA_DIR, NOTIFIER, GATE)
     LABELS = make_labels(SYNC)
-    TRACKER = tracking.start(STORE, emag_sync.Notifier(
-        emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("notify_service")))
+    if LABELS:
+        LABELS.gate = GATE
+    TRACKER = tracking.start(STORE, NOTIFIER)
     PRINTER_DEVICE = (emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("printer_device")
                       or PRINTER_DEVICE)
     print("Label printer: %s (%s)" % (PRINTER_DEVICE, "found" if os.path.exists(PRINTER_DEVICE)

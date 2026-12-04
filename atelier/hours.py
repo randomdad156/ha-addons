@@ -1,0 +1,193 @@
+"""Working hours for the Atelier add-on.
+
+Set in the Atelier app (Settings > Working hours), stored in the Atelier data as
+settings.workHours:
+
+    {"enabled": true,
+     "weekdays": {"from": "09:00", "to": "18:00"},          # Monday - Friday
+     "weekend": {"open": false, "from": "10:00", "to": "14:00"},
+     "holdNotifications": true}
+
+Outside working hours Atelier still checks eMAG for new orders, imports them and moves
+statuses, but it does nothing that makes noise or calls a courier: no label is made or
+printed (unless you explicitly ask for it), new orders are not acknowledged on eMAG
+(that waits for the next opening) and, with holdNotifications, notifications are kept and
+sent as one summary when working hours start.
+"""
+import json
+import os
+import threading
+import time
+
+DEFAULT = {"enabled": False,
+           "weekdays": {"from": "09:00", "to": "18:00"},
+           "weekend": {"open": False, "from": "10:00", "to": "14:00"},
+           "holdNotifications": True}
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+MAX_HELD = 50
+
+
+def log(msg):
+    print("[hours] " + msg, flush=True)
+
+
+def config(data):
+    """The working-hours settings from the Atelier data, with defaults filled in."""
+    wh = (((data or {}).get("settings") or {}).get("workHours")) or {}
+    out = {"enabled": bool(wh.get("enabled")),
+           "weekdays": dict(DEFAULT["weekdays"], **(wh.get("weekdays") or {})),
+           "weekend": dict(DEFAULT["weekend"], **(wh.get("weekend") or {})),
+           "holdNotifications": wh.get("holdNotifications", True) is not False}
+    return out
+
+
+def minutes(hhmm):
+    try:
+        h, m = str(hhmm).strip().split(":")
+        h, m = int(h), int(m)
+    except (ValueError, AttributeError):
+        return None
+    if not (0 <= h <= 24 and 0 <= m < 60) or h * 60 + m > 24 * 60:
+        return None
+    return h * 60 + m
+
+
+def _window(cfg, weekday):
+    """(from, to) in minutes for that weekday (0 = Monday), or None when closed all day."""
+    if weekday >= 5:
+        w = cfg["weekend"]
+        if not w.get("open"):
+            return None
+    else:
+        w = cfg["weekdays"]
+    a, b = minutes(w.get("from")), minutes(w.get("to"))
+    if a is None or b is None or a == b:
+        return None
+    return a, b
+
+
+def is_open(cfg, now=None):
+    """True when Atelier may make noise / book couriers. Always True when working hours are off.
+    A window whose end is before its start runs past midnight (e.g. 20:00 - 02:00)."""
+    if not cfg.get("enabled"):
+        return True
+    t = now if isinstance(now, time.struct_time) else time.localtime(now if now is not None else time.time())
+    m = t.tm_hour * 60 + t.tm_min
+    today = _window(cfg, t.tm_wday)
+    if today:
+        a, b = today
+        if (a < b and a <= m < b) or (a > b and m >= a):
+            return True
+    yesterday = _window(cfg, (t.tm_wday - 1) % 7)
+    if yesterday:
+        a, b = yesterday
+        if a > b and m < b:
+            return True
+    return False
+
+
+def describe(cfg):
+    if not cfg.get("enabled"):
+        return "always"
+    wd, we = cfg["weekdays"], cfg["weekend"]
+    s = "Mon-Fri %s-%s" % (wd.get("from"), wd.get("to"))
+    s += (", Sat-Sun %s-%s" % (we.get("from"), we.get("to"))) if we.get("open") else ", closed at weekends"
+    return s
+
+
+def closed_message(cfg, what):
+    return "%s outside working hours (%s)." % (what, describe(cfg))
+
+
+class Gate:
+    """Reads the working hours from the Atelier data each time it is asked."""
+
+    def __init__(self, store, clock=time.time):
+        self.store = store
+        self.clock = clock
+
+    def cfg(self):
+        try:
+            return config(self.store.read())
+        except Exception:
+            return config({})
+
+    def open(self):
+        return is_open(self.cfg(), self.clock())
+
+    def require(self, what, force=False):
+        """Raise PermissionError outside working hours unless forced (an explicit choice in the app)."""
+        if force:
+            return
+        cfg = self.cfg()
+        if not is_open(cfg, self.clock()):
+            raise PermissionError(closed_message(cfg, what) + " Press it again to do it anyway.")
+
+
+class QuietNotifier:
+    """Wraps a notifier: outside working hours (with holdNotifications) messages are kept on disk and
+    sent as one summary once working hours start."""
+
+    def __init__(self, notifier, gate, path):
+        self.notifier = notifier
+        self.gate = gate
+        self.path = path
+        self._lock = threading.Lock()
+        self.held = self._load()
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                held = json.load(f)
+            return held if isinstance(held, list) else []
+        except Exception:
+            return []
+
+    def _save(self):
+        if not self.path:
+            return
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.held, f)
+        os.replace(tmp, self.path)
+
+    def holding(self):
+        cfg = self.gate.cfg()
+        return cfg["enabled"] and cfg["holdNotifications"] and not is_open(cfg, self.gate.clock())
+
+    def send(self, title, message, tag=None):
+        if not self.holding():
+            return self.notifier.send(title, message, tag)
+        with self._lock:
+            # a newer message with the same tag replaces the older one (as on the phone)
+            if tag:
+                self.held = [h for h in self.held if h.get("tag") != tag]
+            self.held.append({"title": title, "message": message, "tag": tag, "at": self.gate.clock()})
+            self.held = self.held[-MAX_HELD:]
+            self._save()
+        log("held until working hours: %s" % title)
+        return True
+
+    def flush(self):
+        """Send what was held, if working hours have started. Returns the number of messages sent."""
+        with self._lock:
+            if not self.held or self.holding():
+                return 0
+            held, self.held = self.held, []
+            self._save()
+        if len(held) == 1:
+            h = held[0]
+            self.notifier.send(h["title"], h["message"], h.get("tag"))
+        else:
+            lines = ["%s: %s" % (h["title"], h["message"].split("\n")[0]) for h in held]
+            self.notifier.send("Atelier: %d updates while closed" % len(held), "\n".join(lines),
+                               "atelier-held")
+        return len(held)
+
+    def loop(self, every=60):
+        while True:
+            time.sleep(every)
+            try:
+                self.flush()
+            except Exception as e:
+                log("flush failed: %s" % e)

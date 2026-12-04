@@ -70,6 +70,31 @@ Linked orders then follow eMAG like imported ones (cancellations, returns, refun
 shipped cash-on-delivery order is also marked Delivered once eMAG reports the cash as
 collected. For the parcel itself, add its AWB number (see Parcel tracking).
 
+## Working hours
+
+Set them in **Settings > Working hours**: one time window for Monday - Friday and,
+optionally, one for Saturday - Sunday (an end time earlier than the start runs past
+midnight; times follow Home Assistant's time zone).
+
+Inside working hours Atelier works normally. Outside them it still checks eMAG, imports
+new orders, moves statuses and follows parcels, but it does nothing that makes noise or
+calls a courier:
+
+- no AWB is created and nothing is printed - the label buttons say so; press the button
+  again to do it anyway;
+- with **Acknowledge new orders automatically** on, new orders are acknowledged (and
+  move to In Progress) only when working hours start; until then they stay Pending;
+- with **Keep notifications until working hours start**, notifications are kept and
+  sent as one summary when working hours begin.
+
+## Vacation mode
+
+**Settings > Vacation mode > Start vacation** sets the stock of every eMAG listing (all
+enabled countries) to 0, so nobody can order while you are away. Atelier first saves each
+listing's stock; **End vacation** puts it back. A listing whose stock you changed on eMAG
+during the vacation is left as you set it. If eMAG fails for a country, press the button
+again: both steps are safe to repeat. Orders placed before the vacation keep coming in.
+
 ## Product matching
 
 eMAG orders are matched to Atelier products by code, never by name, so the eMAG listing

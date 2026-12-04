@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.0 (2026-12-04)
+
+- **Working hours** (Settings > Working hours), separate for weekdays and weekends. Outside them Atelier still checks eMAG, imports orders, moves statuses and follows parcels, but makes no noise and calls no courier: no AWB is made and nothing is printed unless you press the button again to do it anyway, new orders are acknowledged on eMAG only when working hours start, and notifications can be kept and sent as one summary in the morning.
+- **Vacation mode** (Settings > Vacation mode) sets the stock of all your eMAG listings to 0 and remembers it; ending it puts the stock back (listings whose stock you changed meanwhile are left as you set them).
+
 ## 1.12.0 (2026-12-04)
 
 - Order status now follows how you work: a new eMAG order is **Pending** until it is acknowledged - by you on eMAG, or right away by Atelier when "Acknowledge new orders automatically" is on, so it skips Pending - and then **In Progress**; making the label in Atelier also moves it to In Progress. eMAG "Finalized" no longer means Shipped: an order becomes **Shipped** only when the courier has the parcel (the AWB tracking sees it handed over, e.g. dropped in the easybox). Orders are still never moved backwards.

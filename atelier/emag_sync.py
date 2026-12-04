@@ -265,6 +265,30 @@ def line_key(line):
     return keys[0] if keys else norm_key(line.get("name"))
 
 
+OFFER_BATCH = 50   # eMAG bulk save limit
+
+
+def offer_stock(of):
+    """A listing's stock as eMAG's [{warehouse_id, value}] list (general_stock when there is no list)."""
+    out = []
+    for s in of.get("stock") or []:
+        if isinstance(s, dict):
+            try:
+                out.append({"warehouse_id": int(s.get("warehouse_id") or 1), "value": int(s.get("value") or 0)})
+            except (TypeError, ValueError):
+                pass
+    if not out and of.get("general_stock") is not None:
+        try:
+            out = [{"warehouse_id": 1, "value": int(of.get("general_stock") or 0)}]
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def stock_total(stock):
+    return sum(max(0, int(s.get("value") or 0)) for s in stock or [])
+
+
 def pn_keys(product):
     """A product's eMAG part numbers: one, or several separated by commas (e.g. per country)."""
     return [k for k in (norm_key(x) for x in re.split(r"[,;]", str(product.get("emagPartNumber") or ""))) if k]
@@ -374,6 +398,7 @@ class Sync:
         self._wake = threading.Event()
         self._run_lock = threading.Lock()
         self.running = False
+        self.gate = None        # hours.Gate: outside working hours new orders are not acknowledged yet
 
     # ---------- state ----------
     def _load_state(self):
@@ -504,7 +529,8 @@ class Sync:
                 rec["status"] = status
                 self._on_status_change(o, oid, old, status)
             self._check_cod(o, oid, rec)
-        if status == 1 and self.opts.get("auto_acknowledge") and not rec.get("ack_tried"):
+        if (status == 1 and self.opts.get("auto_acknowledge") and not rec.get("ack_tried")
+                and (self.gate is None or self.gate.open())):
             rec["ack_tried"] = True
             try:
                 self.client.call("/order/acknowledge/%s" % oid)
@@ -867,6 +893,65 @@ class Sync:
         self._notify("eMAG return: %s" % RMA_STATUS.get(status, status),
                      "Order #%s: %s (%s)" % (oid, names or "products", rtype), tag)
 
+    # ---------- vacation mode ----------
+    def vacation_on(self):
+        """Save every listing's stock, then set it to 0 on eMAG. Safe to repeat: listings saved
+        before are not saved again (so their real stock is never overwritten with the 0)."""
+        with self._run_lock:
+            vac = self.state.setdefault("vacation", {"on": self.clock(), "saved": {}})
+            vac.setdefault("on", self.clock())
+            saved = vac.setdefault("saved", {})
+            offers = self.client.read_all("/product_offer/read", per_page=100, max_pages=20)
+            todo = []
+            for of in offers:
+                oid = str(of.get("id") or "")
+                stock = offer_stock(of)
+                if not oid or not stock_total(stock):
+                    continue
+                if oid not in saved:
+                    saved[oid] = {"stock": stock, "name": of.get("name") or ""}
+                todo.append(oid)
+            self._save_state()
+            for i in range(0, len(todo), OFFER_BATCH):
+                part = todo[i:i + OFFER_BATCH]
+                self.client.call("/offer/save", {"data": [
+                    {"id": int(oid), "stock": [dict(s, value=0) for s in saved[oid]["stock"]]} for oid in part]})
+            log("%s vacation on: %d listings set to stock 0" % (self.label, len(todo)))
+            return {"country": self.country, "zeroed": len(todo), "saved": len(saved)}
+
+    def vacation_off(self):
+        """Put back the stock saved by vacation_on. A listing whose stock you changed on eMAG
+        meanwhile (no longer 0) is left as it is."""
+        with self._run_lock:
+            vac = self.state.get("vacation")
+            if not vac:
+                return {"country": self.country, "restored": 0, "skipped": [], "saved": 0}
+            saved = vac.get("saved") or {}
+            current = {str(of.get("id")): of for of in
+                       self.client.read_all("/product_offer/read", per_page=100, max_pages=20)}
+            todo, skipped = [], []
+            for oid, rec in saved.items():
+                of = current.get(oid)
+                if of is None:
+                    skipped.append(rec.get("name") or oid)      # listing gone
+                elif stock_total(offer_stock(of)):
+                    skipped.append(rec.get("name") or oid)      # stock changed by hand: keep it
+                else:
+                    todo.append(oid)
+            for i in range(0, len(todo), OFFER_BATCH):
+                part = todo[i:i + OFFER_BATCH]
+                self.client.call("/offer/save", {"data": [
+                    {"id": int(oid), "stock": saved[oid]["stock"]} for oid in part]})
+                for oid in part:            # restored: a retry after an error does not count them again
+                    saved.pop(oid, None)
+                self._save_state()
+            restored = len(todo)
+            self.state.pop("vacation", None)
+            self._save_state()
+            log("%s vacation off: %d listings restored, %d left as they were" % (
+                self.label, restored, len(skipped)))
+            return {"country": self.country, "restored": restored, "skipped": skipped}
+
     # ---------- product check ----------
     def check_products(self, data):
         """Read the offers listed on eMAG and say which Atelier product each one's orders would go to.
@@ -919,6 +1004,9 @@ class Sync:
             "open_returns": sum(1 for r in st["rmas"].values() if r.get("status") in (2, 3, 6)),
             "unlinked": unlinked,
             "poll_minutes": self.poll_minutes(),
+            "vacation": bool(st.get("vacation")),
+            "vacation_since": (st.get("vacation") or {}).get("on"),
+            "vacation_listings": len((st.get("vacation") or {}).get("saved") or {}),
         }
 
     def poll_minutes(self):
@@ -983,7 +1071,22 @@ class MultiSync:
             "open_returns": sum(p["open_returns"] for p in parts),
             "unlinked": unlinked,
             "poll_minutes": parts[0]["poll_minutes"] if parts else 5,
+            "vacation": any(p["vacation"] for p in parts),
+            "vacation_since": min([p["vacation_since"] for p in parts if p.get("vacation_since")] or [None]),
+            "vacation_listings": sum(p["vacation_listings"] for p in parts),
         }
+
+    def vacation(self, on):
+        """Vacation mode for every enabled country. A country that fails is reported; switching again
+        retries it (each step is safe to repeat)."""
+        results, errors = [], []
+        for s in self.syncs.values():
+            try:
+                results.append(s.vacation_on() if on else s.vacation_off())
+            except EmagError as e:
+                errors.append("%s: %s" % (s.label, e))
+        return {"ok": not errors, "on": on, "results": results,
+                "error": " / ".join(errors) or None}
 
 
 def countries_from(opts):
@@ -1010,7 +1113,7 @@ def load_options(path="/data/options.json"):
         return {}
 
 
-def start(store, data_dir="/data"):
+def start(store, data_dir="/data", notifier=None, gate=None):
     """Start the background sync (one per enabled eMAG country) if credentials are configured.
     Returns a MultiSync or None."""
     opts = load_options(os.path.join(data_dir, "options.json"))
@@ -1019,12 +1122,13 @@ def start(store, data_dir="/data"):
     if not user or not pw:
         log("eMAG sync off: set emag_username and emag_password in the add-on Configuration tab.")
         return None
-    notifier = Notifier(opts.get("notify_service"))
+    notifier = notifier or Notifier(opts.get("notify_service"))
     rates = Rates(os.path.join(data_dir, "fx-rates.json"))
     syncs = {}
     for c in countries_from(opts):
         syncs[c] = Sync(EmagClient(user, pw, c), store, notifier, opts, state_file(data_dir, c),
                         country=c, rates=rates)
+        syncs[c].gate = gate
         threading.Thread(target=syncs[c].loop, name="emag-sync-" + c, daemon=True).start()
     multi = MultiSync(syncs)
     log("eMAG sync started for %s (every %d min)" % (", ".join(LABEL[c] for c in syncs),
