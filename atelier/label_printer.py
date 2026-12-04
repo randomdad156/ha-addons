@@ -16,7 +16,11 @@ WRITE_TIMEOUT_S = 15
 
 
 class PrinterError(Exception):
-    pass
+    """retry=True: waiting can fix it (computer or printer off); the print queue keeps the label."""
+
+    def __init__(self, msg, retry=False):
+        super().__init__(msg)
+        self.retry = retry
 
 
 def _clean(text):
@@ -184,10 +188,10 @@ def _relay_call(device, path, data=None, key="", timeout=WRITE_TIMEOUT_S, urlope
             msg = None
         if e.code == 401:
             raise PrinterError("The print relay refused the key: check printer_key in the Atelier configuration.")
-        raise PrinterError(msg or "The print relay answered HTTP %d." % e.code)
+        raise PrinterError(msg or "The print relay answered HTTP %d." % e.code, retry=e.code >= 500)
     except (urllib.error.URLError, OSError) as e:
         raise PrinterError("The computer with the printer is not reachable at %s (is it on and awake, with the "
-                           "Atelier print relay running?): %s" % (device, getattr(e, "reason", e)))
+                           "Atelier print relay running?): %s" % (device, getattr(e, "reason", e)), retry=True)
 
 
 def status(device=DEFAULT_DEVICE, key=""):
@@ -214,7 +218,7 @@ def send(data, device=DEFAULT_DEVICE, timeout=WRITE_TIMEOUT_S, key=""):
         return len(data)
     if not os.path.exists(device):
         raise PrinterError("Printer not found at %s. Is it plugged into the Home Assistant box and "
-                           "switched on? (The app needs a restart after plugging it in.)" % device)
+                           "switched on? (The app needs a restart after plugging it in.)" % device, retry=True)
     result = {}
 
     def worker():
@@ -236,7 +240,7 @@ def send(data, device=DEFAULT_DEVICE, timeout=WRITE_TIMEOUT_S, key=""):
     t.join(timeout)
     if t.is_alive():
         raise PrinterError("The printer did not accept the data within %d s (out of labels, lid open, "
-                           "or switched off?)" % timeout)
+                           "or switched off?)" % timeout, retry=True)
     if "error" in result:
         e = result["error"]
         if getattr(e, "errno", None) in (1, 13):

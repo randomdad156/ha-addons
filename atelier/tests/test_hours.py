@@ -29,8 +29,8 @@ class FixedGate(hours.Gate):
         super().__init__(store)
         self.when = when
 
-    def open(self):
-        return hours.is_open(self.cfg(), at(self.when))
+    def open(self, cfg=None):
+        return hours.is_open(cfg or self.cfg(), at(self.when))
 
     def require(self, what, force=False):
         if not force and not self.open():
@@ -110,7 +110,8 @@ class GateTests(unittest.TestCase):
         data["settings"]["workHours"] = WH
         store = MemStore(data)
         printed = []
-        labels = emag_awb.Labels({"ro": FakeSync(client, self.tmp)}, store, printed.append, lambda pdf: pdf)
+        labels = emag_awb.Labels({"ro": FakeSync(client, self.tmp)}, store,
+                              lambda data, what='', force=False: printed.append(data), lambda pdf: pdf)
         labels.gate = FixedGate(store, "Sun 20:00")
         with self.assertRaises(emag_sync.EmagError) as e:
             labels.create(777, 0.62, 1, 127)

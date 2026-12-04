@@ -80,7 +80,7 @@ class AwbTests(unittest.TestCase):
         self.store = MemStore(atelier())
         self.sync = FakeSync(self.client, self.tmp)
         self.printed = []
-        self.labels = emag_awb.Labels({"ro": self.sync}, self.store, self.printed.append,
+        self.labels = emag_awb.Labels({"ro": self.sync}, self.store, lambda data, what='', force=False: self.printed.append(data),
                                       lambda pdf: b"TSPL:" + pdf)
 
     def tearDown(self):
@@ -105,13 +105,13 @@ class AwbTests(unittest.TestCase):
     def test_payload(self):
         order = cod_order(details={"locker_id": "L-9", "locker_name": "easybox Mall"})
         pl = emag_awb.build_payload(order, SHIPPING, 0.62, 1, 127)
-        self.assertEqual(pl["order_id"], 777)
+        self.assertEqual(pl["order_id"], "777")        # eMAG wants the order id quoted
         self.assertEqual(pl["sender"]["address_id"], "A1")
         self.assertEqual(pl["receiver"]["locality_id"], 8801)
         self.assertEqual(pl["receiver"]["phone1"], "0722000000")
         self.assertEqual((pl["parcel_number"], pl["envelope_number"], pl["is_oversize"]), (1, 0, 0))
         self.assertEqual((pl["weight"], pl["cod"], pl["currency"]), (0.62, 127.0, "RON"))
-        self.assertNotIn("locker_id", pl)        # eMAG takes the locker from the order
+        self.assertEqual(pl["locker_id"], "L-9")
         self.assertEqual(pl["receiver"]["zipcode"], "400000")
         no_zip = cod_order()
         no_zip["customer"]["shipping_postal_code"] = ""
@@ -188,7 +188,7 @@ class AwbTests(unittest.TestCase):
         self.assertEqual(res["awb"]["emag_id"], 9002)
 
     def test_print_failure_keeps_the_awb(self):
-        def broken(_):
+        def broken(*_):
             raise label_printer.PrinterError("Printer not found")
         self.labels.printer_send = broken
         res = self.labels.create(777, 1, 1, 127)
@@ -214,7 +214,7 @@ class AwbTests(unittest.TestCase):
     def test_other_country_uses_its_own_api_currency_and_settings(self):
         hu_client = FakeClient(cod_order(id=777))
         hu_sync = FakeSync(hu_client, self.tmp)
-        labels = emag_awb.Labels({"ro": self.sync, "hu": hu_sync}, self.store, self.printed.append,
+        labels = emag_awb.Labels({"ro": self.sync, "hu": hu_sync}, self.store, lambda data, what='', force=False: self.printed.append(data),
                                  lambda pdf: b"TSPL:" + pdf)
         # RO order 777 already has a label; HU order 777 is a different order
         self.labels.create(777, 1, 1, 127)

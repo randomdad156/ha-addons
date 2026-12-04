@@ -6,7 +6,8 @@ settings.workHours:
     {"enabled": true,
      "weekdays": {"from": "09:00", "to": "18:00"},          # Monday - Friday
      "weekend": {"open": false, "from": "10:00", "to": "14:00"},
-     "holdNotifications": true}
+     "holdNotifications": true,
+     "followComputer": false}       # also closed while the computer with the print relay is off
 
 Outside working hours Atelier still checks eMAG for new orders, imports them and moves
 statuses, but it does nothing that makes noise or calls a courier: no label is made or
@@ -22,7 +23,8 @@ import time
 DEFAULT = {"enabled": False,
            "weekdays": {"from": "09:00", "to": "18:00"},
            "weekend": {"open": False, "from": "10:00", "to": "14:00"},
-           "holdNotifications": True}
+           "holdNotifications": True,
+           "followComputer": False}
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 MAX_HELD = 50
 
@@ -37,7 +39,8 @@ def config(data):
     out = {"enabled": bool(wh.get("enabled")),
            "weekdays": dict(DEFAULT["weekdays"], **(wh.get("weekdays") or {})),
            "weekend": dict(DEFAULT["weekend"], **(wh.get("weekend") or {})),
-           "holdNotifications": wh.get("holdNotifications", True) is not False}
+           "holdNotifications": wh.get("holdNotifications", True) is not False,
+           "followComputer": bool(wh.get("followComputer"))}
     return out
 
 
@@ -88,23 +91,69 @@ def is_open(cfg, now=None):
 
 def describe(cfg):
     if not cfg.get("enabled"):
-        return "always"
+        return "while your computer is on" if cfg.get("followComputer") else "always"
     wd, we = cfg["weekdays"], cfg["weekend"]
     s = "Mon-Fri %s-%s" % (wd.get("from"), wd.get("to"))
     s += (", Sat-Sun %s-%s" % (we.get("from"), we.get("to"))) if we.get("open") else ", closed at weekends"
+    if cfg.get("followComputer"):
+        s += ", while your computer is on"
     return s
 
 
-def closed_message(cfg, what):
-    return "%s outside working hours (%s)." % (what, describe(cfg))
+def closed_message(cfg, what, computer_off=False):
+    why = "your computer is off" if computer_off else describe(cfg)
+    return "%s outside working hours (%s)." % (what, why)
+
+
+class Presence:
+    """Whether the computer with the print relay is on, checked in the background (cached, so
+    asking is free). check() returns True when the relay answers."""
+
+    def __init__(self, check, every=30, on_change=None):
+        self.check = check
+        self.every = every
+        self.on_change = on_change      # called with True/False when it changes
+        self.state = None               # unknown until the first check
+        self.since = None
+        self._wake = threading.Event()
+
+    def online(self):
+        return bool(self.state)
+
+    def poll(self):
+        try:
+            now = bool(self.check())
+        except Exception:
+            now = False
+        if now != self.state:
+            first = self.state is None
+            self.state, self.since = now, time.time()
+            log("computer %s" % ("on (print relay reachable)" if now else "off (print relay not reachable)"))
+            # report every change, and a first look that finds it on (waiting labels can print)
+            if self.on_change and (not first or now):
+                try:
+                    self.on_change(now)
+                except Exception as e:
+                    log("presence callback failed: %r" % e)
+        return now
+
+    def wake(self):
+        self._wake.set()
+
+    def loop(self):
+        while True:
+            self.poll()
+            self._wake.wait(self.every)
+            self._wake.clear()
 
 
 class Gate:
     """Reads the working hours from the Atelier data each time it is asked."""
 
-    def __init__(self, store, clock=time.time):
+    def __init__(self, store, clock=time.time, presence=None):
         self.store = store
         self.clock = clock
+        self.presence = presence        # Presence of the print-relay computer, or None
 
     def cfg(self):
         try:
@@ -112,16 +161,22 @@ class Gate:
         except Exception:
             return config({})
 
-    def open(self):
-        return is_open(self.cfg(), self.clock())
+    def computer_off(self, cfg=None):
+        cfg = cfg or self.cfg()
+        return bool(cfg.get("followComputer") and self.presence is not None and not self.presence.online())
+
+    def open(self, cfg=None):
+        cfg = cfg or self.cfg()
+        return is_open(cfg, self.clock()) and not self.computer_off(cfg)
 
     def require(self, what, force=False):
         """Raise PermissionError outside working hours unless forced (an explicit choice in the app)."""
         if force:
             return
         cfg = self.cfg()
-        if not is_open(cfg, self.clock()):
-            raise PermissionError(closed_message(cfg, what) + " Press it again to do it anyway.")
+        if not self.open(cfg):
+            raise PermissionError(closed_message(cfg, what, self.computer_off(cfg)) +
+                                  " Press it again to do it anyway.")
 
 
 class QuietNotifier:
@@ -153,7 +208,7 @@ class QuietNotifier:
 
     def holding(self):
         cfg = self.gate.cfg()
-        return cfg["enabled"] and cfg["holdNotifications"] and not is_open(cfg, self.gate.clock())
+        return bool((cfg["enabled"] or cfg["followComputer"]) and cfg["holdNotifications"] and not self.gate.open(cfg))
 
     def send(self, title, message, tag=None):
         if not self.holding():

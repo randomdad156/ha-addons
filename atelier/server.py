@@ -32,6 +32,7 @@ import label_printer  # noqa: E402
 import emag_awb  # noqa: E402
 import tracking  # noqa: E402
 import hours  # noqa: E402
+import print_queue  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -131,6 +132,8 @@ LABELS = None
 TRACKER = None
 GATE = None
 NOTIFIER = None
+PRESENCE = None     # is the computer with the print relay on (relay printing only)
+QUEUE = None        # labels waiting for the printer / working hours
 
 
 def require_open(what, body):
@@ -141,9 +144,38 @@ def require_open(what, body):
             raise emag_sync.EmagError(str(e))
 
 
-def printer_send(data):
+def raw_send(data):
+    return label_printer.send(data, PRINTER_DEVICE, key=PRINTER_KEY)
+
+
+def printer_reachable():
+    if PRESENCE is not None:
+        return PRESENCE.online()
+    return label_printer.status(PRINTER_DEVICE, PRINTER_KEY)["connected"]
+
+
+def printer_send(data, what="label", force=False):
+    """Print now, or keep the label in the queue: {"printed": True, ...} or {"queued": True, ...}."""
     with _print_lock:
-        return label_printer.send(data, PRINTER_DEVICE, key=PRINTER_KEY)
+        if QUEUE is not None:
+            return QUEUE.submit(data, what, force)
+        return {"printed": True, "bytes": raw_send(data)}
+
+
+def queue_status():
+    return {"ok": True, "items": QUEUE.summary() if QUEUE else [],
+            "computer": None if PRESENCE is None else PRESENCE.online(),
+            "relay": label_printer.is_relay(PRINTER_DEVICE)}
+
+
+def print_waiting_now():
+    n = QUEUE.flush(ignore_hours=True) if QUEUE else 0
+    st = queue_status()
+    st["printed"] = n
+    if n == 0 and st["items"]:
+        st["ok"] = False
+        st["error"] = "Nothing printed: the printer is still not reachable."
+    return st
 
 
 def make_labels(sync):
@@ -164,8 +196,10 @@ def need_sync_all():
 
 def hours_status():
     cfg = GATE.cfg() if GATE else hours.config({})
-    return {"ok": True, "open": hours.is_open(cfg), "describe": hours.describe(cfg),
-            "held": len(NOTIFIER.held) if NOTIFIER else 0}
+    return {"ok": True, "open": GATE.open(cfg) if GATE else True, "describe": hours.describe(cfg),
+            "held": len(NOTIFIER.held) if NOTIFIER else 0,
+            "computer": None if PRESENCE is None else PRESENCE.online(),
+            "waiting": len(QUEUE.items) if QUEUE else 0}
 
 
 def need_labels():
@@ -176,10 +210,14 @@ def need_labels():
 
 # POST actions: name -> fn(body) -> result dict. Errors become {"ok": false, "error": ...}.
 ACTIONS = {
-    "/printer/test": lambda b: require_open("Nothing is printed", b) or {
-        "ok": True, "bytes": printer_send(label_printer.test_label())},
-    "/printer/test-pdf": lambda b: require_open("Nothing is printed", b) or {
-        "ok": True, "bytes": printer_send(label_printer.pdf_to_label(label_printer.sample_pdf()))},
+    "/printer/test": lambda b: require_open("Nothing is printed", b) or dict(
+        printer_send(label_printer.test_label(), "Test label", bool(b.get("force"))), ok=True),
+    "/printer/test-pdf": lambda b: require_open("Nothing is printed", b) or dict(
+        printer_send(label_printer.pdf_to_label(label_printer.sample_pdf()), "Test PDF", bool(b.get("force"))),
+        ok=True),
+    "/printer/queue": lambda b: queue_status(),
+    "/printer/queue/clear": lambda b: dict(queue_status(), removed=QUEUE.clear(b.get("id")) if QUEUE else 0),
+    "/printer/queue/print": lambda b: print_waiting_now(),
     "/emag/awb/preview": lambda b: dict(need_labels().preview(int(b["order_id"]), b.get("country")), ok=True),
     "/emag/awb/create": lambda b: need_labels().create(int(b["order_id"]), b.get("weight"), b.get("parcels"),
                                                        b.get("cod"), bool(b.get("print", True)),
@@ -270,22 +308,31 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
-    GATE = hours.Gate(STORE)
+    _opts = emag_sync.load_options(os.path.join(DATA_DIR, "options.json"))
+    PRINTER_DEVICE = (str(_opts.get("printer_device") or "").strip() or PRINTER_DEVICE)
+    PRINTER_KEY = str(_opts.get("printer_key") or "").strip() or PRINTER_KEY
+    if label_printer.is_relay(PRINTER_DEVICE):
+        # the computer with the print relay: checked every 30 s; labels waiting print as soon as it is on
+        PRESENCE = hours.Presence(lambda: label_printer.status(PRINTER_DEVICE, PRINTER_KEY)["connected"],
+                                  on_change=lambda on: QUEUE.wake() if (on and QUEUE) else None)
+        PRESENCE.poll()
+        threading.Thread(target=PRESENCE.loop, name="computer-presence", daemon=True).start()
+    GATE = hours.Gate(STORE, presence=PRESENCE)
     NOTIFIER = hours.QuietNotifier(emag_sync.Notifier(
         emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("notify_service")),
         GATE, os.path.join(DATA_DIR, "held-notifications.json"))
     threading.Thread(target=NOTIFIER.loop, name="held-notifications", daemon=True).start()
+    QUEUE = print_queue.PrintQueue(os.path.join(DATA_DIR, "print-queue.json"), raw_send, printer_reachable,
+                                   GATE, NOTIFIER)
+    threading.Thread(target=QUEUE.loop, name="print-queue", daemon=True).start()
     SYNC = emag_sync.start(STORE, DATA_DIR, NOTIFIER, GATE)
     LABELS = make_labels(SYNC)
     if LABELS:
         LABELS.gate = GATE
     TRACKER = tracking.start(STORE, NOTIFIER)
-    _opts = emag_sync.load_options(os.path.join(DATA_DIR, "options.json"))
-    PRINTER_DEVICE = (str(_opts.get("printer_device") or "").strip() or PRINTER_DEVICE)
-    PRINTER_KEY = str(_opts.get("printer_key") or "").strip() or PRINTER_KEY
     if label_printer.is_relay(PRINTER_DEVICE):
-        print("Label printer: print relay at %s (%s)" % (PRINTER_DEVICE, "reachable" if label_printer.status(
-            PRINTER_DEVICE, PRINTER_KEY)["connected"] else "not reachable now"), flush=True)
+        print("Label printer: print relay at %s (%s)" % (PRINTER_DEVICE, "reachable" if PRESENCE.online()
+                                                          else "not reachable now"), flush=True)
     else:
         print("Label printer: %s (%s)" % (PRINTER_DEVICE, "found" if os.path.exists(PRINTER_DEVICE)
                                            else "not found"), flush=True)

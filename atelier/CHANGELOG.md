@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.16.0 (2026-12-04)
+
+- Working hours can now follow your computer (Settings > Working hours > Only while my computer is on): while the computer with the print relay is off or asleep, Atelier counts as outside working hours, so nothing prints, no courier is booked and notifications can wait. New print queue: a label that cannot print (computer off, printer off, outside working hours) waits and prints by itself, in order, as soon as it can; Settings > Label printer lists the waiting labels. AWB creation fixed: eMAG wants the order id sent as text, as their support confirmed; with a number it answered "Order id does not exist". The customer locker is sent again too.
+
 ## 1.15.0 (2026-12-04)
 
 - Labels can now print on a printer paired with a Windows computer over Bluetooth: install the Atelier print relay on the computer (atelier/pc-print-relay, install.ps1), then set printer_device to the address it shows (http://...:8732) and printer_key to its key in the app Configuration. AWB labels, reprints and the printer tests all go there; Settings > Label printer shows whether the computer is reachable.

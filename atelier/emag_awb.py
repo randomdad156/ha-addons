@@ -215,7 +215,8 @@ def preview(order, shipping, country="ro"):
 def build_payload(order, shipping, weight, parcels, cod, currency="RON"):
     details = order.get("details") or {}
     payload = {
-        "order_id": int(order["id"]),
+        # as text: eMAG support (2026-12-04) - with a number /awb/save answers "Order id doesn't exist"
+        "order_id": str(int(order["id"])),
         "sender": sender(shipping),
         "receiver": receiver(order),
         "is_oversize": 0,
@@ -226,8 +227,8 @@ def build_payload(order, shipping, weight, parcels, cod, currency="RON"):
         "currency": currency,
         "observation": shipping.get("observation") or "",
     }
-    # No locker_id: for a locker order eMAG takes the locker from the order itself (it is in the
-    # shipping street) and issues a locker AWB on the right account, as the eMAG portal does.
+    if details.get("locker_id"):          # the customer's easybox / locker (the portal sends it too)
+        payload["locker_id"] = str(details["locker_id"])
     enforced = order.get("enforced_vendor_courier_accounts") or []
     acct = shipping.get("courierAccountId")
     if enforced:
@@ -370,7 +371,7 @@ class Labels:
         self._remember(order_id, awb, country)
         out = {"ok": True, "awb": awb, "printed": False}
         if do_print:
-            out.update(self._print(awb, country))
+            out.update(self._print(awb, country, force))
         return out
 
     def reprint(self, order_id, country="ro", force=False):
@@ -380,7 +381,7 @@ class Labels:
         if not existing:
             raise EmagError("Order #%s has no AWB created from Atelier yet." % order_id)
         out = {"ok": True, "awb": existing, "printed": False}
-        out.update(self._print(existing, country))
+        out.update(self._print(existing, country, force))
         return out
 
     def _acknowledged(self, order_id, country="ro"):
@@ -417,12 +418,14 @@ class Labels:
             rec["awb"].append(ref)
         sync._save_state()
 
-    def _print(self, awb, country="ro"):
+    def _print(self, awb, country="ro", force=False):
         try:
             pdf = self.client(country).get_raw("/awb/read_pdf", {"emag_id": awb["emag_id"], "awb_format": "A6"})
             if not pdf.startswith(b"%PDF"):
                 raise EmagError("eMAG did not return a PDF for AWB %s." % awb["emag_id"])
-            self.printer_send(self.render_pdf(pdf))
+            res = self.printer_send(self.render_pdf(pdf), "AWB %s" % (awb.get("number") or awb["emag_id"]), force)
+            if isinstance(res, dict) and res.get("queued"):
+                return {"printed": False, "queued": True, "waiting": res.get("waiting"), "reason": res.get("reason")}
             return {"printed": True}
         except Exception as e:  # the AWB exists either way; report the print problem
             return {"printed": False, "print_error": str(e)}

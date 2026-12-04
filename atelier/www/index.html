@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.15.0';
+const APP_VERSION='1.16.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.16.0',date:'2026-12-04',notes:'Working hours can now follow your computer (Settings > Working hours > Only while my computer is on): while the computer with the print relay is off or asleep, Atelier counts as outside working hours, so nothing prints, no courier is booked and notifications can wait. New print queue: a label that cannot print (computer off, printer off, outside working hours) waits and prints by itself, in order, as soon as it can; Settings > Label printer lists the waiting labels. AWB creation fixed: eMAG wants the order id sent as text, as their support confirmed; with a number it answered "Order id does not exist". The customer locker is sent again too.'},
   {v:'1.15.0',date:'2026-12-04',notes:'Labels can now print on a printer paired with a Windows computer over Bluetooth: install the Atelier print relay on the computer (atelier/pc-print-relay, install.ps1), then set printer_device to the address it shows (http://...:8732) and printer_key to its key in the app Configuration. AWB labels, reprints and the printer tests all go there; Settings > Label printer shows whether the computer is reachable.'},
   {v:'1.14.6',date:'2026-12-04',notes:'AWB creation: the request now matches what eMAG documents and what working integrations send. The locker is no longer sent separately (eMAG takes it from the order, as in the eMAG portal) and an empty customer postcode is left out instead of being sent blank. If eMAG still refuses, the add-on log also shows the order type, completeness and delivery mode.'},
   {v:'1.14.5',date:'2026-12-04',notes:'AWB creation: eMAG requires the sender town and street even when a pickup address is chosen, and Atelier was sending them empty. They are now taken from your eMAG pickup address. If eMAG still refuses a label, the add-on log shows the full request (without the customer details) to find out why.'},
@@ -394,7 +395,7 @@ async function awbDialog(id){
     let rpForce=false;const rp=document.getElementById('awbReprint');
     rp.onclick=async()=>{const out=document.getElementById('awbOut');out.textContent='Printing…';try{const j=await haPost('emag/awb/reprint',{order_id:em.id,country:emCountry(em),force:rpForce});
       if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;rpForce=true;rp.textContent='Print anyway (outside working hours)';return;}
-      out.textContent=j.ok?(j.printed?'Sent to the printer.':'Not printed: '+(j.print_error||'unknown problem')):j.error;}catch(e){out.textContent='Could not reach the Atelier service.';}};
+      out.textContent=j.ok?(j.printed?'Sent to the printer.':j.queued?'Waiting: '+(j.reason||'')+'. It prints by itself as soon as it can.':'Not printed: '+(j.print_error||'unknown problem')):j.error;}catch(e){out.textContent='Could not reach the Atelier service.';}};
     return;
   }
   openModal(`<h3>Shipping label &middot; ${emLabel(em)} #${em.id}</h3><div class="note" id="awbBody">Reading the order from eMAG…</div>`);
@@ -427,7 +428,7 @@ async function awbDialog(id){
       if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;awbForce=true;btn.textContent='Make it anyway (outside working hours)';btn.disabled=false;return;}
       if(!j.ok){out.textContent=j.error||'eMAG refused the AWB.';btn.disabled=false;return;}
       const cur0=state.orders.find(x=>x.id===id);if(cur0&&cur0.emag){cur0.emag.awb=j.awb;save();}
-      out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).');
+      out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':j.queued?'Label waiting: '+escapeHtml(j.reason||'')+'. It prints by itself as soon as it can.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).');
       btn.textContent='Done';btn.onclick=()=>{closeModal();render();};btn.disabled=false;
     }catch(e){out.textContent='Could not reach the Atelier service. Check the order on eMAG before trying again.';btn.disabled=false;}
   };
@@ -467,20 +468,37 @@ async function loadShippingPanel(){
 }
 
 /* ---- Label printer panel (Settings) ---- */
+async function loadPrintQueue(){
+  const el=document.getElementById('printQueue');if(!el)return;
+  let q;try{q=await haPost('printer/queue');}catch(e){el.innerHTML='';return;}
+  const items=q.items||[];
+  if(!items.length){el.innerHTML=q.relay?`<div class="hint">No labels waiting. Labels that cannot print (computer off or asleep, printer off, outside working hours) wait here and print by themselves, in order, as soon as they can.</div>`:'';return;}
+  el.innerHTML=`<div class="banner" style="margin-bottom:8px"><div>🕒 <b>${items.length} label(s) waiting</b>${q.computer===false?' - your computer is off or asleep':''}. They print by themselves, in order, as soon as they can.</div></div>
+    <table><tbody>${items.map(i=>`<tr><td>${escapeHtml(i.what)}</td><td class="hint">${escapeHtml(emagWhen(i.at))}</td><td class="acts"><button class="iconbtn" data-pqdel="${escapeHtml(i.id)}" title="Remove (will not print)">🗑</button></td></tr>`).join('')}</tbody></table>
+    <div class="row" style="margin-top:8px"><button class="btn ghost" id="pqPrint">Print them now</button><button class="btn ghost" id="pqClear">Remove all</button></div>
+    <div class="note" id="pqOut" style="margin-top:6px"></div>`;
+  el.querySelectorAll('[data-pqdel]').forEach(b=>b.onclick=async()=>{await haPost('printer/queue/clear',{id:b.dataset.pqdel});loadPrintQueue();});
+  document.getElementById('pqClear').onclick=()=>openConfirm('Remove all waiting labels? They will not print (you can still reprint each AWB from its order).',async()=>{await haPost('printer/queue/clear',{});loadPrintQueue();});
+  document.getElementById('pqPrint').onclick=async()=>{const o=document.getElementById('pqOut');o.textContent='Printing…';
+    let j;try{j=await haPost('printer/queue/print');}catch(e){o.textContent='Could not reach the Atelier service.';return;}
+    await loadPrintQueue();const o2=document.getElementById('pqOut');const msg=j.ok?(j.printed+' label(s) printed.'):j.error;if(o2)o2.textContent=msg;else toast(msg);};
+}
 async function loadPrinterPanel(){
   const el=document.getElementById('printerPanel');if(!el)return;
   let st;try{const r=await fetch('printer/status',{cache:'no-store'});st=await r.json();}catch(e){el.innerHTML='<div class="note">Could not reach the printer service.</div>';return;}
   el.innerHTML=`<div class="note" style="margin-bottom:10px">Printer: <b>${st.connected?'connected':(st.relay?'not reachable':'not found')}</b> <span class="hint">${st.relay?'on your computer, over Bluetooth &middot; ':''}${escapeHtml(st.device||'')}</span></div>
-    ${st.connected?'':(st.relay?`<div class="note" style="margin-bottom:10px">${escapeHtml(st.error||'')} Labels made meanwhile can be reprinted later.</div>`:'<div class="note" style="margin-bottom:10px">Plug the label printer into a USB port of the Home Assistant box, switch it on, then restart the Atelier app (Settings &rarr; Apps &rarr; Atelier &rarr; Restart). Or print through a computer it is paired with over Bluetooth: see the Atelier documentation (print relay).</div>')}
-    <div class="row"><button class="btn ghost" id="printTest" ${st.connected?'':'disabled'}>Print test label</button><button class="btn ghost" id="printTestPdf" ${st.connected?'':'disabled'}>Print test PDF</button></div>
-    <div class="note" id="printResult" style="margin-top:8px"></div>`;
+    ${st.connected?'':(st.relay?`<div class="note" style="margin-bottom:10px">${escapeHtml(st.error||'')} Labels made meanwhile wait below and print by themselves when it is back.</div>`:'<div class="note" style="margin-bottom:10px">Plug the label printer into a USB port of the Home Assistant box, switch it on, then restart the Atelier app (Settings &rarr; Apps &rarr; Atelier &rarr; Restart). Or print through a computer it is paired with over Bluetooth: see the Atelier documentation (print relay).</div>')}
+    <div class="row"><button class="btn ghost" id="printTest" ${st.connected||st.relay?'':'disabled'}>Print test label</button><button class="btn ghost" id="printTestPdf" ${st.connected||st.relay?'':'disabled'}>Print test PDF</button></div>
+    <div class="note" id="printResult" style="margin-top:8px"></div>
+    <div id="printQueue" style="margin-top:12px"></div>`;
+  loadPrintQueue();
   let ptForce=false;
   const b=document.getElementById('printTest');if(b)b.onclick=async()=>{b.disabled=true;const out=document.getElementById('printResult');out.textContent='Printing…';
-    try{const j=await haPost('printer/test',{force:ptForce});if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;ptForce=true;b.textContent='Print anyway';b.disabled=false;return;}out.textContent=j.ok?'Sent to the printer. A 4×6 label with "ATELIER", a barcode and a QR code should come out. If nothing prints, or it prints gibberish, tell Claude what you see.':('Not printed: '+j.error);}
+    try{const j=await haPost('printer/test',{force:ptForce});if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;ptForce=true;b.textContent='Print anyway';b.disabled=false;return;}out.textContent=j.ok&&j.queued?'Waiting: '+(j.reason||'')+'. It prints by itself as soon as it can (Settings > Label printer).':j.ok?'Sent to the printer. A 4×6 label with "ATELIER", a barcode and a QR code should come out. If nothing prints, or it prints gibberish, tell Claude what you see.':('Not printed: '+j.error);}
     catch(e){out.textContent='Could not reach the printer service.';}
     b.disabled=false;};
   const bp=document.getElementById('printTestPdf');if(bp)bp.onclick=async()=>{bp.disabled=true;const out=document.getElementById('printResult');out.textContent='Printing…';
-    try{const j=await haPost('printer/test-pdf',{force:ptForce});if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;ptForce=true;bp.textContent='Print anyway';bp.disabled=false;return;}out.textContent=j.ok?'Sent. The label should show a black square top-left and black text on white, like an eMAG AWB. If it comes out inverted (white on black), tell Claude.':('Not printed: '+j.error);}
+    try{const j=await haPost('printer/test-pdf',{force:ptForce});if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;ptForce=true;bp.textContent='Print anyway';bp.disabled=false;return;}out.textContent=j.ok&&j.queued?'Waiting: '+(j.reason||'')+'. It prints by itself as soon as it can (Settings > Label printer).':j.ok?'Sent. The label should show a black square top-left and black text on white, like an eMAG AWB. If it comes out inverted (white on black), tell Claude.':('Not printed: '+j.error);}
     catch(e){out.textContent='Could not reach the printer service.';}
     bp.disabled=false;};
 }
@@ -539,8 +557,8 @@ async function checkEmagProducts(c){
   out.querySelectorAll('[data-prlink]').forEach(b=>b.onclick=()=>{const o=offers[+b.dataset.prlink];const sel=out.querySelector('[data-prsel="'+b.dataset.prlink+'"]');const p=state.products.find(x=>x.code===sel.value);if(!p){toast('Pick an Atelier product');return;}emagLink(p,o.key);checkEmagProducts(c);});
 }
 /* ---- working hours & vacation (Settings) ---- */
-const WH_DEFAULT={enabled:false,weekdays:{from:'09:00',to:'18:00'},weekend:{open:false,from:'10:00',to:'14:00'},holdNotifications:true};
-function workHours(){const w=state.settings.workHours||{};return {enabled:!!w.enabled,weekdays:Object.assign({},WH_DEFAULT.weekdays,w.weekdays||{}),weekend:Object.assign({},WH_DEFAULT.weekend,w.weekend||{}),holdNotifications:w.holdNotifications!==false};}
+const WH_DEFAULT={enabled:false,weekdays:{from:'09:00',to:'18:00'},weekend:{open:false,from:'10:00',to:'14:00'},holdNotifications:true,followComputer:false};
+function workHours(){const w=state.settings.workHours||{};return {enabled:!!w.enabled,weekdays:Object.assign({},WH_DEFAULT.weekdays,w.weekdays||{}),weekend:Object.assign({},WH_DEFAULT.weekend,w.weekend||{}),holdNotifications:w.holdNotifications!==false,followComputer:!!w.followComputer};}
 function workHoursForm(){const w=workHours();
   return `<div class="note" style="margin-bottom:10px">Inside working hours Atelier works normally. Outside them it still checks eMAG, imports new orders, moves statuses and follows parcels, but it makes no noise and calls no courier: no AWB is made and nothing is printed (unless you choose "anyway"), new orders are acknowledged on eMAG only when working hours start, and notifications can wait for the morning.</div>
     <label class="row" style="gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="wh_on" ${w.enabled?'checked':''} style="width:auto"> <b>Use working hours</b></label>
@@ -548,6 +566,8 @@ function workHoursForm(){const w=workHours();
       <div><div style="font-size:12px;font-weight:500;margin-bottom:6px">Monday - Friday</div><div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap"><input type="time" id="wh_wd_from" value="${w.weekdays.from}"> to <input type="time" id="wh_wd_to" value="${w.weekdays.to}"></div></div>
       <div><label class="row" style="gap:8px;align-items:center;font-size:12px;font-weight:500;margin-bottom:6px"><input type="checkbox" id="wh_we_open" ${w.weekend.open?'checked':''} style="width:auto"> Open on Saturday - Sunday</label><div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap"><input type="time" id="wh_we_from" value="${w.weekend.from}"> to <input type="time" id="wh_we_to" value="${w.weekend.to}"></div></div>
     </div>
+    <label class="row" style="gap:8px;align-items:center;margin-bottom:4px"><input type="checkbox" id="wh_pc" ${w.followComputer?'checked':''} style="width:auto"> <b>Only while my computer is on</b></label>
+    <div class="hint" style="margin:0 0 10px 26px">For printing through your computer (print relay): when it is off or asleep you are away, so nothing prints, no courier is booked and labels wait until it is back on. Works on its own or together with the hours above.</div>
     <label class="row" style="gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="wh_hold" ${w.holdNotifications?'checked':''} style="width:auto"> Keep notifications until working hours start (then one summary)</label>
     <div class="hint" style="margin-bottom:10px">An end time earlier than the start time runs past midnight. Times follow Home Assistant's time zone.</div>
     <div class="row"><button class="btn" id="wh_save">Save working hours</button></div>`;}
@@ -556,11 +576,11 @@ function bindWorkHours(){
   b.onclick=()=>{state.settings.workHours={enabled:document.getElementById('wh_on').checked,
       weekdays:{from:val('wh_wd_from')||'09:00',to:val('wh_wd_to')||'18:00'},
       weekend:{open:document.getElementById('wh_we_open').checked,from:val('wh_we_from')||'10:00',to:val('wh_we_to')||'14:00'},
-      holdNotifications:document.getElementById('wh_hold').checked};
+      holdNotifications:document.getElementById('wh_hold').checked,followComputer:document.getElementById('wh_pc').checked};
     save();toast('Working hours saved');setTimeout(loadWorkHoursNow,2500);};
   loadWorkHoursNow();}
 async function loadWorkHoursNow(){const el=document.getElementById('whNow');if(!el)return;
-  try{const j=await haPost('hours/status');el.textContent=j.describe==='always'?'off':((j.open?'open now':'closed now')+(j.held?' · '+j.held+' notification(s) waiting':''));}catch(e){el.textContent='';}}
+  try{const j=await haPost('hours/status');el.textContent=(j.describe==='always'?'off':(j.open?'open now':'closed now'))+(j.computer===true?' · computer on':j.computer===false?' · computer off':'')+(j.held?' · '+j.held+' notification(s) waiting':'')+(j.waiting?' · '+j.waiting+' label(s) waiting':'');}catch(e){el.textContent='';}}
 async function loadVacationPanel(){
   const el=document.getElementById('vacationPanel');if(!el)return;
   let st;try{const r=await fetch('emag/status',{cache:'no-store'});st=await r.json();}catch(e){el.textContent='Could not reach the Atelier service.';return;}

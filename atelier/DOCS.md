@@ -101,6 +101,20 @@ calls a courier:
 - with **Keep notifications until working hours start**, notifications are kept and
   sent as one summary when working hours begin.
 
+**Only while my computer is on** (when printing through a computer, see *Printing through
+a computer*): Atelier checks every 30 seconds whether the computer with the print relay
+answers. While it is off or asleep it counts as outside working hours, exactly as above.
+It works on its own (no hours set) or together with the hours.
+
+### Labels waiting to print
+
+A label that cannot print right away - the computer is off or asleep, the printer is off,
+or it is outside working hours - is not lost: it waits in Atelier (kept across restarts)
+and prints by itself, in order, as soon as it can. **Settings > Label printer** lists the
+waiting labels, with **Print them now** and buttons to remove them. You get one
+notification when waiting labels have printed. Labels still waiting after 14 days are
+dropped (reprint the AWB from its order if needed).
+
 ## Vacation mode
 
 **Settings > Vacation mode > Start vacation** sets the stock of every eMAG listing (all
