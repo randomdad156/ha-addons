@@ -70,6 +70,20 @@ Linked orders then follow eMAG like imported ones (cancellations, returns, refun
 shipped cash-on-delivery order is also marked Delivered once eMAG reports the cash as
 collected. For the parcel itself, add its AWB number (see Parcel tracking).
 
+## Label weight
+
+The weight on a shipping label is calculated from the order:
+
+- each product's **material weight** (Products), times the quantity;
+- the inventory materials each product uses (for example a tea light), by their
+  **Weight per unit** in Inventory;
+- one box: the heaviest **Packaging weight** among the order's products, or, for a product
+  without one, the **box weight** in Settings > Shipping labels (200 g by default).
+
+It is rounded up to 10 g (at least 0.1 kg). The label dialog shows how it adds up and
+lists missing weights; you can still change it before creating the label. Each product
+card shows its own parcel weight.
+
 ## Working hours
 
 Set them in **Settings > Working hours**: one time window for Monday - Friday and,

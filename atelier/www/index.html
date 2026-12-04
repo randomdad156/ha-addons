@@ -209,10 +209,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.13.0';
+const APP_VERSION='1.14.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.14.0',date:'2026-12-04',notes:'The label weight is now calculated from the order: the material weight of each product, plus the inventory materials it uses (e.g. a tea light) by their new Weight per unit field in Inventory, plus one box - the heaviest Packaging weight (new product field) among the products, or the box weight in Settings > Shipping labels (200 g by default). It is rounded up to 10 g, the label dialog shows how it adds up and what is missing, and each product card shows its parcel weight.'},
   {v:'1.13.0',date:'2026-12-04',notes:'Working hours (Settings > Working hours), separate for weekdays and weekends. Outside them Atelier still checks eMAG, imports orders, moves statuses and follows parcels, but makes no noise and calls no courier: no AWB is made and nothing is printed unless you press the button again to do it anyway, new orders are acknowledged on eMAG only when working hours start, and notifications can be kept and sent as one summary in the morning. Vacation mode (Settings > Vacation mode) sets the stock of all your eMAG listings to 0 and remembers it; ending it puts the stock back (listings whose stock you changed meanwhile are left as you set them).'},
   {v:'1.12.0',date:'2026-12-04',notes:'Order status now follows how you work: a new eMAG order is Pending until it is acknowledged - by you on eMAG, or right away by Atelier when "Acknowledge new orders automatically" is on, so it skips Pending - and then In Progress; making the label in Atelier also moves it to In Progress. eMAG "Finalized" no longer means Shipped: an order becomes Shipped only when the courier has the parcel (the AWB tracking sees it handed over, e.g. dropped in the easybox). Orders are still never moved backwards. New Check product matching in Settings > eMAG sync: it reads your eMAG listings and shows which Atelier product the orders of each listing will go to (matching is by codes, never by names), and lets you link the ones that do not match. A product can now hold several eMAG part numbers, comma-separated.'},
   {v:'1.11.0',date:'2026-12-04',notes:'Parcel tracking now also follows Packeta parcels (Hungary, 10-digit numbers) besides eMAG Courier / Sameday ones; the courier is recognised from the number. The parcel status under each order is shown in full (it was cut off with "…"), with an icon for in-locker, delivered, failed and returning parcels.'},
@@ -360,7 +361,11 @@ function trackDialog(id){const o=state.orders.find(x=>x.id===id);if(!o)return;co
     <div class="actions"><a class="btn ghost" href="${escapeHtml(t.url||('https://sameday.ro/#awb='+encodeURIComponent(awb)))}" target="_blank" rel="noopener">Open on ${escapeHtml((t.courier||'Sameday'))} website</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
 function labelTables(root){(root||document).querySelectorAll('.content table').forEach(t=>{const head=t.tHead;if(!head||!head.rows.length)return;t.classList.add('rtable');const names=[...head.rows[0].cells].map(c=>c.textContent.trim());[...t.tBodies].forEach(b=>[...b.rows].forEach(r=>{if(r.cells.length===1)return;[...r.cells].forEach((c,i)=>{if(!c.hasAttribute('data-label'))c.setAttribute('data-label',names[i]||'');});}));});}
 function shipSettings(){if(!state.settings.shipping)state.settings.shipping={defaultWeight:0.5,parcels:1,dropoffLocker:false};return state.settings.shipping;}
-function suggestedWeight(o){let g=0;(o.items||[]).forEach(it=>{const p=productByName(it.product);if(p)g+=(+p.materialWeight||0)*(+it.quantity||1);});const dflt=+shipSettings().defaultWeight||0.5;return g?Math.max(0.1,Math.round((g/1000+0.2)*100)/100):dflt;}
+function boxWeightDefault(){return +((state.settings.shipping||{}).boxWeight)||200;}
+function productExtrasGrams(p){let g=0;(p.materials||[]).forEach(m=>{const it=invById(m.invId);if(it)g+=(+it.weight||0)*(+m.qty||0);});return g;}
+function productParcelGrams(p){return (+p.materialWeight||0)+productExtrasGrams(p)+((+p.packagingWeight)||boxWeightDefault());}
+function suggestedWeight(o){let g=0,box=0,known=false;(o.items||[]).forEach(it=>{const p=productByName(it.product);if(!p)return;known=true;const q=+it.quantity||1;g+=((+p.materialWeight||0)+productExtrasGrams(p))*q;box=Math.max(box,+p.packagingWeight||0);});
+  if(!known)return +shipSettings().defaultWeight||0.5;g+=box||boxWeightDefault();return Math.max(0.1,Math.ceil(Math.round(g)/10)/100);}
 async function awbDialog(id){
   const o=state.orders.find(x=>x.id===id);if(!o||!o.emag)return;
   const em=o.emag;
@@ -386,7 +391,8 @@ async function awbDialog(id){
     ${pv.problems.length?`<div class="banner"><div>⚠️ ${pv.problems.map(escapeHtml).join('<br>')}</div></div>`:''}
     <div class="grid2">
       <label class="fld">Parcels<input type="number" min="1" step="1" id="awbParcels" value="${+sh.parcels||1}"></label>
-      <label class="fld">Weight (kg)<input type="number" min="0.1" step="0.05" id="awbWeight" value="${suggestedWeight(o)}"></label>
+      <label class="fld">Weight (kg)<input type="number" min="0.1" step="0.01" id="awbWeight" value="${pv.weight?pv.weight.kg:suggestedWeight(o)}"></label>
+      ${pv.weight?`<div class="hint" style="grid-column:1/3;margin-top:-4px">≈ ${pv.weight.grams} g: ${pv.weight.parts.map(escapeHtml).join(' + ')}${pv.weight.missing&&pv.weight.missing.length?' &middot; ⚠️ missing: '+pv.weight.missing.map(escapeHtml).join(', '):''}</div>`:''}
       <label class="fld" style="grid-column:1/3">Cash on delivery (${escapeHtml(pv.currency||cur())}) ${isCod?'<span style="font-weight:400;color:var(--muted)">'+pv.cod_parts.map(p=>escapeHtml(p[0])+' '+fmt(p[1])).join(' + ')+'</span>':''}<input type="number" min="0" step="0.01" id="awbCod" value="${pv.cod}" ${isCod?'':'disabled'}></label>
     </div>
     ${isCod?'<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="awbCodOk"> I checked the cash-on-delivery amount against the order on '+emLabel(em)+'</label>':''}
@@ -430,15 +436,16 @@ async function loadShippingPanel(){
     <div class="grid2" style="margin-top:10px">
       <label class="fld">Sender name<input id="shName" value="${escapeHtml(sh.senderName||'')}"></label>
       <label class="fld">Sender phone<input id="shPhone" value="${escapeHtml(sh.senderPhone||'')}" placeholder="07xxxxxxxx"></label>
-      <label class="fld">Default weight (kg)<input type="number" step="0.05" min="0.1" id="shWeight" value="${+sh.defaultWeight||0.5}"></label>
+      <label class="fld">Weight when the products are unknown (kg)<input type="number" step="0.05" min="0.1" id="shWeight" value="${+sh.defaultWeight||0.5}"></label>
+      <label class="fld">Box weight when a product has none (g)<input type="number" step="5" min="0" id="shBox" value="${+sh.boxWeight||200}"></label>
       <label class="fld">Parcels per order<input type="number" step="1" min="1" id="shParcels" value="${+sh.parcels||1}"></label>
     </div>
     <label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="shDrop" ${sh.dropoffLocker?'checked':''}> I drop parcels off at a locker/office myself (no courier pickup)</label>
-    <div class="note" style="margin-top:6px">The weight on each label is suggested from the products' material weight + 0.2 kg packaging; you can change it before creating the label.${countries.length>1?' Each eMAG country books its own courier, so pick the courier account and pickup address per country.':''}</div>
+    <div class="note" style="margin-top:6px">The weight on each label is calculated from the order's products: material weight + inventory materials (e.g. tea lights, by their weight per unit in Inventory) + one box (the product's packaging weight, or the box weight above). You can change it before creating the label.${countries.length>1?' Each eMAG country books its own courier, so pick the courier account and pickup address per country.':''}</div>
     <div class="row" style="margin-top:10px"><button class="btn" id="shSave">Save shipping settings</button></div>`;
   document.getElementById('shSave').onclick=()=>{const s2=shipSettings();
     countries.forEach(cc=>{const cfg=cc==='ro'?s2:((s2.countries=s2.countries||{})[cc]=s2.countries[cc]||{});const cs=document.getElementById('shCourier_'+cc),as=document.getElementById('shAddr_'+cc);if(cs)cfg.courierAccountId=cs.value?+cs.value:null;if(as)cfg.addressId=as.value||null;});
-    s2.senderName=val('shName').trim();s2.senderPhone=val('shPhone').replace(/[^0-9+]/g,'');s2.defaultWeight=+val('shWeight')||0.5;s2.parcels=Math.max(1,+val('shParcels')||1);s2.dropoffLocker=document.getElementById('shDrop').checked;save();toast('Shipping settings saved');};
+    s2.senderName=val('shName').trim();s2.senderPhone=val('shPhone').replace(/[^0-9+]/g,'');s2.defaultWeight=+val('shWeight')||0.5;s2.boxWeight=+val('shBox')||200;s2.parcels=Math.max(1,+val('shParcels')||1);s2.dropoffLocker=document.getElementById('shDrop').checked;save();toast('Shipping settings saved');};
 }
 
 /* ---- Label printer panel (Settings) ---- */
@@ -1000,7 +1007,7 @@ function renderProducts(){document.getElementById('topActions').innerHTML='';
           <span class="chev" style="display:inline-block;transition:transform .15s;transform:rotate(${open?90:0}deg);color:var(--muted);margin-top:2px;font-size:11px">▶</span>
           <div>
             <div style="font-size:15px;font-weight:650">${escapeHtml(p.name)}${p.isPack?' <span class="pill" style="font-size:10px;padding:1px 7px;color:var(--accent2);border-color:var(--accent2)">Pack</span>':''}</div>
-            <div class="note">${escapeHtml(p.code)} · ${p.materialWeight}g · ${p.buildTime}h build · materials: ${escapeHtml(p.additionalMaterials||'-')}</div>
+            <div class="note">${escapeHtml(p.code)} · ${p.materialWeight}g · parcel ≈ ${Math.round(productParcelGrams(p))}g · ${p.buildTime}h build · materials: ${escapeHtml(p.additionalMaterials||'-')}</div>
           </div>
         </div>
         <div style="text-align:right">
@@ -1045,6 +1052,7 @@ function productModal(code){
         <div id="p_matrows" style="display:flex;flex-direction:column;gap:8px"></div>
         <button class="btn sm ghost" id="p_matadd" style="margin-top:8px">+ Add inventory material</button></div>
       <label class="fld">Packaging cost (${cur()})<input type="number" step="0.01" id="p_pkg" value="${p.packagingCost}"></label>
+      <label class="fld">Packaging weight (g) <span style="font-weight:400;color:var(--muted)">(box + filling, for the label)</span><input type="number" step="1" min="0" id="p_pkgw" value="${p.packagingWeight!=null&&p.packagingWeight!==''?p.packagingWeight:''}" placeholder="blank = ${boxWeightDefault()} g"></label>
       <label class="fld">Desired profit (${cur()})<input type="number" step="0.01" id="p_profit" value="${p.desiredProfit}" placeholder="blank = auto"></label>
       ${multiFamilies().map(fa=>`<label class="fld">${escapeHtml(fa[0])} tier<select class="p_tier" data-fam="${escapeHtml(fa[0])}">${fa[1].map(pl=>`<option ${resolvedChannelName(p,fa[0],fa[1])===pl.name?'selected':''}>${escapeHtml(pl.name)}</option>`).join('')}</select></label>`).join('')}
       <div class="note" style="grid-column:1/3">Channels come from the Platforms tab, grouped by name — pick a tier above for each multi-tier family (e.g. Emag, Trendyol). Single-name channels (Local, OLX, …) appear automatically, and channels with identical taxes are merged into one row.</div>
@@ -1073,7 +1081,7 @@ function productModal(code){
     const c=val('p_code').trim();if(!c){toast('Code required');return;}
     const tiers={};document.querySelectorAll('.p_tier').forEach(sel=>{tiers[sel.dataset.fam]=sel.value;});
     let dft=tiers['Emag'];if(!dft){for(const k in tiers){dft=tiers[k];break;}}if(!dft)dft=(state.platforms[0]?state.platforms[0].name:'');
-    const obj={code:c,name:val('p_name'),emagPartNumber:val('p_emag').trim(),materialWeight:+val('p_weight')||0,additionalMaterials:val('p_addmat'),buildTime:+val('p_build')||0,materialPricePerKg:+val('p_matcost')||0,materialCost:(+val('p_weight')||0)/1000*(+val('p_matcost')||0),additionalCost:+val('p_addcost')||0,materials:pmats.filter(m=>m.invId&&+m.qty>0),packagingCost:+val('p_pkg')||0,tiers:tiers,defaultPlatform:dft,desiredProfit:val('p_profit')===''?'':+val('p_profit'),geniusOverride:val('p_genius')===''?'':+val('p_genius')};
+    const obj={code:c,name:val('p_name'),emagPartNumber:val('p_emag').trim(),packagingWeight:val('p_pkgw')===''?'':+val('p_pkgw'),materialWeight:+val('p_weight')||0,additionalMaterials:val('p_addmat'),buildTime:+val('p_build')||0,materialPricePerKg:+val('p_matcost')||0,materialCost:(+val('p_weight')||0)/1000*(+val('p_matcost')||0),additionalCost:+val('p_addcost')||0,materials:pmats.filter(m=>m.invId&&+m.qty>0),packagingCost:+val('p_pkg')||0,tiers:tiers,defaultPlatform:dft,desiredProfit:val('p_profit')===''?'':+val('p_profit'),geniusOverride:val('p_genius')===''?'':+val('p_genius')};
     if(code){if(c!==code&&state.products.some(x=>x.code===c)){toast('Code already exists');return;}Object.assign(state.products.find(x=>x.code===code),obj);if(c!==code)state.products.forEach(pp=>{(pp.components||[]).forEach(cm=>{if(cm.code===code)cm.code=c;});});}else{if(state.products.some(x=>x.code===c)){toast('Code exists');return;}state.products.push(obj);}
     closeModal();save();renderProducts();toast('Product saved');
   };
@@ -1081,16 +1089,16 @@ function productModal(code){
 
 /* ---- Inventory ---- */
 function computePack(components){
-  let weight=0,build=0,perKg=0,add=0,pkg=0,emag=null,trend=null;
+  let weight=0,build=0,perKg=0,add=0,pkg=0,pkgw=0,emag=null,trend=null;
   const mats={};
   const tn=n=>{const m=(n||'').match(/(\d+)/);return m?+m[1]:-1;};
   components.forEach(c=>{const p=state.products.find(x=>x.code===c.code);if(!p)return;const q=+c.qty||0;
     weight+=(+p.materialWeight||0)*q;build+=(+p.buildTime||0)*q;const _rate=(p.materialPricePerKg!=null&&p.materialPricePerKg!=='')?+p.materialPricePerKg:((+p.materialWeight>0)?(+p.materialCost||0)/((+p.materialWeight)/1000):100);perKg=Math.max(perKg,_rate);
-    add+=(+p.additionalCost||0)*q;pkg=Math.max(pkg,+p.packagingCost||0);(p.materials||[]).forEach(m=>{if(!m.invId)return;mats[m.invId]=(mats[m.invId]||0)+(+m.qty||0)*q;});
+    add+=(+p.additionalCost||0)*q;pkg=Math.max(pkg,+p.packagingCost||0);pkgw=Math.max(pkgw,+p.packagingWeight||0);(p.materials||[]).forEach(m=>{if(!m.invId)return;mats[m.invId]=(mats[m.invId]||0)+(+m.qty||0)*q;});
     const e=p.tiers&&p.tiers['Emag'];if(e&&(!emag||tn(e)>tn(emag)))emag=e;
     const t=p.tiers&&p.tiers['Trendyol'];if(t&&(!trend||tn(t)>tn(trend)))trend=t;});
   const r2=x=>Math.round(x*100)/100;const tiers={};if(emag)tiers['Emag']=emag;if(trend)tiers['Trendyol']=trend;
-  return {materialWeight:r2(weight),buildTime:r2(build),materialPricePerKg:r2(perKg),additionalCost:r2(add),packagingCost:r2(pkg),tiers,defaultPlatform:emag||trend||'',materials:Object.keys(mats).map(k=>({invId:k,qty:mats[k]}))};
+  return {materialWeight:r2(weight),buildTime:r2(build),materialPricePerKg:r2(perKg),additionalCost:r2(add),packagingCost:r2(pkg),packagingWeight:pkgw||'',tiers,defaultPlatform:emag||trend||'',materials:Object.keys(mats).map(k=>({invId:k,qty:mats[k]}))};
 }
 function packModal(code){
   const existing=code?state.products.find(x=>x.code===code):null;
@@ -1143,7 +1151,7 @@ function packModal(code){
     const v=valid();if(!v.length){toast('Add at least one product');return;}
     const pk=computePack(v);
     const names=v.map(c=>{const p=state.products.find(x=>x.code===c.code);return c.qty+'x '+(p?p.name:c.code);}).join(', ');
-    const obj={code:cc,name:nm,materialWeight:pk.materialWeight,materialPricePerKg:pk.materialPricePerKg,materialCost:Math.round(pk.materialWeight/1000*pk.materialPricePerKg*100)/100,additionalCost:pk.additionalCost,materials:pk.materials,packagingCost:+val('pk_pkg')||0,buildTime:pk.buildTime,additionalMaterials:val('pk_addmat'),tiers:pk.tiers,defaultPlatform:pk.defaultPlatform,desiredProfit:val('pk_profit')===''?'':+val('pk_profit'),geniusOverride:'',isPack:true,components:v};
+    const obj={code:cc,name:nm,materialWeight:pk.materialWeight,materialPricePerKg:pk.materialPricePerKg,materialCost:Math.round(pk.materialWeight/1000*pk.materialPricePerKg*100)/100,additionalCost:pk.additionalCost,materials:pk.materials,packagingCost:+val('pk_pkg')||0,packagingWeight:(existing&&+existing.packagingWeight)||pk.packagingWeight,buildTime:pk.buildTime,additionalMaterials:val('pk_addmat'),tiers:pk.tiers,defaultPlatform:pk.defaultPlatform,desiredProfit:val('pk_profit')===''?'':+val('pk_profit'),geniusOverride:'',isPack:true,components:v};
     if(code){if(cc!==code&&state.products.some(x=>x.code===cc)){toast('Code already exists');return;}Object.assign(state.products.find(x=>x.code===code),obj);}else{if(state.products.some(x=>x.code===cc)){toast('Code exists');return;}state.products.push(obj);}
     closeModal();save();renderProducts();toast('Pack saved');
   };
@@ -1151,14 +1159,14 @@ function packModal(code){
 function renderInventory(){document.getElementById('topActions').innerHTML='';
   topBtn('+ New item',()=>inventoryModal());
   const t=state.settings.lowStockThreshold;
-  content.innerHTML=`<div class="panel" style="padding:0"><div class="tablewrap"><table><thead><tr><th>Item</th><th class="num">In stock</th><th class="num">Unit price</th><th>Status</th><th></th></tr></thead><tbody>
+  content.innerHTML=`<div class="panel" style="padding:0"><div class="tablewrap"><table><thead><tr><th>Item</th><th class="num">In stock</th><th class="num">Unit price</th><th class="num">Weight</th><th>Status</th><th></th></tr></thead><tbody>
   ${state.inventory.length?state.inventory.map((it,i)=>{
     const cls=it.qty<=0?'stock-out':(it.qty<=t?'stock-low':'stock-ok');const lbl=it.qty<=0?'Out of stock':(it.qty<=t?'Reorder':'OK');
-    return `<tr><td>${escapeHtml(it.name)}</td><td class="num ${cls}">${it.qty}</td><td class="num">${fmt(it.price||0)}</td><td class="${cls}">${lbl}</td>
+    return `<tr><td>${escapeHtml(it.name)}</td><td class="num ${cls}">${it.qty}</td><td class="num">${fmt(it.price||0)}</td><td class="num">${it.weight?(+it.weight)+' g':'<span class="hint">-</span>'}</td><td class="${cls}">${lbl}</td>
     <td style="text-align:right">
       <button class="iconbtn" data-dec="${i}">−</button> <button class="iconbtn" data-inc="${i}">+</button>
       <button class="iconbtn" data-edit="${i}">✎</button> <button class="iconbtn" data-del="${i}">🗑</button></td></tr>`;
-  }).join(''):'<tr><td colspan="4" class="empty">No items</td></tr>'}
+  }).join(''):'<tr><td colspan="6" class="empty">No items</td></tr>'}
   </tbody></table></div></div>`;
   content.querySelectorAll('[data-inc]').forEach(b=>b.onclick=()=>{state.inventory[b.dataset.inc].qty++;save();renderInventory();});
   content.querySelectorAll('[data-dec]').forEach(b=>b.onclick=()=>{const it=state.inventory[b.dataset.dec];it.qty=Math.max(0,it.qty-1);save();renderInventory();});
@@ -1168,9 +1176,9 @@ function renderInventory(){document.getElementById('topActions').innerHTML='';
 function inventoryModal(i){
   const it=(i!=null)?state.inventory[i]:{name:'',qty:0,price:0};
   openModal(`<h3>${i!=null?'Edit':'New'} item</h3>
-    <div class="grid2"><label class="fld">Name<input id="i_name" value="${escapeHtml(it.name)}"></label><label class="fld">In stock<input type="number" id="i_qty" value="${it.qty}"></label><label class="fld">Unit price (${cur()})<input type="number" step="0.01" id="i_price" value="${it.price!=null?it.price:0}"></label></div>
+    <div class="grid2"><label class="fld">Name<input id="i_name" value="${escapeHtml(it.name)}"></label><label class="fld">In stock<input type="number" id="i_qty" value="${it.qty}"></label><label class="fld">Unit price (${cur()})<input type="number" step="0.01" id="i_price" value="${it.price!=null?it.price:0}"></label><label class="fld">Weight per unit (g) <span style="font-weight:400;color:var(--muted)">(for shipping labels)</span><input type="number" step="0.1" min="0" id="i_weight" value="${it.weight!=null&&it.weight!==''?it.weight:''}" placeholder="e.g. 12"></label></div>
     <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="i_save">Save</button></div>`);
-  document.getElementById('i_save').onclick=()=>{const obj={name:val('i_name'),qty:+val('i_qty')||0,price:+val('i_price')||0};if(i!=null)Object.assign(state.inventory[i],obj);else state.inventory.push(obj);closeModal();save();renderInventory();toast('Saved');};
+  document.getElementById('i_save').onclick=()=>{const obj={name:val('i_name'),qty:+val('i_qty')||0,price:+val('i_price')||0,weight:val('i_weight')===''?'':+val('i_weight')};if(i!=null)Object.assign(state.inventory[i],obj);else{obj.id=uid();state.inventory.push(obj);}closeModal();save();renderInventory();toast('Saved');};
 }
 
 /* ---- Expenses ---- */

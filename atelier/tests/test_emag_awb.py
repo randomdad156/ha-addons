@@ -243,5 +243,43 @@ class BitmapTests(unittest.TestCase):
         self.assertGreater(dark, 1000, "label text did not render - are fonts installed?")
 
 
+
+class WeightTests(unittest.TestCase):
+    DATA = {
+        "settings": {"shipping": {}},
+        "inventory": [{"id": "tl", "name": "Tea light", "qty": 40, "weight": 12},
+                      {"id": "led", "name": "LED", "qty": 5}],
+        "products": [
+            {"name": "Lamp", "materialWeight": 180, "packagingWeight": 60, "materials": [{"invId": "tl", "qty": 1}]},
+            {"name": "Ore", "materialWeight": 95.5, "packagingWeight": 90, "materials": [{"invId": "tl", "qty": 1}]},
+            {"name": "LED lamp", "materialWeight": 150, "materials": [{"invId": "led", "qty": 1}]},
+        ],
+    }
+
+    def test_material_plus_inventory_plus_one_box(self):
+        o = {"items": [{"product": "Lamp", "quantity": 2}, {"product": "Ore", "quantity": 1}]}
+        w = emag_awb.parcel_weight(self.DATA, o)
+        # 2 x (180 + 12) + (95.5 + 12) + the heavier box (90)
+        self.assertEqual(w["grams"], 582)
+        self.assertEqual(w["kg"], 0.59)                     # rounded up to 10 g
+        self.assertEqual(w["parts"], ["456 g material", "3× Tea light 36 g", "box 90 g"])
+        self.assertEqual(w["missing"], [])
+
+    def test_defaults_and_missing_weights_are_reported(self):
+        w = emag_awb.parcel_weight(self.DATA, {"items": [{"product": "LED lamp", "quantity": 1},
+                                                        {"product": "Unknown thing", "quantity": 1}]})
+        self.assertEqual(w["grams"], 150 + 200)            # no packaging weight: default box
+        self.assertIn("box (default) 200 g", w["parts"])
+        self.assertEqual(w["missing"], ["LED: weight per unit", "Unknown thing (not an Atelier product)"])
+        data = dict(self.DATA, settings={"shipping": {"boxWeight": 120}})
+        self.assertEqual(emag_awb.parcel_weight(data, {"items": [{"product": "LED lamp"}]})["grams"], 270)
+        self.assertIsNone(emag_awb.parcel_weight(self.DATA, {"items": [{"product": "Unknown thing"}]}))
+        self.assertIsNone(emag_awb.parcel_weight(self.DATA, None))
+
+    def test_tiny_parcel_is_at_least_100_g(self):
+        data = {"products": [{"name": "Pin", "materialWeight": 3, "packagingWeight": 5}]}
+        self.assertEqual(emag_awb.parcel_weight(data, {"items": [{"product": "Pin"}]})["kg"], 0.1)
+
+
 if __name__ == "__main__":
     unittest.main()

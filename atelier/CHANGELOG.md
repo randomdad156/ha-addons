@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0 (2026-12-04)
+
+- The label weight is now calculated from the order: the material weight of each product, plus the inventory materials it uses (e.g. a tea light) by their new Weight per unit field in Inventory, plus one box - the heaviest Packaging weight (new product field) among the products, or the box weight in Settings > Shipping labels (200 g by default). It is rounded up to 10 g, the label dialog shows how it adds up and what is missing, and each product card shows its parcel weight.
+
 ## 1.13.0 (2026-12-04)
 
 - **Working hours** (Settings > Working hours), separate for weekdays and weekends. Outside them Atelier still checks eMAG, imports orders, moves statuses and follows parcels, but makes no noise and calls no courier: no AWB is made and nothing is printed unless you press the button again to do it anyway, new orders are acknowledged on eMAG only when working hours start, and notifications can be kept and sent as one summary in the morning.

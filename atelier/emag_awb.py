@@ -87,6 +87,63 @@ def sender(shipping):
     return s
 
 
+DEFAULT_BOX_G = 200     # box + filling when a product has no packaging weight
+
+
+def num(v):
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def parcel_weight(data, order):
+    """Parcel weight for an Atelier order, from its products: printed material + inventory materials
+    (e.g. a tea light, by their unit weight) for every item, plus one box (the heaviest packaging of
+    the products in it). Returns {"kg", "grams", "parts", "missing"} or None when no product is known."""
+    data = data or {}
+    products = {p.get("name"): p for p in data.get("products") or []}
+    inventory = {i.get("id"): i for i in data.get("inventory") or [] if i.get("id")}
+    shipping = (data.get("settings") or {}).get("shipping") or {}
+    default_box = num(shipping.get("boxWeight")) or DEFAULT_BOX_G
+    material = extras = 0.0
+    box = 0.0
+    extra_names, missing = {}, []
+    known = False
+    for it in (order or {}).get("items") or []:
+        p = products.get(it.get("product"))
+        qty = num(it.get("quantity")) or 1
+        if p is None:
+            missing.append("%s (not an Atelier product)" % (it.get("product") or "?"))
+            continue
+        known = True
+        material += num(p.get("materialWeight")) * qty
+        if not num(p.get("materialWeight")):
+            missing.append("%s: material weight" % p.get("name"))
+        for m in p.get("materials") or []:
+            inv = inventory.get(m.get("invId"))
+            if inv is None:
+                continue
+            n = num(m.get("qty")) * qty
+            if not num(inv.get("weight")):
+                missing.append("%s: weight per unit" % inv.get("name"))
+            extras += num(inv.get("weight")) * n
+            extra_names[inv.get("name")] = extra_names.get(inv.get("name"), 0) + n
+        box = max(box, num(p.get("packagingWeight")))
+    if not known:
+        return None
+    box_note = "box"
+    if not box:
+        box, box_note = default_box, "box (default)"
+    grams = material + extras + box
+    kg = max(0.1, -(-round(grams) // 10) / 100.0)      # round up to 10 g
+    parts = ["%g g material" % round(material)]
+    if extra_names:
+        parts.append("%s %g g" % (" + ".join("%g× %s" % (n, name) for name, n in extra_names.items()), round(extras)))
+    parts.append("%s %g g" % (box_note, round(box)))
+    return {"kg": round(kg, 2), "grams": round(grams), "parts": parts, "missing": sorted(set(missing))}
+
+
 def preview(order, shipping, country="ro"):
     cod, parts = estimate_cod(order)
     where = "" if country == "ro" else " for %s" % LABEL.get(country, country)
@@ -213,6 +270,8 @@ class Labels:
         order = self.read_order(order_id, country)
         p = preview(order, self._shipping(country), country)
         p["existing"] = self._existing(order_id, country)
+        data = self.store.read() or {}
+        p["weight"] = parcel_weight(data, self._find(data, order_id, country))
         return p
 
     def _find(self, d, order_id, country):
