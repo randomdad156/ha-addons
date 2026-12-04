@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.5 (2026-12-04)
+
+- AWB creation: eMAG requires the sender town and street even when a pickup address is chosen, and Atelier was sending them empty. They are now taken from your eMAG pickup address. If eMAG still refuses a label, the add-on log shows the full request (without the customer details) to find out why.
+
 ## 1.14.4 (2026-12-04)
 
 - Creating an AWB for an order that is still New on eMAG failed with "Order id does not exist" (eMAG makes labels only for orders in progress). Atelier now acknowledges the order on eMAG first, then makes the AWB; the label dialog says so.

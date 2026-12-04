@@ -8,6 +8,7 @@ eMAG RO, BG and HU are separate platforms: an order's label is created through
 its own country's API, in that country's currency (RON / EUR / HUF), with the
 courier account and pickup address chosen for that country.
 """
+import json
 import time
 
 from emag_sync import CURRENCY, LABEL, EmagError, MultiSync, advance_status, gross_price, log
@@ -82,9 +83,38 @@ def sender(shipping):
         "locality_id": int(_f(shipping.get("senderLocalityId"), 0)),
         "street": shipping.get("senderStreet") or "",
     }
+    if shipping.get("senderZip"):
+        s["zipcode"] = str(shipping["senderZip"])
     if shipping.get("addressId"):
         s["address_id"] = str(shipping["addressId"])
     return s
+
+
+def with_pickup_address(shipping, addresses):
+    """eMAG requires the sender's locality_id and street even when a pickup address is picked:
+    copy them from that address (from /addresses/read) unless they are set by hand."""
+    aid = str(shipping.get("addressId") or "")
+    if not aid or (shipping.get("senderLocalityId") and shipping.get("senderStreet")):
+        return shipping
+    for a in addresses or []:
+        if str(a.get("address_id")) == aid:
+            out = dict(shipping)
+            out["senderLocalityId"] = a.get("locality_id") or out.get("senderLocalityId")
+            out["senderStreet"] = a.get("address") or out.get("senderStreet")
+            if a.get("zipcode") and not out.get("senderZip"):
+                out["senderZip"] = a["zipcode"]
+            return out
+    return shipping
+
+
+def redacted(payload):
+    """The AWB request for the log, without the customer's name, phone and street."""
+    p = json.loads(json.dumps(payload))
+    r = p.get("receiver") or {}
+    for k in ("name", "contact", "phone1", "phone2", "street"):
+        if r.get(k):
+            r[k] = "<%d chars>" % len(str(r[k]))
+    return p
 
 
 DEFAULT_BOX_G = 200     # box + filling when a product has no packaging weight
@@ -303,6 +333,10 @@ class Labels:
         client = self.client(country)
         order = self.read_order(order_id, country)
         shipping = self._shipping(country)
+        try:
+            shipping = with_pickup_address(shipping, client.call("/addresses/read"))
+        except EmagError as e:
+            log("could not read the pickup addresses: %s" % e)
         problems = preview(order, shipping, country)["problems"]
         if problems:
             raise EmagError(" ".join(problems))
@@ -313,7 +347,12 @@ class Labels:
             log("acknowledged %s order %s before making its AWB" % (LABEL.get(country, country), order_id))
             self._acknowledged(order_id, country)
         payload = build_payload(order, shipping, weight, parcels, cod, CURRENCY.get(country, "RON"))
-        res = client.call("/awb/save", {"data": [payload]})
+        try:
+            res = client.call("/awb/save", {"data": [payload]})
+        except EmagError as e:
+            log("AWB refused for %s order %s: %s; request: %s" % (
+                LABEL.get(country, country), order_id, e, json.dumps(redacted(payload))))
+            raise
         ids = find_awb_ids(res)
         if "emag_id" not in ids and ids.get("reservation_id"):
             ids.update(find_awb_ids(client.call("/awb/read", {"reservation_id": ids["reservation_id"]})))

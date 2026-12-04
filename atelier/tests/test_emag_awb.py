@@ -47,6 +47,8 @@ class FakeClient:
             return [json.loads(json.dumps(self.order))]
         if path == "/awb/save":
             return self.save_result
+        if path == "/addresses/read":
+            return getattr(self, "addresses", [])
         if path == "/awb/read":
             return [{"awb": [{"emag_id": 9002, "awb_number": "4EMG9"}]}]
         return []
@@ -159,6 +161,22 @@ class AwbTests(unittest.TestCase):
         self.assertFalse(self.labels.preview(777)["acknowledge"])
         self.labels.create(777, 0.62, 1, 127)
         self.assertFalse([c for c in self.client.calls if c[0].startswith("/order/acknowledge")])
+
+    def test_sender_gets_locality_and_street_from_the_pickup_address(self):
+        self.store.data["settings"]["shipping"] = dict(SHIPPING, senderLocalityId="", senderStreet="")
+        self.client.addresses = [{"address_id": "B2", "address_type_id": 1, "locality_id": 1, "address": "x"},
+                                 {"address_id": "A1", "address_type_id": 2, "locality_id": 4242,
+                                  "address": "Strada Test 1", "zipcode": "700000"}]
+        self.labels.create(777, 0.62, 1, 127)
+        sender = [c for c in self.client.calls if c[0] == "/awb/save"][0][1]["data"][0]["sender"]
+        self.assertEqual((sender["locality_id"], sender["street"], sender["zipcode"], sender["address_id"]),
+                         (4242, "Strada Test 1", "700000", "A1"))
+
+    def test_redacted_hides_the_customer(self):
+        pl = emag_awb.build_payload(cod_order(), SHIPPING, 0.62, 1, 127)
+        r = emag_awb.redacted(pl)["receiver"]
+        self.assertNotIn(pl["receiver"]["phone1"], json.dumps(r))
+        self.assertEqual(r["locality_id"], pl["receiver"]["locality_id"])
 
     def test_reservation_only_answer_reads_the_awb(self):
         self.client.save_result = [{"reservation_id": 31}]
