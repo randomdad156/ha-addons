@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.17.0';
+const APP_VERSION='1.17.1';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.17.1',date:'2026-12-05',notes:'The version history is no longer listed at the bottom of Settings: press the version number next to Atelier (top left) to see it.'},
   {v:'1.17.0',date:'2026-12-05',notes:'Automatic labels: turn on Settings > Shipping labels > Make labels automatically for new eMAG orders, and each new order gets its AWB made and printed without a click. Only inside working hours (with your computer on, if you chose that); an order arriving outside them waits until they start. An order is left to you, with a notification saying why, whenever anything is uncertain: details missing for the courier, a product without its weights, a label already made, an order no longer New / In progress. Cash on delivery only if you also tick Also for cash on delivery. One attempt per order. AWB creation now uses only the request form eMAG accepted (one AWB under data, order id as text); the other forms tried in 1.16.x are gone.'},
   {v:'1.16.3',date:'2026-12-05',notes:'AWB creation: every order id format was refused, so the problem is how the request is wrapped, not the id. eMAG documents the AWB fields as the request itself (one AWB), while Atelier sent them as a list. Atelier now sends one AWB, and while eMAG answers that the order id does not exist it tries the other forms (without a wrapper, as a list; id as text, number or between apostrophes), each once. A refused request creates nothing. The log says which form worked.'},
   {v:'1.16.2',date:'2026-12-05',notes:'AWB creation: the order id is now sent between apostrophes (584844540), as eMAG support asked; the plain id was still refused with Order id does not exist. If eMAG refuses that too, Atelier tries the plain text id and then the number, each once (a refused request creates nothing), and the error lists every answer.'},
@@ -1400,11 +1401,6 @@ function renderSettings(){
     <div class="note" style="margin-bottom:10px">A snapshot is saved automatically once per day and stored in this browser. The 7 most recent are kept, so you can roll back about a week. Use Download to also keep a copy on disk.</div>
     <div class="row" style="margin-bottom:12px"><button class="btn" id="b_now">Back up now</button></div>
     <div id="backupList" class="note">Loading…</div>
-  </div>
-
-  <div class="panel">
-    <h2>Version <span class="hint">v${APP_VERSION}</span></h2>
-    <div class="note">${CHANGELOG.map(c=>`<div style="margin-bottom:6px"><b>v${c.v}</b> — ${escapeHtml(c.notes)}</div>`).join('')}</div>
   </div>`;
   document.getElementById('s_save').onclick=()=>{
     s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.1 (2026-12-05)
+
+- The version history is no longer listed at the bottom of Settings: press the version number next to Atelier (top left) to see it.
+
 ## 1.17.0 (2026-12-05)
 
 - Automatic labels: turn on Settings > Shipping labels > Make labels automatically for new eMAG orders, and each new order gets its AWB made and printed without a click. Only inside working hours (with your computer on, if you chose that); an order arriving outside them waits until they start. An order is left to you, with a notification saying why, whenever anything is uncertain: details missing for the courier, a product without its weights, a label already made, an order no longer New / In progress. Cash on delivery only if you also tick Also for cash on delivery. One attempt per order. AWB creation now uses only the request form eMAG accepted (one AWB under data, order id as text); the other forms tried in 1.16.x are gone.
