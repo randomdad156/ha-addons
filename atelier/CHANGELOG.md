@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.16.2 (2026-12-05)
+
+- AWB creation: the order id is now sent between apostrophes ('584844540'), as eMAG support asked; the plain id was still refused with Order id does not exist. If eMAG refuses that too, Atelier tries the plain text id and then the number, each once (a refused request creates nothing), and the error lists every answer.
+
 ## 1.16.1 (2026-12-04)
 
 - Safeguards after the AWB order id problem: eMAG ids in label requests (order, locker, pickup address) are always sent as text, locked in by tests, including a test of the whole /awb/save request shape. If eMAG still answers that an order id does not exist, Atelier retries once with the id written the other way (a refused request creates nothing, so no second courier can be booked) and logs which way worked. New Settings > eMAG sync > Last eMAG calls: the last requests to eMAG and its answers, customer details hidden, ready to copy to eMAG support.

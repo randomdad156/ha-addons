@@ -105,7 +105,7 @@ class AwbTests(unittest.TestCase):
     def test_payload(self):
         order = cod_order(details={"locker_id": "L-9", "locker_name": "easybox Mall"})
         pl = emag_awb.build_payload(order, SHIPPING, 0.62, 1, 127)
-        self.assertEqual(pl["order_id"], "777")        # eMAG wants the order id quoted
+        self.assertEqual(pl["order_id"], "'777'")      # eMAG support: the order id between apostrophes
         self.assertEqual(pl["sender"]["address_id"], "A1")
         self.assertEqual(pl["receiver"]["locality_id"], 8801)
         self.assertEqual(pl["receiver"]["phone1"], "0722000000")
@@ -364,20 +364,45 @@ class RequestGuardTests(unittest.TestCase):
     def test_accepted_first_time_no_retry(self):
         client = RefusingClient(cod_order(), wants=str)
         self.assertTrue(self.labels(client).create(777, 1, 1, 0, do_print=False)["ok"])
-        self.assertEqual(self.saves(client), ["777"])
+        self.assertEqual(self.saves(client), ["'777'"])
 
-    def test_refused_id_is_retried_once_in_the_other_format(self):
+    def test_id_variants(self):
+        self.assertEqual(emag_awb.id_variants(584844540), ["'584844540'", "584844540", 584844540])
+        self.assertEqual(emag_awb.id_variants("'584844540'"), ["'584844540'", "584844540", 584844540])
+        self.assertEqual(emag_awb.quoted_id("'1'"), "'1'")
+        # the request body carries the apostrophes inside the JSON string
+        body = json.dumps({"data": [{"order_id": emag_awb.quoted_id(584844540)}]})
+        self.assertIn('"order_id": "\'584844540\'"', body)
+
+    def test_refused_id_is_retried_in_the_other_formats(self):
         client = RefusingClient(cod_order(), wants=int)
         res = self.labels(client).create(777, 1, 1, 0, do_print=False)
         self.assertTrue(res["ok"])
-        self.assertEqual(self.saves(client), ["777", 777])
+        self.assertEqual(self.saves(client), ["'777'", "777", 777])
 
-    def test_retry_gives_up_after_one_try_and_says_both_failed(self):
-        client = RefusingClient(cod_order(), wants=bytes)     # refuses both formats
+    def test_plain_text_is_the_second_try(self):
+        client = FakeClient(cod_order())
+        seen = []
+
+        def call(path, payload=None, method="POST"):
+            if path == "/awb/save":
+                oid = payload["data"][0]["order_id"]
+                seen.append(oid)
+                if oid != "777":
+                    raise emag_sync.EmagError("eMAG error on /awb/save: ERROR: Order id doesn't exist.")
+            return FakeClient.call(client, path, payload, method)
+        client.call = call
+        self.assertTrue(self.labels(client).create(777, 1, 1, 0, do_print=False)["ok"])
+        self.assertEqual(seen, ["'777'", "777"])
+
+    def test_retry_gives_up_after_every_format_and_lists_them(self):
+        client = RefusingClient(cod_order(), wants=bytes)     # refuses every format
         with self.assertRaises(emag_sync.EmagError) as cm:
             self.labels(client).create(777, 1, 1, 0, do_print=False)
-        self.assertEqual(len(self.saves(client)), 2)
-        self.assertIn("also refused with the order id as a number", str(cm.exception))
+        self.assertEqual(len(self.saves(client)), 3)
+        msg = str(cm.exception)
+        for what in ("text between apostrophes", "as text", "as a number"):
+            self.assertIn(what, msg)
 
     def test_other_refusals_are_not_retried(self):
         client = RefusingClient(cod_order(), wants=bytes, message="ERROR: weight is required")
@@ -396,7 +421,7 @@ class RequestGuardTests(unittest.TestCase):
         for secret in ("Ion Popescu", "0722000000", "Str. Lunga 1", "0700000000"):
             self.assertNotIn(secret, text)
         req = last["request"]["data"][0]
-        self.assertEqual(req["order_id"], "777")              # ids and types stay visible
+        self.assertEqual(req["order_id"], "'777'")              # ids and types stay visible
         self.assertEqual(req["receiver"]["name"], "<str, 11 chars>")
         self.assertEqual((last["path"], last["ok"], last["country"]), ("/awb/save", False, "ro"))
         for i in range(30):

@@ -96,11 +96,26 @@ def id_refused(err):
                           or "not found" in m or "invalid" in m)
 
 
-def other_id_format(payload):
-    """The same AWB request with order_id in the other format (text <-> number)."""
-    p = dict(payload)
-    p["order_id"] = int(p["order_id"]) if isinstance(p["order_id"], str) else emag_id(p["order_id"])
-    return p
+def quoted_id(v):
+    """The order id between apostrophes, '584844540', as eMAG support asked on 2026-12-04
+    ("ID-ul de comanda sa fie incadrat intre &#39;&#39;", &#39; being the apostrophe). The plain
+    text id was refused with "Order id doesn't exist"."""
+    return "'%s'" % emag_id(v).strip("'")
+
+
+def id_variants(order_id):
+    """order_id formats to try, in order: between apostrophes, plain text, number."""
+    plain = emag_id(order_id).strip("'")
+    out = [quoted_id(plain), plain]
+    if plain.isdigit():
+        out.append(int(plain))
+    return out
+
+
+def describe_id(v):
+    if isinstance(v, int):
+        return "a number"
+    return "text between apostrophes" if str(v).startswith("'") else "text"
 
 
 def shape(v):
@@ -249,7 +264,7 @@ def preview(order, shipping, country="ro"):
 def build_payload(order, shipping, weight, parcels, cod, currency="RON"):
     details = order.get("details") or {}
     payload = {
-        "order_id": emag_id(order["id"]),     # as text, see emag_id()
+        "order_id": quoted_id(order["id"]),     # '584844540', see quoted_id()
         "sender": sender(shipping),
         "receiver": receiver(order),
         "is_oversize": 0,
@@ -408,26 +423,29 @@ class Labels:
         return out
 
     def _save(self, client, payload, country, order_id):
-        """/awb/save. If eMAG refuses the order id itself, try once more with the id in the other
-        format (text <-> number): a refused request creates nothing, so the retry cannot book a
-        second courier. The log says which format eMAG accepted."""
-        try:
-            res = client.call("/awb/save", {"data": [payload]})
-        except EmagError as e:
-            if not id_refused(e):
-                raise
-            alt = other_id_format(payload)
-            log("eMAG refused order id %r (%s); trying once with %r" % (payload["order_id"], e, alt["order_id"]))
+        """/awb/save. If eMAG refuses the order id itself, try the other id formats (see
+        id_variants), each once: a refused request creates nothing, so this cannot book a second
+        courier. The log says which format eMAG accepted."""
+        first = payload["order_id"]
+        variants = [first] + [v for v in id_variants(first) if v != first]
+        tried = []
+        for n, oid in enumerate(variants):
+            attempt = dict(payload, order_id=oid)
             try:
-                res = client.call("/awb/save", {"data": [alt]})
-            except EmagError as e2:
-                raise EmagError("%s (also refused with the order id as %s: %s)" % (
-                    e, "a number" if isinstance(alt["order_id"], int) else "text", e2))
-            log("NOTE: eMAG accepted the AWB for %s order %s only with order_id as %s - tell the developer"
-                % (LABEL.get(country, country), order_id, type(alt["order_id"]).__name__))
-            payload = alt
-        log("AWB request accepted, shape: %s" % json.dumps(shape(payload), sort_keys=True))
-        return res
+                res = client.call("/awb/save", {"data": [attempt]})
+            except EmagError as e:
+                tried.append("as %s (%r): %s" % (describe_id(oid), oid, e))
+                if not id_refused(e) or n == len(variants) - 1:
+                    if len(tried) == 1:
+                        raise
+                    raise EmagError("eMAG refused the order id in every format: " + "; ".join(tried))
+                log("eMAG refused order id %r (%s); trying %r" % (oid, e, variants[n + 1]))
+                continue
+            if n:
+                log("NOTE: eMAG accepted the AWB for %s order %s only with order_id as %s (%r) - tell the "
+                    "developer" % (LABEL.get(country, country), order_id, describe_id(oid), oid))
+            log("AWB request accepted, shape: %s" % json.dumps(shape(attempt), sort_keys=True))
+            return res
 
     def reprint(self, order_id, country="ro", force=False):
         country = (country or "ro").lower()

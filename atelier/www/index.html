@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.16.1';
+const APP_VERSION='1.16.2';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.16.2',date:'2026-12-05',notes:'AWB creation: the order id is now sent between apostrophes (584844540), as eMAG support asked; the plain id was still refused with Order id does not exist. If eMAG refuses that too, Atelier tries the plain text id and then the number, each once (a refused request creates nothing), and the error lists every answer.'},
   {v:'1.16.1',date:'2026-12-04',notes:'Safeguards after the AWB order id problem. eMAG ids in label requests (order, locker, pickup address) are always sent as text, as eMAG support asked, and tests keep them that way. If eMAG still answers that an order id does not exist, Atelier tries once more with the id written the other way; a refused request creates nothing, so this can never book a second courier, and the log notes which way worked. New in Settings > eMAG sync: Last eMAG calls shows what Atelier last asked eMAG and the answer, with customer details hidden, ready to copy to eMAG support.'},
   {v:'1.16.0',date:'2026-12-04',notes:'Working hours can now follow your computer (Settings > Working hours > Only while my computer is on): while the computer with the print relay is off or asleep, Atelier counts as outside working hours, so nothing prints, no courier is booked and notifications can wait. New print queue: a label that cannot print (computer off, printer off, outside working hours) waits and prints by itself, in order, as soon as it can; Settings > Label printer lists the waiting labels. AWB creation fixed: eMAG wants the order id sent as text, as their support confirmed; with a number it answered "Order id does not exist". The customer locker is sent again too.'},
   {v:'1.15.0',date:'2026-12-04',notes:'Labels can now print on a printer paired with a Windows computer over Bluetooth: install the Atelier print relay on the computer (atelier/pc-print-relay, install.ps1), then set printer_device to the address it shows (http://...:8732) and printer_key to its key in the app Configuration. AWB labels, reprints and the printer tests all go there; Settings > Label printer shows whether the computer is reachable.'},
