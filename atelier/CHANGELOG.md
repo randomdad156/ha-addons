@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.0 (2026-12-05)
+
+- Automatic labels: turn on Settings > Shipping labels > Make labels automatically for new eMAG orders, and each new order gets its AWB made and printed without a click. Only inside working hours (with your computer on, if you chose that); an order arriving outside them waits until they start. An order is left to you, with a notification saying why, whenever anything is uncertain: details missing for the courier, a product without its weights, a label already made, an order no longer New / In progress. Cash on delivery only if you also tick Also for cash on delivery. One attempt per order. AWB creation now uses only the request form eMAG accepted (one AWB under data, order id as text); the other forms tried in 1.16.x are gone.
+
 ## 1.16.3 (2026-12-05)
 
 - AWB creation: every order id format was refused, so the problem is how the request is wrapped, not the id. eMAG documents the AWB fields as the request itself (one AWB), while Atelier sent them as a list. Atelier now sends one AWB, and while eMAG answers that the order id does not exist it tries the other forms (without a wrapper, as a list; id as text, number or between apostrophes), each once. A refused request creates nothing. The log says which form worked.

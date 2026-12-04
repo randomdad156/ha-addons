@@ -463,6 +463,7 @@ class Sync:
         self._run_lock = threading.Lock()
         self.running = False
         self.gate = None        # hours.Gate: outside working hours new orders are not acknowledged yet
+        self.on_new_order = None    # fn(order_id, country): automatic labels (auto_labels.AutoLabels)
 
     # ---------- state ----------
     def _load_state(self):
@@ -580,6 +581,11 @@ class Sync:
             self.store.mutate(lambda d: self._import_order(d, o, result))
             rec["linked"] = bool(result.get("imported"))
             self._notify_new_order(o, result)
+            if self.on_new_order and status in (1, 2):
+                try:
+                    self.on_new_order(oid, self.country)
+                except Exception as e:      # never let it stop the sync
+                    log("automatic label hand-off failed for %s: %r" % (oid, e))
             for low in result.get("low_stock", []):
                 self._notify("Low stock: %s" % low["name"],
                              "%s left after eMAG order #%s." % (low["qty"], oid), "low-" + low["name"])

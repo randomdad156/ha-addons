@@ -209,15 +209,33 @@ on the computer, for printing any PDF on the label printer (one 4x6 label per pa
 
 If printing fails, the AWB still exists on eMAG; fix the printer and use Reprint.
 
-If eMAG answers that the order id does not exist, Atelier tries the other request forms
-(AWB with or without the data wrapper or as a list; order id as text, number or between
-apostrophes), each once. A refused request creates nothing, so this never
-books a second courier. When eMAG refuses a label, **Settings > eMAG sync > Last eMAG
+When eMAG refuses a label, **Settings > eMAG sync > Last eMAG
 calls** shows the exact request and answer (customer details hidden): copy it to eMAG
 support.
 Shipping updates for these AWBs are followed automatically. The 📦 button is hidden for
 orders that already have an AWB number and refuses orders that eMAG already shows as
 finalized, since they already have a label.
+
+### Automatic labels
+
+**Settings > Shipping labels > Make labels automatically for new eMAG orders** (off by
+default): every new eMAG order gets its AWB made and printed without a click, as if you
+pressed **Create AWB & print** with the suggested weight. This books the courier.
+
+- Only orders that arrive while it is on, and only inside working hours (with your computer
+  on, if you chose *Only while my computer is on*). An order arriving outside them waits and
+  gets its label when they start (for up to 5 days); Settings > Shipping labels lists the
+  waiting ones.
+- An order is left to you, with a notification saying why, whenever anything is uncertain:
+  details missing for the courier, a product without its weights (material, inventory
+  materials), an order no longer New / In progress, or eMAG refusing the label. An order that
+  already has a label (made in Atelier or in the eMAG portal) is skipped quietly.
+- Cash on delivery orders only with **Also for cash on delivery** ticked; the amount is the
+  one the label dialog suggests (products + shipping - vouchers).
+- One attempt per order; only "eMAG not reachable" is retried (3 times). If Atelier stops in
+  the middle of making a label, it does not try again (the courier may be booked) and asks you
+  to check the order.
+- You get a notification for each label made (AWB number, weight, printed or waiting).
 
 ### Known limits
 

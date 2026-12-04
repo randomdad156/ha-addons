@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.16.3';
+const APP_VERSION='1.17.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.17.0',date:'2026-12-05',notes:'Automatic labels: turn on Settings > Shipping labels > Make labels automatically for new eMAG orders, and each new order gets its AWB made and printed without a click. Only inside working hours (with your computer on, if you chose that); an order arriving outside them waits until they start. An order is left to you, with a notification saying why, whenever anything is uncertain: details missing for the courier, a product without its weights, a label already made, an order no longer New / In progress. Cash on delivery only if you also tick Also for cash on delivery. One attempt per order. AWB creation now uses only the request form eMAG accepted (one AWB under data, order id as text); the other forms tried in 1.16.x are gone.'},
   {v:'1.16.3',date:'2026-12-05',notes:'AWB creation: every order id format was refused, so the problem is how the request is wrapped, not the id. eMAG documents the AWB fields as the request itself (one AWB), while Atelier sent them as a list. Atelier now sends one AWB, and while eMAG answers that the order id does not exist it tries the other forms (without a wrapper, as a list; id as text, number or between apostrophes), each once. A refused request creates nothing. The log says which form worked.'},
   {v:'1.16.2',date:'2026-12-05',notes:'AWB creation: the order id is now sent between apostrophes (584844540), as eMAG support asked; the plain id was still refused with Order id does not exist. If eMAG refuses that too, Atelier tries the plain text id and then the number, each once (a refused request creates nothing), and the error lists every answer.'},
   {v:'1.16.1',date:'2026-12-04',notes:'Safeguards after the AWB order id problem. eMAG ids in label requests (order, locker, pickup address) are always sent as text, as eMAG support asked, and tests keep them that way. If eMAG still answers that an order id does not exist, Atelier tries once more with the id written the other way; a refused request creates nothing, so this can never book a second courier, and the log notes which way worked. New in Settings > eMAG sync: Last eMAG calls shows what Atelier last asked eMAG and the answer, with customer details hidden, ready to copy to eMAG support.'},
@@ -463,11 +464,23 @@ async function loadShippingPanel(){
       <label class="fld">Parcels per order<input type="number" step="1" min="1" id="shParcels" value="${+sh.parcels||1}"></label>
     </div>
     <label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="shDrop" ${sh.dropoffLocker?'checked':''}> I drop parcels off at a locker/office myself (no courier pickup)</label>
+    <div style="font-weight:600;margin:14px 0 6px">Automatic labels</div>
+    <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="shAuto" ${sh.autoLabel?'checked':''}> <b>Make labels automatically for new eMAG orders</b></label>
+    <div class="hint" style="margin:4px 0 6px 26px">Each new order gets its AWB made and printed without a click - this books the courier. Only inside working hours (with your computer on, if you chose that): an order that arrives outside them waits until they start. An order is left to you, with a notification saying why, when anything is uncertain: details missing for the courier, a product without its weights, already has a label, no longer New / In progress. One attempt per order.</div>
+    <label class="note" style="display:flex;gap:8px;align-items:center;margin-left:26px"><input type="checkbox" id="shAutoCod" ${sh.autoLabelCod?'checked':''}> Also for cash on delivery (amount = products + shipping - vouchers, as the label dialog suggests)</label>
+    <div class="note" id="shAutoWait" style="margin:6px 0 0 26px"></div>
     <div class="note" style="margin-top:6px">The weight on each label is calculated from the order's products: material weight + inventory materials (e.g. tea lights, by their weight per unit in Inventory) + one box (the product's packaging weight, or the box weight above). You can change it before creating the label.${countries.length>1?' Each eMAG country books its own courier, so pick the courier account and pickup address per country.':''}</div>
     <div class="row" style="margin-top:10px"><button class="btn" id="shSave">Save shipping settings</button></div>`;
   document.getElementById('shSave').onclick=()=>{const s2=shipSettings();
     countries.forEach(cc=>{const cfg=cc==='ro'?s2:((s2.countries=s2.countries||{})[cc]=s2.countries[cc]||{});const cs=document.getElementById('shCourier_'+cc),as=document.getElementById('shAddr_'+cc);if(cs)cfg.courierAccountId=cs.value?+cs.value:null;if(as)cfg.addressId=as.value||null;});
-    s2.senderName=val('shName').trim();s2.senderPhone=val('shPhone').replace(/[^0-9+]/g,'');s2.defaultWeight=+val('shWeight')||0.5;s2.boxWeight=+val('shBox')||200;s2.parcels=Math.max(1,+val('shParcels')||1);s2.dropoffLocker=document.getElementById('shDrop').checked;save();toast('Shipping settings saved');};
+    s2.senderName=val('shName').trim();s2.senderPhone=val('shPhone').replace(/[^0-9+]/g,'');s2.defaultWeight=+val('shWeight')||0.5;s2.boxWeight=+val('shBox')||200;s2.parcels=Math.max(1,+val('shParcels')||1);s2.dropoffLocker=document.getElementById('shDrop').checked;s2.autoLabel=document.getElementById('shAuto').checked;s2.autoLabelCod=document.getElementById('shAutoCod').checked;save();toast('Shipping settings saved');};
+  loadAutoWaiting();
+}
+async function loadAutoWaiting(){
+  const el=document.getElementById('shAutoWait');if(!el)return;
+  let j;try{j=await haPost('emag/auto-labels');}catch(e){return;}
+  const w=(j&&j.waiting)||[];
+  el.innerHTML=w.length?'🕒 Waiting for working hours: '+w.map(x=>'#'+escapeHtml(x.order_id)+(x.country!=='ro'?' ('+escapeHtml(x.country.toUpperCase())+')':'')).join(', '):'';
 }
 
 /* ---- Label printer panel (Settings) ---- */

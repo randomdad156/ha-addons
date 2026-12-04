@@ -33,6 +33,7 @@ import emag_awb  # noqa: E402
 import tracking  # noqa: E402
 import hours  # noqa: E402
 import print_queue  # noqa: E402
+import auto_labels  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -133,6 +134,7 @@ TRACKER = None
 GATE = None
 NOTIFIER = None
 PRESENCE = None     # is the computer with the print relay on (relay printing only)
+AUTO = None         # automatic labels for new orders
 QUEUE = None        # labels waiting for the printer / working hours
 
 
@@ -216,6 +218,7 @@ ACTIONS = {
         printer_send(label_printer.pdf_to_label(label_printer.sample_pdf()), "Test PDF", bool(b.get("force"))),
         ok=True),
     "/printer/queue": lambda b: queue_status(),
+    "/emag/auto-labels": lambda b: {"ok": True, "waiting": AUTO.summary() if AUTO else []},
     "/printer/queue/clear": lambda b: dict(queue_status(), removed=QUEUE.clear(b.get("id")) if QUEUE else 0),
     "/printer/queue/print": lambda b: print_waiting_now(),
     "/emag/awb/preview": lambda b: dict(need_labels().preview(int(b["order_id"]), b.get("country")), ok=True),
@@ -315,7 +318,7 @@ if __name__ == "__main__":
     if label_printer.is_relay(PRINTER_DEVICE):
         # the computer with the print relay: checked every 30 s; labels waiting print as soon as it is on
         PRESENCE = hours.Presence(lambda: label_printer.status(PRINTER_DEVICE, PRINTER_KEY)["connected"],
-                                  on_change=lambda on: QUEUE.wake() if (on and QUEUE) else None)
+                                  on_change=lambda on: [x.wake() for x in (QUEUE, AUTO) if on and x])
         PRESENCE.poll()
         threading.Thread(target=PRESENCE.loop, name="computer-presence", daemon=True).start()
     GATE = hours.Gate(STORE, presence=PRESENCE)
@@ -330,6 +333,10 @@ if __name__ == "__main__":
     LABELS = make_labels(SYNC)
     if LABELS:
         LABELS.gate = GATE
+        AUTO = auto_labels.AutoLabels(os.path.join(DATA_DIR, "auto-labels.json"), LABELS, STORE, GATE, NOTIFIER)
+        for s in SYNC.syncs.values():
+            s.on_new_order = AUTO.new_order
+        threading.Thread(target=AUTO.loop, name="auto-labels", daemon=True).start()
     TRACKER = tracking.start(STORE, NOTIFIER)
     if label_printer.is_relay(PRINTER_DEVICE):
         print("Label printer: print relay at %s (%s)" % (PRINTER_DEVICE, "reachable" if PRESENCE.online()
