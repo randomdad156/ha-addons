@@ -209,10 +209,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.14.1';
+const APP_VERSION='1.14.2';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.14.2',date:'2026-12-04',notes:'Phone notifications (new orders, parcels, returns) are now sent as high priority, so Android shows them right away instead of holding them back while the phone is idle.'},
   {v:'1.14.1',date:'2026-12-04',notes:'Parcel tracking with many AWBs at once: numbers you just added are checked first, in quick batches of 25 (a few minutes for 150 instead of hours), so they no longer sit at "checking AWB". Couriers keep the history for a few months only, so an AWB the courier no longer knows on an order that is already Delivered, Returned or Cancelled now shows as "old AWB - no courier history" instead of an error, and is not asked about again.'},
   {v:'1.14.0',date:'2026-12-04',notes:'The label weight is now calculated from the order: the material weight of each product, plus the inventory materials it uses (e.g. a tea light) by their new Weight per unit field in Inventory, plus one box - the heaviest Packaging weight (new product field) among the products, or the box weight in Settings > Shipping labels (200 g by default). It is rounded up to 10 g, the label dialog shows how it adds up and what is missing, and each product card shows its parcel weight.'},
   {v:'1.13.0',date:'2026-12-04',notes:'Working hours (Settings > Working hours), separate for weekdays and weekends. Outside them Atelier still checks eMAG, imports orders, moves statuses and follows parcels, but makes no noise and calls no courier: no AWB is made and nothing is printed unless you press the button again to do it anyway, new orders are acknowledged on eMAG only when working hours start, and notifications can be kept and sent as one summary in the morning. Vacation mode (Settings > Vacation mode) sets the stock of all your eMAG listings to 0 and remembers it; ending it puts the stock back (listings whose stock you changed meanwhile are left as you set them).'},

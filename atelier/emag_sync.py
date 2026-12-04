@@ -169,7 +169,11 @@ class Notifier:
             return False
         if self.service:
             url = "http://supervisor/core/api/services/notify/" + self.service
-            body = {"title": title, "message": message, "data": {"group": "emag"}}
+            # high priority + ttl 0: Android delivers it at once instead of waiting for the phone
+            # to wake up (normal-priority pushes can be held back for a long time while it is idle)
+            body = {"title": title, "message": message,
+                    "data": {"group": "emag", "priority": "high", "ttl": 0,
+                             "push": {"interruption-level": "time-sensitive"}}}
             if tag:
                 body["data"]["tag"] = tag
         else:

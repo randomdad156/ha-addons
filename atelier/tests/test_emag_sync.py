@@ -402,6 +402,8 @@ class NotifierTests(unittest.TestCase):
         emag_sync.Notifier("", token="T", urlopen=fake).send("T2", "M2", "tag2")
         self.assertEqual(reqs[0].full_url, "http://supervisor/core/api/services/notify/mobile_app_s22")
         self.assertEqual(json.loads(reqs[0].data)["data"]["tag"], "tag1")
+        self.assertEqual(json.loads(reqs[0].data)["data"]["priority"], "high")   # wakes an idle phone
+        self.assertEqual(json.loads(reqs[0].data)["data"]["ttl"], 0)
         self.assertEqual(reqs[1].full_url,
                          "http://supervisor/core/api/services/persistent_notification/create")
         self.assertEqual(reqs[0].headers["Authorization"], "Bearer T")

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.2 (2026-12-04)
+
+- Phone notifications (new orders, parcels, returns) are now sent as high priority, so Android shows them right away instead of holding them back while the phone is idle.
+
 ## 1.14.1 (2026-12-04)
 
 - Parcel tracking with many AWBs at once: numbers you just added are checked first, in quick batches of 25 (a few minutes for 150 instead of hours), so they no longer sit at "checking AWB". Couriers keep the history for a few months only, so an AWB the courier no longer knows on an order that is already Delivered, Returned or Cancelled now shows as "old AWB - no courier history" instead of an error, and is not asked about again.
