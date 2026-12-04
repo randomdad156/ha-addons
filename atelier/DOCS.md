@@ -150,6 +150,12 @@ code**. Unmatched lines are imported under their eMAG name and listed in
 **Settings > eMAG sync**, where you can link them; linking also fixes the orders already
 imported.
 
+
+Couriers keep the tracking history for a few months only. An AWB the courier no longer
+knows, on an order that is already Delivered, Returned or Cancelled, shows as **old AWB -
+no courier history** (not an error) and is not checked again. Many AWBs added at once
+are checked in batches of 25 about half a minute apart, newest numbers first.
+
 ## Label printer
 
 Plug a 4x6 USB thermal label printer (tested model: Y813BT) into the Home Assistant box

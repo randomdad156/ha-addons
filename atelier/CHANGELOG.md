@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.1 (2026-12-04)
+
+- Parcel tracking with many AWBs at once: numbers you just added are checked first, in quick batches of 25 (a few minutes for 150 instead of hours), so they no longer sit at "checking AWB". Couriers keep the history for a few months only, so an AWB the courier no longer knows on an order that is already Delivered, Returned or Cancelled now shows as "old AWB - no courier history" instead of an error, and is not asked about again.
+
 ## 1.14.0 (2026-12-04)
 
 - The label weight is now calculated from the order: the material weight of each product, plus the inventory materials it uses (e.g. a tea light) by their new Weight per unit field in Inventory, plus one box - the heaviest Packaging weight (new product field) among the products, or the box weight in Settings > Shipping labels (200 g by default). It is rounded up to 10 g, the label dialog shows how it adds up and what is missing, and each product card shows its parcel weight.

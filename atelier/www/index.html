@@ -209,10 +209,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.14.0';
+const APP_VERSION='1.14.1';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.14.1',date:'2026-12-04',notes:'Parcel tracking with many AWBs at once: numbers you just added are checked first, in quick batches of 25 (a few minutes for 150 instead of hours), so they no longer sit at "checking AWB". Couriers keep the history for a few months only, so an AWB the courier no longer knows on an order that is already Delivered, Returned or Cancelled now shows as "old AWB - no courier history" instead of an error, and is not asked about again.'},
   {v:'1.14.0',date:'2026-12-04',notes:'The label weight is now calculated from the order: the material weight of each product, plus the inventory materials it uses (e.g. a tea light) by their new Weight per unit field in Inventory, plus one box - the heaviest Packaging weight (new product field) among the products, or the box weight in Settings > Shipping labels (200 g by default). It is rounded up to 10 g, the label dialog shows how it adds up and what is missing, and each product card shows its parcel weight.'},
   {v:'1.13.0',date:'2026-12-04',notes:'Working hours (Settings > Working hours), separate for weekdays and weekends. Outside them Atelier still checks eMAG, imports orders, moves statuses and follows parcels, but makes no noise and calls no courier: no AWB is made and nothing is printed unless you press the button again to do it anyway, new orders are acknowledged on eMAG only when working hours start, and notifications can be kept and sent as one summary in the morning. Vacation mode (Settings > Vacation mode) sets the stock of all your eMAG listings to 0 and remembers it; ending it puts the stock back (listings whose stock you changed meanwhile are left as you set them).'},
   {v:'1.12.0',date:'2026-12-04',notes:'Order status now follows how you work: a new eMAG order is Pending until it is acknowledged - by you on eMAG, or right away by Atelier when "Acknowledge new orders automatically" is on, so it skips Pending - and then In Progress; making the label in Atelier also moves it to In Progress. eMAG "Finalized" no longer means Shipped: an order becomes Shipped only when the courier has the parcel (the AWB tracking sees it handed over, e.g. dropped in the easybox). Orders are still never moved backwards. New Check product matching in Settings > eMAG sync: it reads your eMAG listings and shows which Atelier product the orders of each listing will go to (matching is by codes, never by names), and lets you link the ones that do not match. A product can now hold several eMAG part numbers, comma-separated.'},
@@ -349,6 +350,7 @@ function orderAwb(o){const t=o.tracking||{};if(t.number)return t.number;const a=
 function trkWhen(iso){if(!iso)return '';const d=new Date(iso);if(isNaN(d))return '';return d.toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}
 function trackLine(o){const t=o.tracking;if(!HA_BUILD||!orderAwb(o))return '';
   if(!t||!t.checked)return `<div class="trk" data-trk="${o.id}">🚚 checking AWB…</div>`;
+  if(t.archived)return `<div class="trk" data-trk="${o.id}" title="Couriers keep the history for a few months only">🗄️ old AWB &middot; no courier history</div>`;
   if(t.error)return `<div class="trk bad" data-trk="${o.id}">⚠️ AWB not found</div>`;
   const k=t.kind||({5:'delivered',10:'failed',18:'pickup'}[t.stateId]);const ico=t.isReturn?'↩️':(k==='delivered'?'✅':(k==='failed'?'⚠️':(k==='pickup'?'📍':(k==='created'?'🕓':'🚚'))));
   return `<div class="trk" data-trk="${o.id}" title="${escapeHtml(t.text||'')}">${ico} ${escapeHtml(t.state||'')} &middot; ${escapeHtml(trkWhen(t.date))}</div>`;}
@@ -356,8 +358,9 @@ function trackDialog(id){const o=state.orders.find(x=>x.id===id);if(!o)return;co
   const hist=(t.history||[]).map(e=>`<tr><td style="white-space:nowrap;vertical-align:top">${escapeHtml(trkWhen(e.date))}</td><td><b>${escapeHtml(e.state)}</b>${e.text&&e.text!==e.state?'<div class="note">'+escapeHtml(e.text)+'</div>':''}${e.reason?'<div class="note">'+escapeHtml(e.reason)+'</div>':''}</td><td style="vertical-align:top">${escapeHtml(e.place||'')}</td></tr>`).join('');
   openModal(`<h3>Parcel &middot; AWB ${escapeHtml(awb)}</h3>
     <div class="note" style="margin-bottom:8px">${escapeHtml(o.pointOfContact||'')}${o.emag&&o.emag.id?' &middot; '+emLabel(o.emag)+' #'+o.emag.id:''} &middot; ${escapeHtml(t.courier||'Sameday')}${t.checked?' &middot; checked '+escapeHtml(new Date(t.checked*1000).toLocaleString()):''}</div>
+    ${t.archived?`<div class="note" style="margin-bottom:8px">🗄️ ${escapeHtml(t.state||'')}. Couriers keep the tracking history for a few months only; this order is already finished, so nothing is missing.</div>`:''}
     ${t.error?`<div class="banner"><div>⚠️ ${escapeHtml(t.error)} Check the number in the order editor.</div></div>`:''}
-    ${hist?`<div class="tablewrap" style="max-height:50vh;overflow:auto"><table><tbody>${hist}</tbody></table></div>`:(t.error?'':'<div class="note">Not checked yet - it takes up to a few minutes.</div>')}
+    ${hist?`<div class="tablewrap" style="max-height:50vh;overflow:auto"><table><tbody>${hist}</tbody></table></div>`:(t.error||t.archived?'':'<div class="note">Not checked yet - it takes up to a few minutes.</div>')}
     <div class="actions"><a class="btn ghost" href="${escapeHtml(t.url||('https://sameday.ro/#awb='+encodeURIComponent(awb)))}" target="_blank" rel="noopener">Open on ${escapeHtml((t.courier||'Sameday'))} website</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
 function labelTables(root){(root||document).querySelectorAll('.content table').forEach(t=>{const head=t.tHead;if(!head||!head.rows.length)return;t.classList.add('rtable');const names=[...head.rows[0].cells].map(c=>c.textContent.trim());[...t.tBodies].forEach(b=>[...b.rows].forEach(r=>{if(r.cells.length===1)return;[...r.cells].forEach((c,i)=>{if(!c.hasAttribute('data-label'))c.setAttribute('data-label',names[i]||'');});}));});}
 function shipSettings(){if(!state.settings.shipping)state.settings.shipping={defaultWeight:0.5,parcels:1,dropoffLocker:false};return state.settings.shipping;}

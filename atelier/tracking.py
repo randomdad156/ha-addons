@@ -32,6 +32,9 @@ CHECK_EVERY_S = 30 * 60
 GIVE_UP_S = 45 * 86400
 MAX_MISSES = 3            # "AWB not found" this many times (30 min apart) -> stop asking
 MAX_PER_RUN = 25
+BURST_PAUSE_S = 30        # more never-checked AWBs waiting: next batch this soon (instead of 5 min)
+REQUEST_GAP_S = 0.5       # between two courier requests
+DONE_STATUSES = ("Delivered", "Returned", "Cancelled")   # finished in Atelier: an unknown AWB is just old
 MAX_HISTORY = 20
 FINAL_STATUSES = ("Cancelled", "Returned")
 RANK = {"Pending": 0, "In Progress": 1, "Shipped": 2, "Delivered": 3}
@@ -185,6 +188,8 @@ class Tracker:
         self.clock = clock
         self._wake = threading.Event()
         self._lock = threading.Lock()
+        self.backlog = 0          # never-checked AWBs left for the next pass
+        self.gap = REQUEST_GAP_S
 
     # ---------- couriers ----------
     def _get(self, url, accept):
@@ -230,6 +235,8 @@ class Tracker:
         t = o.get("tracking") or {}
         if clean_awb(t.get("number")) != awb or not t.get("checked"):
             return True       # new or changed number: check now, even for finished orders
+        if t.get("error") and not t.get("archived") and o.get("status") in DONE_STATUSES:
+            return True       # an "unknown AWB" error from before: settle it as an old AWB
         if t.get("final") or o.get("status") in FINAL_STATUSES:
             return False
         if now - float(t.get("first") or now) > GIVE_UP_S:
@@ -241,8 +248,15 @@ class Tracker:
         with self._lock:
             now = self.clock()
             d = self.store.read() or {}
-            todo = [(o.get("id"), order_awb(o)) for o in d.get("orders") or [] if self.due(o, now)][:MAX_PER_RUN]
-            for oid, awb in todo:
+            due = [o for o in d.get("orders") or [] if self.due(o, now)]
+            fresh = lambda o: clean_awb((o.get("tracking") or {}).get("number")) != order_awb(o) or \
+                not (o.get("tracking") or {}).get("checked")
+            due.sort(key=lambda o: 0 if fresh(o) else 1)      # stable: new numbers first, then re-checks
+            todo = [(o.get("id"), order_awb(o)) for o in due[:MAX_PER_RUN]]
+            self.backlog = sum(1 for o in due[MAX_PER_RUN:] if fresh(o))
+            for n, (oid, awb) in enumerate(todo):
+                if n and self.gap:
+                    time.sleep(self.gap)
                 try:
                     info = self.fetch(awb)
                 except TrackError as e:
@@ -265,9 +279,15 @@ class Tracker:
         old = o.get("tracking") or {}
         same = clean_awb(old.get("number")) == awb
         t = {"number": awb, "first": old.get("first") if same and old.get("first") else now, "checked": now}
+        name = "Packeta" if courier_for(awb) == "packeta" else "Sameday"
+        if o.get("status") in DONE_STATUSES and (info is None or not info["history"]):
+            # couriers forget parcels after a few months; the order is finished anyway
+            t.update({"courier": name, "archived": True, "final": True, "url": page_url(courier_for(awb), awb),
+                      "state": "Old AWB - %s no longer has its history" % name})
+            o["tracking"] = t
+            return True
         if info is None:
             misses = (old.get("misses") or 0) + 1 if same else 1
-            name = "Packeta" if courier_for(awb) == "packeta" else "Sameday"
             t.update({"courier": name, "error": "The courier (%s) does not know this AWB number." % name,
                       "misses": misses, "final": misses >= MAX_MISSES, "url": page_url(courier_for(awb), awb)})
             o["tracking"] = t
@@ -314,7 +334,7 @@ class Tracker:
                 self.run_once()
             except Exception as e:  # never let the thread die
                 log("unexpected error: %r" % e)
-            self._wake.wait(every_s)
+            self._wake.wait(BURST_PAUSE_S if self.backlog else every_s)
             self._wake.clear()
 
 

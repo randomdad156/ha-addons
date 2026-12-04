@@ -116,6 +116,7 @@ class TrackingTests(unittest.TestCase):
         self.notes = FakeNotifier()
         self.clock = [NOW]
         self.t = tracking.Tracker(self.store, self.notes, urlopen=self.courier, clock=lambda: self.clock[0])
+        self.t.gap = 0
 
     def order(self, oid):
         return next(o for o in self.store.data["orders"] if o["id"] == oid)
@@ -219,6 +220,7 @@ class PacketaTests(unittest.TestCase):
         self.notes = FakeNotifier()
         self.clock = [NOW]
         self.t = tracking.Tracker(self.store, self.notes, urlopen=self.courier, clock=lambda: self.clock[0])
+        self.t.gap = 0
         self.o = self.store.data["orders"][0]
 
     def step(self, page):
@@ -267,6 +269,63 @@ class PacketaTests(unittest.TestCase):
         self.assertEqual(tracking.packeta_kind("The package has been delivered")[0], "delivered")
         with self.assertRaises(tracking.TrackError):
             tracking.nuxt_payload("<html>no data</html>")
+
+
+
+class OldAwbTests(unittest.TestCase):
+    def setUp(self):
+        self.courier = FakeCourier()
+        self.notes = FakeNotifier()
+        self.clock = [NOW]
+
+    def tracker(self, orders):
+        self.store = MemStore({"orders": orders})
+        t = tracking.Tracker(self.store, self.notes, urlopen=self.courier, clock=lambda: self.clock[0])
+        t.gap = 0
+        return t
+
+    def test_unknown_awb_on_a_finished_order_is_just_old(self):
+        t = self.tracker([
+            {"id": "d", "status": "Delivered", "items": [], "tracking": {"number": "4EMG00000091"}},
+            {"id": "r", "status": "Returned", "items": [], "tracking": {"number": "4EMG00000092"}},
+            {"id": "e", "status": "Delivered", "items": [], "tracking": {"number": "4EMG00000093"}},
+            {"id": "s", "status": "Shipped", "items": [], "tracking": {"number": "4EMG00000094"}},
+        ])
+        self.courier.answers = {"4EMG00000093": ([], {})}          # known, but no history left
+        t.run_once()
+        by = {o["id"]: o for o in self.store.data["orders"]}
+        for oid in ("d", "r", "e"):
+            self.assertTrue(by[oid]["tracking"]["archived"], oid)
+            self.assertTrue(by[oid]["tracking"]["final"], oid)
+            self.assertNotIn("error", by[oid]["tracking"])
+        self.assertEqual(by["d"]["status"], "Delivered")
+        self.assertIn("error", by["s"]["tracking"])                   # not finished: a real problem
+        self.assertEqual(self.notes.sent, [])
+        n = len(self.courier.calls)
+        self.clock[0] += 3600
+        t.run_once()
+        self.assertEqual(len(self.courier.calls), n + 1)              # only the shipped one again
+
+    def test_earlier_error_on_a_finished_order_is_settled(self):
+        t = self.tracker([{"id": "r", "status": "Returned", "items": [], "tracking": {
+            "number": "4EMG00000092", "checked": NOW - 100, "first": NOW - 100, "misses": 1,
+            "error": "The courier (Sameday) does not know this AWB number."}}])
+        t.run_once()
+        tr = self.store.data["orders"][0]["tracking"]
+        self.assertTrue(tr["archived"])
+        self.assertNotIn("error", tr)
+
+    def test_new_numbers_first_and_backlog(self):
+        orders = [{"id": "old%d" % i, "status": "Shipped", "items": [], "tracking": {
+            "number": "4EMG1%07d" % i, "checked": NOW - 7200, "first": NOW - 7200}} for i in range(30)]
+        orders += [{"id": "new%d" % i, "status": "Shipped", "items": [], "tracking": {"number": "4EMG2%07d" % i}}
+                   for i in range(40)]
+        t = self.tracker(orders)
+        self.assertEqual(t.run_once(), tracking.MAX_PER_RUN)
+        self.assertTrue(all("/awb/4EMG2" in c for c in self.courier.calls))   # new ones first
+        self.assertEqual(t.backlog, 40 - tracking.MAX_PER_RUN)
+        t.run_once()
+        self.assertEqual(t.backlog, 0)
 
 
 if __name__ == "__main__":
