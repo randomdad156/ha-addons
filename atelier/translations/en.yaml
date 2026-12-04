@@ -21,4 +21,7 @@ configuration:
     description: Confirm new eMAG orders right away (moves them to "In progress" on eMAG).
   printer_device:
     name: Label printer device
-    description: Where the USB label printer appears on Home Assistant. Leave at /dev/usb/lp0 unless told otherwise.
+    description: /dev/usb/lp0 for a printer plugged into Home Assistant, or the address of the Atelier print relay on a computer the printer is paired with over Bluetooth (e.g. http://192.168.1.20:8732).
+  printer_key:
+    name: Print relay key
+    description: The key shown by the Atelier print relay installer. Only needed when printing through a computer.

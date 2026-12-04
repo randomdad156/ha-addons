@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.14.6';
+const APP_VERSION='1.15.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.15.0',date:'2026-12-04',notes:'Labels can now print on a printer paired with a Windows computer over Bluetooth: install the Atelier print relay on the computer (atelier/pc-print-relay, install.ps1), then set printer_device to the address it shows (http://...:8732) and printer_key to its key in the app Configuration. AWB labels, reprints and the printer tests all go there; Settings > Label printer shows whether the computer is reachable.'},
   {v:'1.14.6',date:'2026-12-04',notes:'AWB creation: the request now matches what eMAG documents and what working integrations send. The locker is no longer sent separately (eMAG takes it from the order, as in the eMAG portal) and an empty customer postcode is left out instead of being sent blank. If eMAG still refuses, the add-on log also shows the order type, completeness and delivery mode.'},
   {v:'1.14.5',date:'2026-12-04',notes:'AWB creation: eMAG requires the sender town and street even when a pickup address is chosen, and Atelier was sending them empty. They are now taken from your eMAG pickup address. If eMAG still refuses a label, the add-on log shows the full request (without the customer details) to find out why.'},
   {v:'1.14.4',date:'2026-12-04',notes:'Creating an AWB for an order that is still New on eMAG failed with "Order id does not exist" (eMAG makes labels only for orders in progress). Atelier now acknowledges the order on eMAG first, then makes the AWB; the label dialog says so.'},
@@ -469,8 +470,8 @@ async function loadShippingPanel(){
 async function loadPrinterPanel(){
   const el=document.getElementById('printerPanel');if(!el)return;
   let st;try{const r=await fetch('printer/status',{cache:'no-store'});st=await r.json();}catch(e){el.innerHTML='<div class="note">Could not reach the printer service.</div>';return;}
-  el.innerHTML=`<div class="note" style="margin-bottom:10px">Printer: <b>${st.connected?'connected':'not found'}</b> <span class="hint">${escapeHtml(st.device||'')}</span></div>
-    ${st.connected?'':'<div class="note" style="margin-bottom:10px">Plug the label printer into a USB port of the Home Assistant box, switch it on, then restart the Atelier app (Settings &rarr; Apps &rarr; Atelier &rarr; Restart).</div>'}
+  el.innerHTML=`<div class="note" style="margin-bottom:10px">Printer: <b>${st.connected?'connected':(st.relay?'not reachable':'not found')}</b> <span class="hint">${st.relay?'on your computer, over Bluetooth &middot; ':''}${escapeHtml(st.device||'')}</span></div>
+    ${st.connected?'':(st.relay?`<div class="note" style="margin-bottom:10px">${escapeHtml(st.error||'')} Labels made meanwhile can be reprinted later.</div>`:'<div class="note" style="margin-bottom:10px">Plug the label printer into a USB port of the Home Assistant box, switch it on, then restart the Atelier app (Settings &rarr; Apps &rarr; Atelier &rarr; Restart). Or print through a computer it is paired with over Bluetooth: see the Atelier documentation (print relay).</div>')}
     <div class="row"><button class="btn ghost" id="printTest" ${st.connected?'':'disabled'}>Print test label</button><button class="btn ghost" id="printTestPdf" ${st.connected?'':'disabled'}>Print test PDF</button></div>
     <div class="note" id="printResult" style="margin-top:8px"></div>`;
   let ptForce=false;

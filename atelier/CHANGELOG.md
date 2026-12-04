@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.15.0 (2026-12-04)
+
+- Labels can now print on a printer paired with a Windows computer over Bluetooth: install the Atelier print relay on the computer (atelier/pc-print-relay, install.ps1), then set printer_device to the address it shows (http://...:8732) and printer_key to its key in the app Configuration. AWB labels, reprints and the printer tests all go there; Settings > Label printer shows whether the computer is reachable.
+
 ## 1.14.6 (2026-12-04)
 
 - AWB creation: the request now matches what eMAG documents and what working integrations send. The locker is no longer sent separately (eMAG takes it from the order, as in the eMAG portal) and an empty customer postcode is left out instead of being sent blank. If eMAG still refuses, the add-on log also shows the order type, completeness and delivery mode.

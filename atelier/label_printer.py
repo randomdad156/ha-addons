@@ -4,9 +4,12 @@ The printer shows up on Home Assistant OS as a standard USB printer device
 (/dev/usb/lp0). Labels are sent as TSPL commands, the language most of these
 4x6 direct-thermal printers speak. Phase 1 only prints a test label.
 """
+import json
 import os
 import threading
 import time
+import urllib.error
+import urllib.request
 
 DEFAULT_DEVICE = "/dev/usb/lp0"
 WRITE_TIMEOUT_S = 15
@@ -163,7 +166,37 @@ def sample_pdf():
     return out
 
 
-def status(device=DEFAULT_DEVICE):
+def is_relay(device):
+    """A printer on another computer, reached through the Atelier print relay (pc-print-relay/)."""
+    return str(device or "").lower().startswith(("http://", "https://"))
+
+
+def _relay_call(device, path, data=None, key="", timeout=WRITE_TIMEOUT_S, urlopen=urllib.request.urlopen):
+    req = urllib.request.Request(device.rstrip("/") + path, data=data, method="POST" if data is not None else "GET",
+                                 headers={"X-Atelier-Key": key or "", "Content-Type": "application/octet-stream"})
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read() or b"{}").get("error")
+        except Exception:
+            msg = None
+        if e.code == 401:
+            raise PrinterError("The print relay refused the key: check printer_key in the Atelier configuration.")
+        raise PrinterError(msg or "The print relay answered HTTP %d." % e.code)
+    except (urllib.error.URLError, OSError) as e:
+        raise PrinterError("The computer with the printer is not reachable at %s (is it on and awake, with the "
+                           "Atelier print relay running?): %s" % (device, getattr(e, "reason", e)))
+
+
+def status(device=DEFAULT_DEVICE, key=""):
+    if is_relay(device):
+        try:
+            _relay_call(device, "/status", key=key, timeout=4)
+            return {"device": device, "relay": True, "connected": True, "writable": True}
+        except PrinterError as e:
+            return {"device": device, "relay": True, "connected": False, "writable": False, "error": str(e)}
     exists = os.path.exists(device)
     return {
         "device": device,
@@ -172,8 +205,13 @@ def status(device=DEFAULT_DEVICE):
     }
 
 
-def send(data, device=DEFAULT_DEVICE, timeout=WRITE_TIMEOUT_S):
+def send(data, device=DEFAULT_DEVICE, timeout=WRITE_TIMEOUT_S, key=""):
     """Write raw bytes to the printer. Raises PrinterError with a readable reason."""
+    if is_relay(device):
+        res = _relay_call(device, "/print", data=bytes(data), key=key, timeout=timeout + 15)
+        if not res.get("ok"):
+            raise PrinterError(res.get("error") or "The print relay did not print the label.")
+        return len(data)
     if not os.path.exists(device):
         raise PrinterError("Printer not found at %s. Is it plugged into the Home Assistant box and "
                            "switched on? (The app needs a restart after plugging it in.)" % device)

@@ -165,6 +165,18 @@ and switch it on, then restart this app. It appears as `/dev/usb/lp0`; change
 after the app started, restart the app so it gets access to it. **Print test PDF** checks
 the path eMAG labels take (PDF to image): the black square must print black.
 
+### Printing through a computer (Bluetooth)
+
+If the printer is paired with a Windows computer over Bluetooth instead of plugged into
+Home Assistant, install the **Atelier print relay** on that computer (folder
+`atelier/pc-print-relay` of this repository: run `install.ps1`). It prints an address and
+a key; put them in this app's Configuration as `printer_device` (e.g.
+`http://192.168.1.20:8732`) and `printer_key`, then restart the app. Every label (AWB,
+reprint, tests) then goes to the computer, which passes it to the printer. The computer
+must be on and awake, in Bluetooth range of the printer; otherwise Atelier says the
+printer is not reachable and the label can be reprinted later. Give the computer a fixed
+address in your router. Set `printer_device` back to `/dev/usb/lp0` to print over USB again.
+
 ## eMAG shipping labels (AWB)
 
 1. In Atelier open **Settings > Shipping labels**: pick your courier account and pickup

@@ -123,6 +123,7 @@ class Store:
 STORE = Store()
 SYNC = None
 PRINTER_DEVICE = os.environ.get("ATELIER_PRINTER", label_printer.DEFAULT_DEVICE)
+PRINTER_KEY = os.environ.get("ATELIER_PRINTER_KEY", "")
 _print_lock = threading.Lock()
 
 
@@ -142,7 +143,7 @@ def require_open(what, body):
 
 def printer_send(data):
     with _print_lock:
-        return label_printer.send(data, PRINTER_DEVICE)
+        return label_printer.send(data, PRINTER_DEVICE, key=PRINTER_KEY)
 
 
 def make_labels(sync):
@@ -231,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(st).encode())
             return
         if p.endswith("/printer/status"):
-            self._send(200, json.dumps(label_printer.status(PRINTER_DEVICE)).encode())
+            self._send(200, json.dumps(label_printer.status(PRINTER_DEVICE, PRINTER_KEY)).encode())
             return
         with open(INDEX, "rb") as f:
             data = f.read()
@@ -279,9 +280,14 @@ if __name__ == "__main__":
     if LABELS:
         LABELS.gate = GATE
     TRACKER = tracking.start(STORE, NOTIFIER)
-    PRINTER_DEVICE = (emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("printer_device")
-                      or PRINTER_DEVICE)
-    print("Label printer: %s (%s)" % (PRINTER_DEVICE, "found" if os.path.exists(PRINTER_DEVICE)
-                                       else "not found"), flush=True)
+    _opts = emag_sync.load_options(os.path.join(DATA_DIR, "options.json"))
+    PRINTER_DEVICE = (str(_opts.get("printer_device") or "").strip() or PRINTER_DEVICE)
+    PRINTER_KEY = str(_opts.get("printer_key") or "").strip() or PRINTER_KEY
+    if label_printer.is_relay(PRINTER_DEVICE):
+        print("Label printer: print relay at %s (%s)" % (PRINTER_DEVICE, "reachable" if label_printer.status(
+            PRINTER_DEVICE, PRINTER_KEY)["connected"] else "not reachable now"), flush=True)
+    else:
+        print("Label printer: %s (%s)" % (PRINTER_DEVICE, "found" if os.path.exists(PRINTER_DEVICE)
+                                           else "not found"), flush=True)
     print("Atelier add-on listening on :%d" % PORT, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
