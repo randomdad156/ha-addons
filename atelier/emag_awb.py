@@ -174,6 +174,7 @@ def preview(order, shipping, country="ro"):
         "locker": details.get("locker_name") or details.get("locker_id") or "",
         "items": [{"name": l.get("name"), "quantity": int(l.get("quantity") or 1)} for l in active_lines(order)],
         "courier_locked": bool(order.get("enforced_vendor_courier_accounts")),
+        "acknowledge": order.get("status") == 1,
         "problems": problems,
     }
 
@@ -305,6 +306,12 @@ class Labels:
         problems = preview(order, shipping, country)["problems"]
         if problems:
             raise EmagError(" ".join(problems))
+        if int(order.get("status") or 0) == 1:
+            # eMAG issues AWBs only for acknowledged (in progress) orders; for a New one /awb/save
+            # answers "Order id doesn't exist". Making the label means you are handling it, so say so.
+            client.call("/order/acknowledge/%s" % int(order_id))
+            log("acknowledged %s order %s before making its AWB" % (LABEL.get(country, country), order_id))
+            self._acknowledged(order_id, country)
         payload = build_payload(order, shipping, weight, parcels, cod, CURRENCY.get(country, "RON"))
         res = client.call("/awb/save", {"data": [payload]})
         ids = find_awb_ids(res)
@@ -331,6 +338,23 @@ class Labels:
         out = {"ok": True, "awb": existing, "printed": False}
         out.update(self._print(existing, country))
         return out
+
+    def _acknowledged(self, order_id, country="ro"):
+        sync = self.syncs.get(country)
+        rec = sync.state["orders"].setdefault(str(order_id), {"status": 2, "seen": time.time()})
+        rec["ack_tried"] = True
+        if rec.get("status") == 1:
+            rec["status"] = 2
+        sync._save_state()
+
+        def fn(d):
+            o = self._find(d, order_id, country)
+            if o is None:
+                return False
+            o["emag"]["status"] = max(2, int(o["emag"].get("status") or 0))
+            o["status"] = advance_status(o.get("status"), "In Progress")
+            return True
+        self.store.mutate(fn)
 
     def _remember(self, order_id, awb, country="ro"):
         def fn(d):

@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.14.3';
+const APP_VERSION='1.14.4';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.14.4',date:'2026-12-04',notes:'Creating an AWB for an order that is still New on eMAG failed with "Order id does not exist" (eMAG makes labels only for orders in progress). Atelier now acknowledges the order on eMAG first, then makes the AWB; the label dialog says so.'},
   {v:'1.14.3',date:'2026-12-04',notes:'Orders list: the order note is shown under the products (it was a "note" pill you had to hover), and the customer phone is shown under the contact, as a link you can tap to call. New eMAG orders keep the phone, open orders imported before get theirs filled in from eMAG, and older orders with the phone typed in the contact ("Name | phone") show it the same way. The order editor has a new Phone field, and search finds orders by phone.'},
   {v:'1.14.2',date:'2026-12-04',notes:'Phone notifications (new orders, parcels, returns) are now sent as high priority, so Android shows them right away instead of holding them back while the phone is idle.'},
   {v:'1.14.1',date:'2026-12-04',notes:'Parcel tracking with many AWBs at once: numbers you just added are checked first, in quick batches of 25 (a few minutes for 150 instead of hours), so they no longer sit at "checking AWB". Couriers keep the history for a few months only, so an AWB the courier no longer knows on an order that is already Delivered, Returned or Cancelled now shows as "old AWB - no courier history" instead of an error, and is not asked about again.'},
@@ -402,6 +403,7 @@ async function awbDialog(id){
   body.innerHTML=`<div class="note" style="margin-bottom:8px">${pv.items.map(i=>escapeHtml(i.quantity+'× '+i.name)).join('<br>')}</div>
     <div class="note" style="margin-bottom:10px">To <b>${escapeHtml(pv.city||'?')}</b>${pv.locker?' &middot; locker <b>'+escapeHtml(pv.locker)+'</b>':''} &middot; ${escapeHtml(pv.payment||'')}${pv.courier_locked?' &middot; eMAG requires a specific courier for this order':''}</div>
     ${pv.problems.length?`<div class="banner"><div>⚠️ ${pv.problems.map(escapeHtml).join('<br>')}</div></div>`:''}
+    ${pv.acknowledge&&!pv.problems.length?`<div class="note" style="margin-bottom:8px">This order is still New on eMAG. Creating the AWB acknowledges it first (eMAG makes labels only for orders in progress).</div>`:''}
     <div class="grid2">
       <label class="fld">Parcels<input type="number" min="1" step="1" id="awbParcels" value="${+sh.parcels||1}"></label>
       <label class="fld">Weight (kg)<input type="number" min="0.1" step="0.01" id="awbWeight" value="${pv.weight?pv.weight.kg:suggestedWeight(o)}"></label>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.4 (2026-12-04)
+
+- Creating an AWB for an order that is still New on eMAG failed with "Order id does not exist" (eMAG makes labels only for orders in progress). Atelier now acknowledges the order on eMAG first, then makes the AWB; the label dialog says so.
+
 ## 1.14.3 (2026-12-04)
 
 - Orders list: the order note is shown under the products (it was a "note" pill you had to hover), and the customer phone is shown under the contact, as a link you can tap to call. New eMAG orders keep the phone, open orders imported before get theirs filled in from eMAG, and older orders with the phone typed in the contact ("Name | phone") show it the same way. The order editor has a new Phone field, and search finds orders by phone.

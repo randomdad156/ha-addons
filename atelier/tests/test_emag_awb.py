@@ -144,6 +144,22 @@ class AwbTests(unittest.TestCase):
         self.assertTrue(self.labels.reprint(777)["printed"])
         self.assertEqual(len(self.printed), 2)
 
+    def test_new_order_is_acknowledged_before_the_awb(self):
+        self.client.order["status"] = 1
+        self.store.data["orders"][0].update({"status": "Pending", "emag": {"id": 777, "status": 1}})
+        self.assertTrue(self.labels.preview(777)["acknowledge"])
+        self.assertTrue(self.labels.create(777, 0.62, 1, 127)["ok"])
+        paths = [c[0] for c in self.client.calls]
+        self.assertLess(paths.index("/order/acknowledge/777"), paths.index("/awb/save"))
+        self.assertEqual(self.store.data["orders"][0]["status"], "In Progress")
+        self.assertEqual(self.store.data["orders"][0]["emag"]["status"], 2)
+        self.assertTrue(self.sync.state["orders"]["777"]["ack_tried"])   # the sync does not ask again
+
+    def test_acknowledged_order_is_not_acknowledged_again(self):
+        self.assertFalse(self.labels.preview(777)["acknowledge"])
+        self.labels.create(777, 0.62, 1, 127)
+        self.assertFalse([c for c in self.client.calls if c[0].startswith("/order/acknowledge")])
+
     def test_reservation_only_answer_reads_the_awb(self):
         self.client.save_result = [{"reservation_id": 31}]
         res = self.labels.create(777, 1, 1, 127)
