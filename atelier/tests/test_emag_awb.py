@@ -319,5 +319,117 @@ class WeightTests(unittest.TestCase):
         self.assertEqual(emag_awb.parcel_weight(data, {"items": [{"product": "Pin"}]})["kg"], 0.1)
 
 
+class RefusingClient(FakeClient):
+    """/awb/save refuses the order id when it is sent in the wrong format."""
+    def __init__(self, order, wants=str, message="ERROR: Order id doesn't exist."):
+        super().__init__(order)
+        self.wants, self.message = wants, message
+
+    def call(self, path, payload=None, method="POST"):
+        if path == "/awb/save" and not isinstance(payload["data"][0]["order_id"], self.wants):
+            self.calls.append((path, payload))
+            raise emag_sync.EmagError("eMAG error on /awb/save: " + self.message)
+        return super().call(path, payload, method)
+
+
+class RequestGuardTests(unittest.TestCase):
+    """Safeguards added after the 'Order id doesn't exist' AWB failures (eMAG wants ids as text)."""
+
+    def labels(self, client):
+        self.store = MemStore(atelier())
+        return emag_awb.Labels({"ro": FakeSync(client, None)}, self.store, lambda *a, **k: None, lambda pdf: pdf)
+
+    def saves(self, client):
+        return [c[1]["data"][0]["order_id"] for c in client.calls if c[0] == "/awb/save"]
+
+    def test_ids_are_sent_as_text(self):
+        self.assertEqual(emag_awb.emag_id(148717039), "148717039")
+        self.assertEqual(emag_awb.emag_id("148717039"), "148717039")
+        self.assertEqual(emag_awb.emag_id(777.0), "777")
+        self.assertEqual(emag_awb.emag_id("L-9"), "L-9")
+        order = cod_order(details={"locker_id": 12345})
+        pl = emag_awb.build_payload(order, dict(SHIPPING, addressId=678), 1, 1, 0)
+        for value in (pl["order_id"], pl["locker_id"], pl["sender"]["address_id"]):
+            self.assertIsInstance(value, str)
+
+    def test_request_shape_matches_the_contract(self):
+        """Field names and types of /awb/save. Change awb_request_shape.json only on purpose, after
+        eMAG accepted the new shape."""
+        order = cod_order(details={"locker_id": "L-9", "locker_name": "x"})
+        shipping = dict(SHIPPING, senderLocalityId=4242, senderStreet="x", senderZip="700000")
+        got = emag_awb.shape({"data": [emag_awb.build_payload(order, shipping, 0.62, 1, 127)]})
+        with open(os.path.join(HERE, "awb_request_shape.json"), encoding="utf-8") as f:
+            self.assertEqual(got, json.load(f))
+
+    def test_accepted_first_time_no_retry(self):
+        client = RefusingClient(cod_order(), wants=str)
+        self.assertTrue(self.labels(client).create(777, 1, 1, 0, do_print=False)["ok"])
+        self.assertEqual(self.saves(client), ["777"])
+
+    def test_refused_id_is_retried_once_in_the_other_format(self):
+        client = RefusingClient(cod_order(), wants=int)
+        res = self.labels(client).create(777, 1, 1, 0, do_print=False)
+        self.assertTrue(res["ok"])
+        self.assertEqual(self.saves(client), ["777", 777])
+
+    def test_retry_gives_up_after_one_try_and_says_both_failed(self):
+        client = RefusingClient(cod_order(), wants=bytes)     # refuses both formats
+        with self.assertRaises(emag_sync.EmagError) as cm:
+            self.labels(client).create(777, 1, 1, 0, do_print=False)
+        self.assertEqual(len(self.saves(client)), 2)
+        self.assertIn("also refused with the order id as a number", str(cm.exception))
+
+    def test_other_refusals_are_not_retried(self):
+        client = RefusingClient(cod_order(), wants=bytes, message="ERROR: weight is required")
+        with self.assertRaises(emag_sync.EmagError):
+            self.labels(client).create(777, 1, 1, 0, do_print=False)
+        self.assertEqual(len(self.saves(client)), 1)
+
+    def test_recent_calls_are_kept_without_personal_data(self):
+        emag_sync.CALLS.clear()
+        emag_sync.record_call("ro", "/order/read", {"id": 1}, True, [{"customer": {"name": "X"}}])
+        self.assertEqual(emag_sync.recent_calls(), [])      # routine reads only when they fail
+        payload = emag_awb.build_payload(cod_order(), SHIPPING, 1, 1, 0)
+        emag_sync.record_call("ro", "/awb/save", {"data": [payload]}, False, "Order id doesn't exist")
+        last = emag_sync.recent_calls()[0]
+        text = json.dumps(last)
+        for secret in ("Ion Popescu", "0722000000", "Str. Lunga 1", "0700000000"):
+            self.assertNotIn(secret, text)
+        req = last["request"]["data"][0]
+        self.assertEqual(req["order_id"], "777")              # ids and types stay visible
+        self.assertEqual(req["receiver"]["name"], "<str, 11 chars>")
+        self.assertEqual((last["path"], last["ok"], last["country"]), ("/awb/save", False, "ro"))
+        for i in range(30):
+            emag_sync.record_call("ro", "/order/acknowledge/%d" % i, None, True, None)
+        self.assertEqual(len(emag_sync.recent_calls()), emag_sync.CALLS_MAX)
+        emag_sync.CALLS.clear()
+
+    def test_client_records_its_calls(self):
+        emag_sync.CALLS.clear()
+
+        class Resp:
+            def __init__(self, body):
+                self.body = body
+
+            def read(self):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        answers = [b'{"isError": true, "messages": ["ERROR: Order id does not exist."]}']
+        client = emag_sync.EmagClient("u", "p", "bg", urlopen=lambda req, timeout: Resp(answers.pop(0)),
+                                      min_interval=0)
+        with self.assertRaises(emag_sync.EmagError):
+            client.call("/awb/save", {"data": [{"order_id": "1"}]})
+        last = emag_sync.recent_calls()[0]
+        self.assertEqual((last["country"], last["ok"]), ("bg", False))
+        self.assertIn("does not exist", last["answer"])
+        emag_sync.CALLS.clear()
+
+
 if __name__ == "__main__":
     unittest.main()

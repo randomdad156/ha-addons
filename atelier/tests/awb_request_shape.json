@@ -1,0 +1,34 @@
+{
+  "data": [
+    {
+      "cod": "number",
+      "courier_account_id": "int",
+      "currency": "text",
+      "envelope_number": "int",
+      "is_oversize": "int",
+      "locker_id": "text",
+      "observation": "text",
+      "order_id": "text",
+      "parcel_number": "int",
+      "receiver": {
+        "contact": "text",
+        "legal_entity": "int",
+        "locality_id": "int",
+        "name": "text",
+        "phone1": "text",
+        "street": "text",
+        "zipcode": "text"
+      },
+      "sender": {
+        "address_id": "text",
+        "contact": "text",
+        "locality_id": "int",
+        "name": "text",
+        "phone1": "text",
+        "street": "text",
+        "zipcode": "text"
+      },
+      "weight": "number"
+    }
+  ]
+}

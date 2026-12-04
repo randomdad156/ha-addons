@@ -224,6 +224,7 @@ ACTIONS = {
                                                        b.get("country"), bool(b.get("force"))),
     "/emag/awb/reprint": lambda b: need_labels().reprint(int(b["order_id"]), b.get("country"),
                                                          bool(b.get("force"))),
+    "/emag/calls": lambda b: {"ok": True, "calls": emag_sync.recent_calls()},
     "/emag/vacation": lambda b: need_sync_all().vacation(bool(b.get("on"))),
     "/hours/status": lambda b: hours_status(),
     "/tracking/check": lambda b: (TRACKER.trigger() if TRACKER else None) or {"ok": bool(TRACKER)},

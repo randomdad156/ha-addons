@@ -205,6 +205,12 @@ address in your router. Set `printer_device` back to `/dev/usb/lp0` to print ove
    printer. The button then turns into 🏷️ **Reprint**, which never creates a second AWB.
 
 If printing fails, the AWB still exists on eMAG; fix the printer and use Reprint.
+
+If eMAG answers that the order id does not exist, Atelier tries once more with the id
+written the other way (text / number). A refused request creates nothing, so this never
+books a second courier. When eMAG refuses a label, **Settings > eMAG sync > Last eMAG
+calls** shows the exact request and answer (customer details hidden): copy it to eMAG
+support.
 Shipping updates for these AWBs are followed automatically. The 📦 button is hidden for
 orders that already have an AWB number and refuses orders that eMAG already shows as
 finalized, since they already have a label.

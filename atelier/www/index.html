@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.16.0';
+const APP_VERSION='1.16.1';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.16.1',date:'2026-12-04',notes:'Safeguards after the AWB order id problem. eMAG ids in label requests (order, locker, pickup address) are always sent as text, as eMAG support asked, and tests keep them that way. If eMAG still answers that an order id does not exist, Atelier tries once more with the id written the other way; a refused request creates nothing, so this can never book a second courier, and the log notes which way worked. New in Settings > eMAG sync: Last eMAG calls shows what Atelier last asked eMAG and the answer, with customer details hidden, ready to copy to eMAG support.'},
   {v:'1.16.0',date:'2026-12-04',notes:'Working hours can now follow your computer (Settings > Working hours > Only while my computer is on): while the computer with the print relay is off or asleep, Atelier counts as outside working hours, so nothing prints, no courier is booked and notifications can wait. New print queue: a label that cannot print (computer off, printer off, outside working hours) waits and prints by itself, in order, as soon as it can; Settings > Label printer lists the waiting labels. AWB creation fixed: eMAG wants the order id sent as text, as their support confirmed; with a number it answered "Order id does not exist". The customer locker is sent again too.'},
   {v:'1.15.0',date:'2026-12-04',notes:'Labels can now print on a printer paired with a Windows computer over Bluetooth: install the Atelier print relay on the computer (atelier/pc-print-relay, install.ps1), then set printer_device to the address it shows (http://...:8732) and printer_key to its key in the app Configuration. AWB labels, reprints and the printer tests all go there; Settings > Label printer shows whether the computer is reachable.'},
   {v:'1.14.6',date:'2026-12-04',notes:'AWB creation: the request now matches what eMAG documents and what working integrations send. The locker is no longer sent separately (eMAG takes it from the order, as in the eMAG portal) and an empty customer postcode is left out instead of being sent blank. If eMAG still refuses, the add-on log also shows the order type, completeness and delivery mode.'},
@@ -525,7 +526,12 @@ async function loadEmagPanel(){
     <div class="note" style="margin-bottom:8px">For orders that were on eMAG before the sync started and are not in Atelier yet. It is added with its products and lowers inventory, then follows eMAG like any imported order. If you already entered the order by hand, link it instead: open it in Orders and fill in <b>eMAG order #</b>.</div>
     <div class="row" style="gap:8px;align-items:center;flex-wrap:nowrap"><input id="emImpId" inputmode="numeric" placeholder="eMAG order #" style="flex:1;min-width:0"><select id="emImpCountry" style="width:auto">${(st.countries||[{country:'ro'}]).map(c=>`<option value="${c.country}">eMAG ${c.country.toUpperCase()}</option>`).join('')}</select><button class="btn sm" id="emImp">Add</button></div>
     <div class="note" id="emImpOut" style="margin-top:6px"></div>
-    <div class="row" style="margin-top:10px"><button class="btn ghost" id="emagNow">Check eMAG now</button></div>`;
+    <div class="row" style="margin-top:10px"><button class="btn ghost" id="emagNow">Check eMAG now</button></div>
+    <div style="font-weight:600;margin:14px 0 6px">Last eMAG calls</div>
+    <div class="note" style="margin-bottom:8px">What Atelier last asked eMAG (labels, acknowledgements, stock...) and what eMAG answered, newest first; routine checks show only when they fail. Customer names, phones and addresses are hidden (only their length shows), so you can copy it to eMAG support when something is refused. Kept until the app restarts.</div>
+    <div class="row"><button class="btn ghost" id="emCalls">Show last eMAG calls</button></div>
+    <div id="emCallsOut" style="margin-top:8px"></div>`;
+  const ec=document.getElementById('emCalls');if(ec)ec.onclick=loadEmagCalls;
   const pr=document.getElementById('emPr');if(pr)pr.onclick=()=>checkEmagProducts(val('emPrCountry')||'ro');
   const imp=document.getElementById('emImp');if(imp)imp.onclick=async()=>{const out=document.getElementById('emImpOut');const n=parseInt(String(val('emImpId')).replace(/\D/g,''),10);if(!n){out.textContent='Type the eMAG order number.';return;}
     const c=val('emImpCountry')||'ro';if(state.orders.some(x=>x.emag&&+x.emag.id===n&&emCountry(x.emag)===c)){out.textContent='That order is already in Atelier.';return;}
@@ -538,6 +544,18 @@ async function loadEmagPanel(){
     imp.disabled=false;};
   el.querySelectorAll('[data-emlink]').forEach(b=>b.onclick=()=>{const u=st.unlinked[+b.dataset.emlink];const sel=el.querySelector('[data-eml="'+b.dataset.emlink+'"]');const p=state.products.find(x=>x.code===sel.value);if(!p){toast('Pick an Atelier product');return;}emagLink(p,u.key);loadEmagPanel();});
   const now=document.getElementById('emagNow');if(now)now.onclick=async()=>{try{await fetch('emag/sync',{method:'POST'});toast('Checking eMAG…');setTimeout(loadEmagPanel,8000);}catch(e){toast('Could not reach the eMAG sync service');}};
+}
+async function loadEmagCalls(){
+  const out=document.getElementById('emCallsOut');if(!out)return;
+  let j;try{j=await haPost('emag/calls');}catch(e){out.innerHTML='<div class="note">Could not reach the Atelier service.</div>';return;}
+  const calls=(j&&j.calls)||[];
+  if(!calls.length){out.innerHTML='<div class="note">No eMAG calls to show since the app started.</div>';return;}
+  const text=JSON.stringify(calls,null,2);
+  out.innerHTML=calls.map((c,i)=>`<details style="margin-bottom:6px"${i===0?' open':''}><summary>${c.ok?'✅':'⚠️'} ${escapeHtml(emagWhen(c.at))} &middot; eMAG ${escapeHtml(String(c.country||'').toUpperCase())} &middot; <code>${escapeHtml(c.path)}</code>${c.ok?'':' &middot; '+escapeHtml(String(c.answer||''))}</summary>
+      <div class="hint" style="margin-top:4px">Request</div><pre style="white-space:pre-wrap;font-size:12px;margin:2px 0">${escapeHtml(JSON.stringify(c.request,null,2))}</pre>
+      <div class="hint">Answer</div><pre style="white-space:pre-wrap;font-size:12px;margin:2px 0">${escapeHtml(JSON.stringify(c.answer,null,2))}</pre></details>`).join('')+
+    '<div class="row" style="margin-top:6px"><button class="btn ghost sm" id="emCallsCopy">Copy all</button></div>';
+  document.getElementById('emCallsCopy').onclick=async()=>{try{await navigator.clipboard.writeText(text);toast('Copied');}catch(e){toast('Could not copy - select the text instead');}};
 }
 async function checkEmagProducts(c){
   const out=document.getElementById('emPrOut'),btn=document.getElementById('emPr');if(!out)return;

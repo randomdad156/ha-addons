@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.16.1 (2026-12-04)
+
+- Safeguards after the AWB order id problem: eMAG ids in label requests (order, locker, pickup address) are always sent as text, locked in by tests, including a test of the whole /awb/save request shape. If eMAG still answers that an order id does not exist, Atelier retries once with the id written the other way (a refused request creates nothing, so no second courier can be booked) and logs which way worked. New Settings > eMAG sync > Last eMAG calls: the last requests to eMAG and its answers, customer details hidden, ready to copy to eMAG support.
+
 ## 1.16.0 (2026-12-04)
 
 - Working hours can now follow your computer (Settings > Working hours > Only while my computer is on): while the computer with the print relay is off or asleep, Atelier counts as outside working hours, so nothing prints, no courier is booked and notifications can wait. New print queue: a label that cannot print (computer off, printer off, outside working hours) waits and prints by itself, in order, as soon as it can; Settings > Label printer lists the waiting labels. AWB creation fixed: eMAG wants the order id sent as text, as their support confirmed; with a number it answered "Order id does not exist". The customer locker is sent again too.

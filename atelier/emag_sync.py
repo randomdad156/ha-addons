@@ -86,11 +86,51 @@ class EmagError(Exception):
     pass
 
 
+# ---- recent eMAG calls, for Settings > eMAG sync > "Last eMAG calls" (memory only, redacted)
+# Routine reads (polling) are kept only when they fail; everything else (AWB, acknowledge,
+# stock, ...) is kept either way, so the request that went wrong can be shown or sent to support.
+QUIET_READS = ("/order/read", "/order/count", "/rma/read", "/awb/read", "/product_offer/read",
+               "/addresses/read", "/courier_accounts/read")
+PRIVATE_KEYS = {"name", "contact", "phone", "phone1", "phone2", "phone_1", "phone_2", "street", "email",
+                "address", "billing_name", "billing_phone", "billing_street", "shipping_contact",
+                "shipping_phone", "shipping_street", "company", "code", "bank", "iban", "legal_entity_name",
+                "authorization", "password", "username"}
+CALLS = []
+CALLS_MAX = 20
+_calls_lock = threading.Lock()
+
+
+def private(v):
+    """A copy of v with personal fields replaced by their length (types stay visible)."""
+    if isinstance(v, dict):
+        return {k: ("<%s, %d chars>" % (type(x).__name__, len(str(x))) if str(k).lower() in PRIVATE_KEYS
+                    and x not in (None, "") else private(x)) for k, x in v.items()}
+    if isinstance(v, list):
+        return [private(x) for x in v[:5]] + (["... %d more" % (len(v) - 5)] if len(v) > 5 else [])
+    return v
+
+
+def record_call(country, path, payload, ok, answer):
+    if ok and path.split("?")[0] in QUIET_READS:
+        return
+    entry = {"at": int(time.time()), "country": country, "path": path, "ok": ok,
+             "request": private(payload), "answer": private(answer)}
+    with _calls_lock:
+        CALLS.append(entry)
+        del CALLS[:-CALLS_MAX]
+
+
+def recent_calls():
+    with _calls_lock:
+        return list(reversed(CALLS))
+
+
 class EmagClient:
     """Minimal eMAG Marketplace API client (Basic auth, JSON over POST)."""
 
     def __init__(self, username, password, country="ro", urlopen=None, min_interval=0.4):
         self.base = BASES.get(country, BASES["ro"])
+        self.country = country
         token = base64.b64encode(("%s:%s" % (username, password)).encode()).decode()
         self.headers = {"Authorization": "Basic " + token, "Content-Type": "application/json",
                         "Accept": "application/json"}
@@ -127,6 +167,15 @@ class EmagClient:
         return self._fetch(path + "?" + query, None, "GET")
 
     def call(self, path, payload=None, method="POST"):
+        try:
+            res = self._call(path, payload, method)
+        except EmagError as e:
+            record_call(self.country, path, payload, False, str(e))
+            raise
+        record_call(self.country, path, payload, True, res)
+        return res
+
+    def _call(self, path, payload, method):
         data = json.dumps(payload or {}).encode() if method == "POST" else None
         body = self._fetch(path, data, method)
         try:
