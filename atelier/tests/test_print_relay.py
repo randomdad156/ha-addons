@@ -91,5 +91,62 @@ class RelayTests(unittest.TestCase):
         self.assertIn("does not exist", str(e.exception))
 
 
+import atelier_print_file as pfile  # noqa: E402
+
+
+class PrintFileTests(unittest.TestCase):
+    """Send to > Atelier label printer: PDF pages to 4x6 labels."""
+
+    def test_fit_keeps_portrait_pages_upright(self):
+        scale, rot = pfile.fit(297.6, 419.5)            # A6 portrait, in points
+        self.assertEqual(rot, 0)
+        self.assertAlmostEqual(scale, min(800 / 297.6, 1200 / 419.5))
+
+    def test_fit_turns_landscape_pages(self):
+        scale, rot = pfile.fit(419.5, 297.6)            # A6 landscape
+        self.assertEqual(rot, 90)
+        self.assertLessEqual(297.6 * scale, 800.01)
+        self.assertLessEqual(419.5 * scale, 1200.01)
+        self.assertEqual(pfile.fit(1000, 990)[1], 90 if 800 / 990 > 800 / 1000 else 0)
+
+    def test_to_bits_black_is_zero(self):
+        gray = bytes([0, 255, 100, 200, 0, 0, 0, 0, 255, 0, 0, 0])   # 9 px, stride 12
+        bits = pfile.to_bits(gray, 9, 1, 12)
+        # pixel by pixel: 0 black, 255 white, 100 black, 200 white, 0 black x4, then 255 white
+        expected_first = 0b01010000          # bits for px0..7 = b w b w b b b b -> 0 1 0 1 0 0 0 0
+        self.assertEqual(bits[0], expected_first)
+        self.assertEqual(bits[1], 0xFF)      # px8 white, padding white
+        self.assertEqual(len(pfile.to_bits(bytes(16 * 3), 10, 3, 16)), 2 * 3)
+
+    def test_tspl_is_centred_like_atelier(self):
+        bits = bytes(100 * 10)
+        out = pfile.tspl(800, 10, bits)
+        self.assertEqual(out, label_printer.bitmap_label(800, 10, bytes(b ^ 0xFF for b in bits)))
+
+    def test_send_falls_back_to_the_com_port_when_the_relay_is_off(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            free = s.getsockname()[1]
+        wrote = []
+        old = relay.write_port
+        relay.write_port = lambda port, data: wrote.append((port, data))
+        try:
+            pfile.send(b"LABEL", {"key": "k", "port": "COM7", "listen": free})
+        finally:
+            relay.write_port = old
+        self.assertEqual(wrote, [("COM7", b"LABEL")])
+
+    def test_only_pdfs(self):
+        shown = []
+        old = (pfile.message, relay.load_config)
+        pfile.message = lambda text, error=True: shown.append(text)
+        relay.load_config = lambda: {"key": "k", "port": "COM7", "listen": 1}
+        try:
+            self.assertEqual(pfile.main(["photo.jpg"]), 1)
+        finally:
+            pfile.message, relay.load_config = old
+        self.assertIn("only PDF files", shown[0])
+
+
 if __name__ == "__main__":
     unittest.main()

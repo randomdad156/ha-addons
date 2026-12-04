@@ -22,13 +22,24 @@ relay passes it to the printer's Bluetooth serial (COM) port.
    `printer_device` to the address it printed (e.g. `http://192.168.1.20:8732`) and
    `printer_key` to the key, then restart the add-on.
 
-Needs Python 3 (standard library only). Give the computer a fixed address in your
+Needs Python 3 (the relay uses the standard library only; the installer adds the PDF
+reader `pypdfium2` for printing PDFs from the computer). Give the computer a fixed address in your
 router (DHCP reservation) so Atelier always finds it.
 
 The computer has to be on and awake, and within Bluetooth range of the printer,
 when a label prints; otherwise Atelier says the printer is not reachable and the
 label can be reprinted later. The relay only accepts requests carrying the key.
 
+## Printing PDFs from the computer
+
+Windows does not list the label printer in print dialogs (it is only a Bluetooth serial
+port, without a Windows printer driver). To print a PDF on it, right-click the file and
+choose **Send to > Atelier label printer** (on Windows 11: **Show more options** first).
+Several files can be selected at once. Each page becomes one 4x6 label: a landscape page
+is turned to fit, everything is scaled to the label and printed in pure black and white.
+It goes through the relay, so it never collides with a label from Atelier; a problem
+(printer off or out of range, not a PDF) is shown in a message box.
+
 Settings and log: `%USERPROFILE%\AtelierPrintRelay` (`config.json`, `relay.log`).
 To remove: delete "Atelier print relay" from the Startup folder
-(`shell:startup`), the firewall rule of the same name and that folder.
+(`shell:startup`), "Atelier label printer" from `shell:sendto`, the firewall rule of the same name and that folder.

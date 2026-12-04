@@ -191,6 +191,9 @@ must be on and awake, in Bluetooth range of the printer; otherwise Atelier says 
 printer is not reachable and the label can be reprinted later. Give the computer a fixed
 address in your router. Set `printer_device` back to `/dev/usb/lp0` to print over USB again.
 
+The relay also adds **Send to > Atelier label printer** to the right-click menu of files
+on the computer, for printing any PDF on the label printer (one 4x6 label per page).
+
 ## eMAG shipping labels (AWB)
 
 1. In Atelier open **Settings > Shipping labels**: pick your courier account and pickup

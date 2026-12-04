@@ -7,6 +7,7 @@ Installs the Atelier print relay for the current Windows user.
 - finds the COM port of the paired Bluetooth printer (or uses -Port)
 - keeps the existing key, or makes a new one
 - starts the relay now and at every logon (Startup folder, no window)
+- adds "Send to > Atelier label printer" for PDFs (installs the PDF reader, pypdfium2)
 - allows it through Windows Firewall for the local network (asks for admin once)
 Prints the address and key to enter in Atelier.
 #>
@@ -20,6 +21,7 @@ $ErrorActionPreference = "Stop"
 $dir = Join-Path $env:USERPROFILE "AtelierPrintRelay"   # not AppData: Store Python cannot see it
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "atelier_print_relay.py") $dir -Force
+Copy-Item (Join-Path $PSScriptRoot "atelier_print_file.py") $dir -Force
 $script = Join-Path $dir "atelier_print_relay.py"
 
 # --- the printer's Bluetooth serial port
@@ -51,6 +53,17 @@ $s = $sh.CreateShortcut($lnk)
 $s.TargetPath = $pyw
 $s.Arguments = '"' + $script + '"'
 $s.WorkingDirectory = $dir
+$s.Save()
+
+# --- Send to > Atelier label printer (print PDFs from this computer)
+$py = Join-Path (Split-Path $pyw) "python.exe"
+& $py -m pip install --user --quiet --disable-pip-version-check --no-warn-script-location pypdfium2
+if ($LASTEXITCODE -ne 0) { Write-Warning "Could not install the PDF reader (pypdfium2); Send to will not work until it is." }
+$s = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath("SendTo")) "Atelier label printer.lnk"))
+$s.TargetPath = $pyw
+$s.Arguments = '"' + (Join-Path $dir "atelier_print_file.py") + '"'
+$s.WorkingDirectory = $dir
+$s.Description = "Print PDFs on the Atelier label printer (one 4x6 label per page)"
 $s.Save()
 
 # --- restart it now
