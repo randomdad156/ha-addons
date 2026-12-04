@@ -209,8 +209,9 @@ on the computer, for printing any PDF on the label printer (one 4x6 label per pa
 
 If printing fails, the AWB still exists on eMAG; fix the printer and use Reprint.
 
-The order id is sent between apostrophes ('584844540'), as eMAG support asked. If eMAG
-answers that the order id does not exist, Atelier tries the plain id and then the number. A refused request creates nothing, so this never
+If eMAG answers that the order id does not exist, Atelier tries the other request forms
+(AWB with or without the data wrapper or as a list; order id as text, number or between
+apostrophes), each once. A refused request creates nothing, so this never
 books a second courier. When eMAG refuses a label, **Settings > eMAG sync > Last eMAG
 calls** shows the exact request and answer (customer details hidden): copy it to eMAG
 support.

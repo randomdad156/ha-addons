@@ -105,7 +105,7 @@ class AwbTests(unittest.TestCase):
     def test_payload(self):
         order = cod_order(details={"locker_id": "L-9", "locker_name": "easybox Mall"})
         pl = emag_awb.build_payload(order, SHIPPING, 0.62, 1, 127)
-        self.assertEqual(pl["order_id"], "'777'")      # eMAG support: the order id between apostrophes
+        self.assertEqual(pl["order_id"], "777")
         self.assertEqual(pl["sender"]["address_id"], "A1")
         self.assertEqual(pl["receiver"]["locality_id"], 8801)
         self.assertEqual(pl["receiver"]["phone1"], "0722000000")
@@ -135,8 +135,8 @@ class AwbTests(unittest.TestCase):
         self.assertTrue(res["printed"])
         self.assertEqual(self.printed, [b"TSPL:%PDF-1.4 fake"])
         save = [c for c in self.client.calls if c[0] == "/awb/save"][0][1]
-        self.assertEqual(list(save), ["data"])  # save actions wrap the payload in data
-        self.assertEqual(save["data"][0]["cod"], 127.0)
+        self.assertEqual(list(save), ["data"])  # one AWB under data
+        self.assertEqual(save["data"]["cod"], 127.0)
         pdf_call = [c for c in self.client.calls if c[0] == "/awb/read_pdf"][0]
         self.assertEqual(pdf_call[1], {"emag_id": 9001, "awb_format": "A6"})
         self.assertEqual(self.store.data["orders"][0]["emag"]["awb"]["number"], "4EMG1234")
@@ -172,7 +172,7 @@ class AwbTests(unittest.TestCase):
                                  {"address_id": "A1", "address_type_id": 2, "locality_id": 4242,
                                   "address": "Strada Test 1", "zipcode": "700000"}]
         self.labels.create(777, 0.62, 1, 127)
-        sender = [c for c in self.client.calls if c[0] == "/awb/save"][0][1]["data"][0]["sender"]
+        sender = [c for c in self.client.calls if c[0] == "/awb/save"][0][1]["data"]["sender"]
         self.assertEqual((sender["locality_id"], sender["street"], sender["zipcode"], sender["address_id"]),
                          (4242, "Strada Test 1", "700000", "A1"))
 
@@ -229,7 +229,7 @@ class AwbTests(unittest.TestCase):
         self.store.data["settings"]["shipping"]["countries"] = {"hu": {"addressId": "H9", "courierAccountId": 77}}
         res = labels.create(777, 1, 1, 15000, country="hu")
         self.assertTrue(res["ok"])
-        save = [c for c in hu_client.calls if c[0] == "/awb/save"][0][1]["data"][0]
+        save = [c for c in hu_client.calls if c[0] == "/awb/save"][0][1]["data"]
         self.assertEqual((save["currency"], save["cod"], save["courier_account_id"], save["sender"]["address_id"]),
                          ("HUF", 15000.0, 77, "H9"))
         self.assertEqual(save["sender"]["name"], "Atelier")  # shared sender details
@@ -326,7 +326,7 @@ class RefusingClient(FakeClient):
         self.wants, self.message = wants, message
 
     def call(self, path, payload=None, method="POST"):
-        if path == "/awb/save" and not isinstance(payload["data"][0]["order_id"], self.wants):
+        if path == "/awb/save" and not isinstance(emag_awb.awb_in(payload)["order_id"], self.wants):
             self.calls.append((path, payload))
             raise emag_sync.EmagError("eMAG error on /awb/save: " + self.message)
         return super().call(path, payload, method)
@@ -340,7 +340,7 @@ class RequestGuardTests(unittest.TestCase):
         return emag_awb.Labels({"ro": FakeSync(client, None)}, self.store, lambda *a, **k: None, lambda pdf: pdf)
 
     def saves(self, client):
-        return [c[1]["data"][0]["order_id"] for c in client.calls if c[0] == "/awb/save"]
+        return [emag_awb.awb_in(c[1])["order_id"] for c in client.calls if c[0] == "/awb/save"]
 
     def test_ids_are_sent_as_text(self):
         self.assertEqual(emag_awb.emag_id(148717039), "148717039")
@@ -357,18 +357,18 @@ class RequestGuardTests(unittest.TestCase):
         eMAG accepted the new shape."""
         order = cod_order(details={"locker_id": "L-9", "locker_name": "x"})
         shipping = dict(SHIPPING, senderLocalityId=4242, senderStreet="x", senderZip="700000")
-        got = emag_awb.shape({"data": [emag_awb.build_payload(order, shipping, 0.62, 1, 127)]})
+        got = emag_awb.shape(emag_awb.save_attempts(emag_awb.build_payload(order, shipping, 0.62, 1, 127))[0][1])
         with open(os.path.join(HERE, "awb_request_shape.json"), encoding="utf-8") as f:
             self.assertEqual(got, json.load(f))
 
     def test_accepted_first_time_no_retry(self):
         client = RefusingClient(cod_order(), wants=str)
         self.assertTrue(self.labels(client).create(777, 1, 1, 0, do_print=False)["ok"])
-        self.assertEqual(self.saves(client), ["'777'"])
+        self.assertEqual(self.saves(client), ["777"])
 
     def test_id_variants(self):
-        self.assertEqual(emag_awb.id_variants(584844540), ["'584844540'", "584844540", 584844540])
-        self.assertEqual(emag_awb.id_variants("'584844540'"), ["'584844540'", "584844540", 584844540])
+        self.assertEqual(emag_awb.id_variants(584844540), ["584844540", 584844540, "'584844540'"])
+        self.assertEqual(emag_awb.id_variants("'584844540'"), ["584844540", 584844540, "'584844540'"])
         self.assertEqual(emag_awb.quoted_id("'1'"), "'1'")
         # the request body carries the apostrophes inside the JSON string
         body = json.dumps({"data": [{"order_id": emag_awb.quoted_id(584844540)}]})
@@ -378,30 +378,50 @@ class RequestGuardTests(unittest.TestCase):
         client = RefusingClient(cod_order(), wants=int)
         res = self.labels(client).create(777, 1, 1, 0, do_print=False)
         self.assertTrue(res["ok"])
-        self.assertEqual(self.saves(client), ["'777'", "777", 777])
+        self.assertEqual(self.saves(client), ["777", 777])
 
-    def test_plain_text_is_the_second_try(self):
+    def test_envelopes_are_tried_in_order(self):
         client = FakeClient(cod_order())
         seen = []
 
         def call(path, payload=None, method="POST"):
             if path == "/awb/save":
-                oid = payload["data"][0]["order_id"]
-                seen.append(oid)
-                if oid != "777":
+                seen.append(payload)
+                if not isinstance(payload.get("data"), list):
                     raise emag_sync.EmagError("eMAG error on /awb/save: ERROR: Order id doesn't exist.")
             return FakeClient.call(client, path, payload, method)
         client.call = call
         self.assertTrue(self.labels(client).create(777, 1, 1, 0, do_print=False)["ok"])
-        self.assertEqual(seen, ["'777'", "777"])
+        self.assertEqual(len(seen), 7)                                  # 3 + 3 refused, then the list
+        self.assertIsInstance(seen[0]["data"], dict)                     # one AWB under data first
+        self.assertEqual(seen[0]["data"]["order_id"], "777")
+        self.assertNotIn("data", seen[3])                                # then without a wrapper
+        self.assertEqual(seen[3]["order_id"], "777")
+        self.assertEqual(seen[6]["data"][0]["order_id"], "777")          # then the list
+
+    def test_apostrophes_are_the_third_try(self):
+        client = FakeClient(cod_order())
+        seen = []
+
+        def call(path, payload=None, method="POST"):
+            if path == "/awb/save":
+                oid = emag_awb.awb_in(payload)["order_id"]
+                seen.append(oid)
+                if oid != "'777'":
+                    raise emag_sync.EmagError("eMAG error on /awb/save: ERROR: Order id doesn't exist.")
+            return FakeClient.call(client, path, payload, method)
+        client.call = call
+        self.assertTrue(self.labels(client).create(777, 1, 1, 0, do_print=False)["ok"])
+        self.assertEqual(seen, ["777", 777, "'777'"])
 
     def test_retry_gives_up_after_every_format_and_lists_them(self):
         client = RefusingClient(cod_order(), wants=bytes)     # refuses every format
         with self.assertRaises(emag_sync.EmagError) as cm:
             self.labels(client).create(777, 1, 1, 0, do_print=False)
-        self.assertEqual(len(self.saves(client)), 3)
+        self.assertEqual(len(self.saves(client)), 9)
         msg = str(cm.exception)
-        for what in ("text between apostrophes", "as text", "as a number"):
+        for what in ("text between apostrophes", "id as text", "as a number", "one AWB under data",
+                     "no data wrapper", "a list under data", "Last eMAG calls"):
             self.assertIn(what, msg)
 
     def test_other_refusals_are_not_retried(self):
@@ -421,7 +441,7 @@ class RequestGuardTests(unittest.TestCase):
         for secret in ("Ion Popescu", "0722000000", "Str. Lunga 1", "0700000000"):
             self.assertNotIn(secret, text)
         req = last["request"]["data"][0]
-        self.assertEqual(req["order_id"], "'777'")              # ids and types stay visible
+        self.assertEqual(req["order_id"], "777")              # ids and types stay visible
         self.assertEqual(req["receiver"]["name"], "<str, 11 chars>")
         self.assertEqual((last["path"], last["ok"], last["country"]), ("/awb/save", False, "ro"))
         for i in range(30):

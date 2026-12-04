@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.16.3 (2026-12-05)
+
+- AWB creation: every order id format was refused, so the problem is how the request is wrapped, not the id. eMAG documents the AWB fields as the request itself (one AWB), while Atelier sent them as a list. Atelier now sends one AWB, and while eMAG answers that the order id does not exist it tries the other forms (without a wrapper, as a list; id as text, number or between apostrophes), each once. A refused request creates nothing. The log says which form worked.
+
 ## 1.16.2 (2026-12-05)
 
 - AWB creation: the order id is now sent between apostrophes ('584844540'), as eMAG support asked; the plain id was still refused with Order id does not exist. If eMAG refuses that too, Atelier tries the plain text id and then the number, each once (a refused request creates nothing), and the error lists every answer.

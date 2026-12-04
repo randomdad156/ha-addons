@@ -104,12 +104,36 @@ def quoted_id(v):
 
 
 def id_variants(order_id):
-    """order_id formats to try, in order: between apostrophes, plain text, number."""
+    """order_id formats to try, in order: plain text, number, between apostrophes."""
     plain = emag_id(order_id).strip("'")
-    out = [quoted_id(plain), plain]
+    out = [plain]
     if plain.isdigit():
         out.append(int(plain))
+    out.append(quoted_id(plain))
     return out
+
+
+# How the AWB is wrapped in the request. eMAG's reference lists the AWB fields as the request
+# parameters (one AWB), while its other "save" actions take a list under "data". With the list,
+# every order id format was refused with "Order id doesn't exist" (2026-12-05), which is also what
+# eMAG answers when it finds no order_id where it looks. So the one-AWB forms are tried first.
+ENVELOPES = [
+    ("one AWB under data", lambda p: {"data": p}),
+    ("one AWB, no data wrapper", lambda p: dict(p)),
+    ("a list under data", lambda p: {"data": [p]}),
+]
+
+
+def awb_in(request):
+    """The AWB inside a request, whatever the envelope."""
+    d = request.get("data", request) if isinstance(request, dict) else request
+    return d[0] if isinstance(d, list) else d
+
+
+def save_attempts(payload):
+    """(envelope name, request) pairs to try, in order: each envelope with each order id format."""
+    return [(name, wrap(dict(payload, order_id=oid))) for name, wrap in ENVELOPES
+            for oid in id_variants(payload["order_id"])]
 
 
 def describe_id(v):
@@ -264,7 +288,7 @@ def preview(order, shipping, country="ro"):
 def build_payload(order, shipping, weight, parcels, cod, currency="RON"):
     details = order.get("details") or {}
     payload = {
-        "order_id": quoted_id(order["id"]),     # '584844540', see quoted_id()
+        "order_id": emag_id(order["id"]),     # as text; _save also tries the other formats
         "sender": sender(shipping),
         "receiver": receiver(order),
         "is_oversize": 0,
@@ -423,28 +447,28 @@ class Labels:
         return out
 
     def _save(self, client, payload, country, order_id):
-        """/awb/save. If eMAG refuses the order id itself, try the other id formats (see
-        id_variants), each once: a refused request creates nothing, so this cannot book a second
-        courier. The log says which format eMAG accepted."""
-        first = payload["order_id"]
-        variants = [first] + [v for v in id_variants(first) if v != first]
-        tried = []
-        for n, oid in enumerate(variants):
-            attempt = dict(payload, order_id=oid)
+        """/awb/save. While eMAG answers that the order id does not exist, try the next request form
+        (see save_attempts: envelope x order id format), each once. A refused request creates
+        nothing, so this cannot book a second courier. The log says which form eMAG accepted."""
+        attempts = save_attempts(payload)
+        refused = []
+        for n, (envelope, request) in enumerate(attempts):
+            oid = awb_in(request)["order_id"]
             try:
-                res = client.call("/awb/save", {"data": [attempt]})
+                res = client.call("/awb/save", request)
             except EmagError as e:
-                tried.append("as %s (%r): %s" % (describe_id(oid), oid, e))
-                if not id_refused(e) or n == len(variants) - 1:
-                    if len(tried) == 1:
-                        raise
-                    raise EmagError("eMAG refused the order id in every format: " + "; ".join(tried))
-                log("eMAG refused order id %r (%s); trying %r" % (oid, e, variants[n + 1]))
+                if not id_refused(e):
+                    raise
+                refused.append("%s, id as %s" % (envelope, describe_id(oid)))
+                if n == len(attempts) - 1:
+                    raise EmagError("%s - eMAG refused every request form Atelier knows (%s). Send Settings > "
+                                    "eMAG sync > Last eMAG calls to eMAG support." % (e, "; ".join(refused)))
+                log("eMAG refused the AWB as %s with order id %r (%s); trying the next form" % (envelope, oid, e))
                 continue
-            if n:
-                log("NOTE: eMAG accepted the AWB for %s order %s only with order_id as %s (%r) - tell the "
-                    "developer" % (LABEL.get(country, country), order_id, describe_id(oid), oid))
-            log("AWB request accepted, shape: %s" % json.dumps(shape(attempt), sort_keys=True))
+            log("AWB accepted for %s order %s as %s, order id as %s%s; shape: %s" % (
+                LABEL.get(country, country), order_id, envelope, describe_id(oid),
+                " (after %d refused forms - tell the developer)" % n if n else "",
+                json.dumps(shape(request), sort_keys=True)))
             return res
 
     def reprint(self, order_id, country="ro", force=False):
