@@ -26,6 +26,37 @@ Routes (any ingress prefix):
 import json, os, sys, time, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# The add-on base image starts this program through s6, which can leave it with an empty
+# environment: no SUPERVISOR_TOKEN (Home Assistant API: notifications, time zone) and no TZ.
+# s6 keeps the container's variables as files; take the missing ones from there.
+CONTAINER_ENV_DIRS = ("/run/s6/container_environment", "/var/run/s6/container_environment")
+NEEDED_ENV = ("SUPERVISOR_TOKEN", "TZ")
+
+
+def load_container_env(env=os.environ, dirs=CONTAINER_ENV_DIRS, names=NEEDED_ENV):
+    """Fill env with the names it lacks from s6's container environment. Returns where each came from."""
+    found = {}
+    for name in names:
+        if env.get(name):
+            found[name] = "environment"
+            continue
+        for d in dirs:
+            try:
+                with open(os.path.join(d, name), encoding="utf-8") as f:
+                    value = f.read().strip()
+            except OSError:
+                continue
+            if value:
+                env[name] = value
+                found[name] = d
+                break
+    return found
+
+
+_ENV_FOUND = load_container_env()
+if "TZ" in _ENV_FOUND and hasattr(time, "tzset"):
+    time.tzset()
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emag_sync  # noqa: E402
 import label_printer  # noqa: E402
@@ -313,6 +344,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
+    print("[env] %s" % ", ".join("%s: %s" % (n, _ENV_FOUND.get(n, "missing")) for n in NEEDED_ENV), flush=True)
     _zone = hours.find_zone()
     print("[hours] time zone %s, local time %s" % (_zone or "unknown (container clock)",
                                                    time.strftime("%a %H:%M", hours.local())), flush=True)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.4 (2026-12-05)
+
+- Atelier could not reach Home Assistant at all: the app started without its access token (and without the time zone), so phone notifications were silently not sent and working hours ran 2 hours late. Both are now read from where Home Assistant keeps them for the app; the log shows where they came from.
+
 ## 1.17.3 (2026-12-05)
 
 - Working hours time zone, second try: 1.17.2 still could not use Home Assistant time zone inside the app. Atelier now also reads the zone file directly and, for Romania, Bulgaria and Hungary, falls back to built-in summer/winter time rules, and the log says which one it used.
