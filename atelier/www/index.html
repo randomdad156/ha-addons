@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.17.2';
+const APP_VERSION='1.17.3';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.17.3',date:'2026-12-05',notes:'Working hours time zone, second try: 1.17.2 still could not use Home Assistant time zone inside the app. Atelier now also reads the zone file directly and, for Romania, Bulgaria and Hungary, falls back to built-in summer/winter time rules, and the log says which one it used.'},
   {v:'1.17.2',date:'2026-12-05',notes:'Working hours now follow Home Assistant time zone. The app clock was on UTC (2 hours behind Romania), so working hours opened and closed 2 hours late: on Saturday at 12:11 they still looked closed and the automatic labels kept waiting. Settings > Working hours now also shows the time Atelier uses.'},
   {v:'1.17.1',date:'2026-12-05',notes:'The version history is no longer listed at the bottom of Settings: press the version number next to Atelier (top left) to see it.'},
   {v:'1.17.0',date:'2026-12-05',notes:'Automatic labels: turn on Settings > Shipping labels > Make labels automatically for new eMAG orders, and each new order gets its AWB made and printed without a click. Only inside working hours (with your computer on, if you chose that); an order arriving outside them waits until they start. An order is left to you, with a notification saying why, whenever anything is uncertain: details missing for the courier, a product without its weights, a label already made, an order no longer New / In progress. Cash on delivery only if you also tick Also for cash on delivery. One attempt per order. AWB creation now uses only the request form eMAG accepted (one AWB under data, order id as text); the other forms tried in 1.16.x are gone.'},

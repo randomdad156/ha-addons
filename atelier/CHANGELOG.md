@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.3 (2026-12-05)
+
+- Working hours time zone, second try: 1.17.2 still could not use Home Assistant time zone inside the app. Atelier now also reads the zone file directly and, for Romania, Bulgaria and Hungary, falls back to built-in summer/winter time rules, and the log says which one it used.
+
 ## 1.17.2 (2026-12-05)
 
 - Working hours now follow Home Assistant time zone. The app clock was on UTC (2 hours behind Romania), so working hours opened and closed 2 hours late: on Saturday at 12:11 they still looked closed and the automatic labels kept waiting. Settings > Working hours now also shows the time Atelier uses.

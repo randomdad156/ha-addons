@@ -46,32 +46,71 @@ def log(msg):
 ZONE = None
 
 
-def use_zone(name):
+# Daylight-saving rules (POSIX TZ) for the eMAG countries' zones, for when the time zone
+# database cannot be used in the container: time.localtime follows them without any files.
+POSIX_RULES = {
+    "Europe/Bucharest": "EET-2EEST,M3.5.0/3,M10.5.0/4",
+    "Europe/Sofia": "EET-2EEST,M3.5.0/3,M10.5.0/4",
+    "Europe/Budapest": "CET-1CEST,M3.5.0,M10.5.0/3",
+}
+ZONE_DIRS = ("/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo")
+
+
+def use_zone(name, env=os.environ):
+    """Make local() use this zone. Tries the zoneinfo database, the zone file itself, then the
+    built-in rules (POSIX_RULES). Returns True when the zone is in use."""
     global ZONE
-    if not name or ZoneInfo is None:
+    if not name:
         return False
-    try:
-        ZONE = ZoneInfo(str(name))
+    name = str(name)
+    problems = []
+    if ZoneInfo is not None:
+        try:
+            ZONE = ZoneInfo(name)
+            return True
+        except Exception as e:
+            problems.append("zoneinfo: %r" % e)
+        for base in ZONE_DIRS:
+            path = os.path.join(base, *name.split("/"))
+            if os.path.isfile(path):
+                try:
+                    with open(path, "rb") as f:
+                        ZONE = ZoneInfo.from_file(f, key=name)
+                    return True
+                except Exception as e:
+                    problems.append("%s: %r" % (path, e))
+    else:
+        problems.append("no zoneinfo module")
+    rule = POSIX_RULES.get(name)
+    if rule and hasattr(time, "tzset"):
+        env["TZ"] = rule
+        time.tzset()
+        ZONE = None
+        log("time zone %s from built-in rules (%s)" % (name, "; ".join(problems)))
         return True
-    except Exception:
-        return False
+    log("time zone %s not usable: %s" % (name, "; ".join(problems) or "unknown"))
+    return False
 
 
 def find_zone(urlopen=urllib.request.urlopen, env=os.environ):
     """Use Home Assistant's time zone (its config, else TZ). Returns the zone name or None."""
     token = env.get("SUPERVISOR_TOKEN")
-    if token:
+    if not token:
+        log("no Supervisor token: cannot ask Home Assistant for its time zone")
+    else:
         try:
             req = urllib.request.Request("http://supervisor/core/api/config",
                                          headers={"Authorization": "Bearer " + token})
             with urlopen(req, timeout=10) as r:
                 tz = json.loads(r.read()).get("time_zone")
-            if use_zone(tz):
+            if not tz:
+                log("Home Assistant did not say its time zone")
+            elif use_zone(tz, env):
                 return tz
         except Exception as e:
             log("could not read Home Assistant's time zone: %r" % e)
     tz = env.get("TZ")
-    if use_zone(tz):
+    if tz and use_zone(tz, env):
         return tz
     return None
 

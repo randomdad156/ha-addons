@@ -255,6 +255,29 @@ class TimeZoneTests(unittest.TestCase):
         self.assertEqual(tz, "Europe/Bucharest")
         self.assertEqual(seen, [("http://supervisor/core/api/config", "Bearer t")])
 
+    @unittest.skipUnless(hasattr(time, "tzset"), "time.tzset is Unix only")
+    def test_built_in_rules_when_the_database_is_missing(self):
+        env = {}
+        old = (hours.ZoneInfo, os.environ.get("TZ"))
+        hours.ZoneInfo = None
+        hours.log = lambda m: None
+        try:
+            self.assertTrue(hours.use_zone("Europe/Bucharest", env))
+            self.assertEqual(env["TZ"], "EET-2EEST,M3.5.0/3,M10.5.0/4")
+        finally:
+            hours.ZoneInfo = old[0]
+
+    def test_unknown_zone_without_database_is_reported(self):
+        msgs = []
+        old = hours.ZoneInfo
+        hours.ZoneInfo = None
+        hours.log = msgs.append
+        try:
+            self.assertFalse(hours.use_zone("Asia/Tokyo", {}))
+        finally:
+            hours.ZoneInfo = old
+        self.assertIn("not usable", msgs[0])
+
     def test_zone_falls_back_to_tz(self):
         def down(req, timeout):
             raise OSError("no supervisor")
