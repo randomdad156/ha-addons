@@ -31,7 +31,10 @@ COUNTRIES = ("ro", "bg", "hu")
 # platform currency (eMAG BG switched from BGN to EUR on 1 Jan 2026)
 CURRENCY = {"ro": "RON", "bg": "EUR", "hu": "HUF"}
 LABEL = {"ro": "eMAG", "bg": "eMAG BG", "hu": "eMAG HU"}
-BNR_URL = "https://www.bnr.ro/nbrfxrates.xml"
+# BNR moved the daily XML to curs.bnr.ro (by Dec 2026 the www address redirects to the home page)
+BNR_URLS = ("https://curs.bnr.ro/nbrfxrates.xml", "https://www.bnr.ro/nbrfxrates.xml")
+NO_RATE_NOTE = " (no exchange rate: set the RON price by hand)"
+FX_FIX_MAX = 20         # orders saved without a rate, fixed per check
 FX_MAX_AGE_S = 12 * 3600
 
 ORDER_STATUS = {0: "Canceled", 1: "New", 2: "In progress", 3: "Prepared", 4: "Finalized", 5: "Returned"}
@@ -276,13 +279,19 @@ class Rates:
         return rates
 
     def _refresh(self):
-        try:
-            with self._urlopen(urllib.request.Request(BNR_URL), timeout=15) as resp:
-                rates = self.parse(resp.read().decode("utf-8", "replace"))
-        except Exception as e:
-            log("exchange rates not refreshed: %s" % e)
-            return
+        rates, problems = {}, []
+        for url in BNR_URLS:
+            try:
+                with self._urlopen(urllib.request.Request(url), timeout=15) as resp:
+                    rates = self.parse(resp.read().decode("utf-8", "replace"))
+            except Exception as e:
+                problems.append("%s: %s" % (url, e))
+                continue
+            if rates:
+                break
+            problems.append("%s: no rates in the answer" % url)
         if not rates:
+            log("exchange rates not refreshed: %s" % "; ".join(problems))
             return
         self.cache = {"fetched": self.clock(), "rates": rates}
         try:
@@ -505,6 +514,7 @@ class Sync:
                 self._sync_rmas(now, first)
                 if not first:
                     self._backfill_phones()
+                    self._fill_missing_rates()
             except EmagError as e:
                 self._fail(str(e))
                 return False
@@ -658,6 +668,47 @@ class Sync:
                 self.store.mutate(lambda d, oid=oid, phone=phone: self._fill_phone(d, oid, phone))
         del done[:-500]
 
+    def _fill_missing_rates(self):
+        """Orders imported while no exchange rate was known (price left at 0 RON): once a rate is
+        known, price them from the eMAG order at today's BNR rate. An order whose price you already
+        set by hand is left alone."""
+        if self.currency == "RON" or not self.rates:
+            return
+        d = self.store.read() or {}
+        todo = [(x.get("emag") or {}).get("id") for x in d.get("orders") or []
+                if (x.get("emag") or {}).get("id") and self._mine(x.get("emag") or {})
+                and NO_RATE_NOTE in (x.get("notes") or "")
+                and not any(float(it.get("itemSellPrice") or 0) for it in x.get("items") or [])][:FX_FIX_MAX]
+        if not todo:
+            return
+        for oid in todo:
+            o = self._read_order(oid)
+            if not o:
+                continue
+            currency = self.currency
+            for line in o.get("products") or []:
+                if line.get("currency"):
+                    currency = str(line["currency"]).upper()
+                    break
+            rate = self.rates.rate(currency)
+            if not rate:
+                return                      # still no rate: try again next check
+            prices = {line_key(line): gross_price(line) for line in o.get("products") or []}
+            self.store.mutate(lambda d, oid=oid, rate=rate, prices=prices: self._apply_rate(d, oid, rate, prices))
+
+    def _apply_rate(self, d, oid, rate, prices):
+        for x in d.get("orders") or []:
+            em = x.get("emag") or {}
+            if str(em.get("id")) != str(oid) or not self._mine(em) or NO_RATE_NOTE not in (x.get("notes") or ""):
+                continue
+            for it in x.get("items") or []:
+                if it.get("emagKey") in prices:
+                    it["itemSellPrice"] = round(prices[it["emagKey"]] * rate, 2)
+            x["notes"] = x["notes"].replace(NO_RATE_NOTE, " (RON at BNR %.4f)" % rate)
+            log("%s order %s priced in RON at BNR %.4f" % (self.label, oid, rate))
+            return True
+        return False
+
     def _platform_for(self, d, product):
         if product:
             tier = (product.get("tiers") or {}).get("Emag")
@@ -723,7 +774,7 @@ class Sync:
         note = "%s #%s" % (self.label, oid)
         if currency != "RON":
             note += " - %.2f %s" % (original_total, currency)
-            note += (" (RON at BNR %.4f)" % rate) if rate else " (no exchange rate: set the RON price by hand)"
+            note += (" (RON at BNR %.4f)" % rate) if rate else NO_RATE_NOTE
         pay = PAYMENT.get(o.get("payment_mode_id"))
         if pay:
             note += " - " + pay

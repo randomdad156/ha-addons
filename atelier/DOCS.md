@@ -28,7 +28,8 @@ It works with eMAG Romania, Bulgaria and Hungary. They are separate eMAG platfor
 each is checked on its own and notifications say which one an order is from
 ("New eMAG HU order"). Prices of BG orders (EUR) and HU orders (HUF) are recorded in RON
 at the National Bank of Romania exchange rate of the day; the order note keeps the
-original amount. If no rate can be fetched, the price is left at 0 and the note says so.
+original amount. If no rate can be fetched, the price is left at 0 and the note says so;
+once a rate is available Atelier fills it in by itself (unless you set the price by hand).
 
 ### Setup
 

@@ -583,6 +583,27 @@ class CountryTests(unittest.TestCase):
         self.assertEqual(o["items"][0]["itemSellPrice"], 0)
         self.assertIn("no exchange rate", o["notes"])
 
+    def test_orders_saved_without_a_rate_are_priced_once_a_rate_is_known(self):
+        self.rates.rates = {}
+        line = {"id": 1, "ext_part_number": "SV-01", "status": 1, "quantity": 1, "sale_price": 4.83,
+                "vat": "0.20", "currency": "EUR", "name": "x"}
+        self.clients["bg"].orders = [emag_order(900, products=[dict(line)]),
+                                     emag_order(901, products=[dict(line)])]
+        self.cycle()
+        orders = {o["emag"]["id"]: o for o in self.store.data["orders"]}
+        self.assertEqual(orders[900]["items"][0]["itemSellPrice"], 0)
+        orders[901]["items"][0]["itemSellPrice"] = 30          # set by hand: left alone
+        self.cycle()                                              # still no rate: nothing changes
+        self.assertEqual(orders[900]["items"][0]["itemSellPrice"], 0)
+        self.rates.rates = {"EUR": 5.3489}
+        self.cycle()
+        self.assertEqual(orders[900]["items"][0]["itemSellPrice"], 31.02)  # 5.80 EUR x 5.3489
+        self.assertIn("(RON at BNR 5.3489)", orders[900]["notes"])
+        self.assertNotIn("no exchange rate", orders[900]["notes"])
+        self.assertEqual(orders[901]["items"][0]["itemSellPrice"], 30)
+        self.assertIn("no exchange rate", orders[901]["notes"])
+        self.assertEqual(self.store.data["orders"][0]["emag"]["country"], "bg")
+
     def test_old_links_without_country_belong_to_ro(self):
         self.store.data["orders"].append({"id": "a", "status": "Pending", "items": [],
                                           "emag": {"id": 800, "status": 1}})
@@ -770,6 +791,32 @@ class RatesTests(unittest.TestCase):
                 raise urllib.error.URLError("offline")
             return Resp()
         return urlopen
+
+    def test_new_bnr_address_first_and_old_one_as_fallback(self):
+        test = self
+        asked = []
+
+        class Resp:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return self.body
+
+        def urlopen(req, timeout=None):
+            asked.append(req.full_url)
+            if "curs.bnr.ro" in req.full_url:
+                return Resp(b"<html>maintenance</html>")       # no rates: try the next address
+            return Resp(test.XML.encode())
+        r = emag_sync.Rates(os.path.join(self.tmp, "fx.json"), urlopen=urlopen, clock=lambda: self.clock[0])
+        self.assertEqual(r.rate("EUR"), 5.0912)
+        self.assertEqual(asked, ["https://curs.bnr.ro/nbrfxrates.xml", "https://www.bnr.ro/nbrfxrates.xml"])
 
     def test_parse_fetch_cache_and_offline(self):
         path = os.path.join(self.tmp, "fx.json")

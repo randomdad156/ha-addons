@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.5 (2026-12-05)
+
+- eMAG BG / HU prices in RON again: the National Bank of Romania moved its exchange rate file to curs.bnr.ro, so Atelier found no rate and saved those orders at 0 RON. Atelier now uses the new address, and orders saved at 0 because of this are priced automatically at the BNR rate (an order whose price you set by hand is left alone).
+
 ## 1.17.4 (2026-12-05)
 
 - Atelier could not reach Home Assistant at all: the app started without its access token (and without the time zone), so phone notifications were silently not sent and working hours ran 2 hours late. Both are now read from where Home Assistant keeps them for the app; the log shows where they came from.
