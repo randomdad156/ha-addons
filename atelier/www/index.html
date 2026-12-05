@@ -211,10 +211,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.17.1';
+const APP_VERSION='1.17.2';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.17.2',date:'2026-12-05',notes:'Working hours now follow Home Assistant time zone. The app clock was on UTC (2 hours behind Romania), so working hours opened and closed 2 hours late: on Saturday at 12:11 they still looked closed and the automatic labels kept waiting. Settings > Working hours now also shows the time Atelier uses.'},
   {v:'1.17.1',date:'2026-12-05',notes:'The version history is no longer listed at the bottom of Settings: press the version number next to Atelier (top left) to see it.'},
   {v:'1.17.0',date:'2026-12-05',notes:'Automatic labels: turn on Settings > Shipping labels > Make labels automatically for new eMAG orders, and each new order gets its AWB made and printed without a click. Only inside working hours (with your computer on, if you chose that); an order arriving outside them waits until they start. An order is left to you, with a notification saying why, whenever anything is uncertain: details missing for the courier, a product without its weights, a label already made, an order no longer New / In progress. Cash on delivery only if you also tick Also for cash on delivery. One attempt per order. AWB creation now uses only the request form eMAG accepted (one AWB under data, order id as text); the other forms tried in 1.16.x are gone.'},
   {v:'1.16.3',date:'2026-12-05',notes:'AWB creation: every order id format was refused, so the problem is how the request is wrapped, not the id. eMAG documents the AWB fields as the request itself (one AWB), while Atelier sent them as a list. Atelier now sends one AWB, and while eMAG answers that the order id does not exist it tries the other forms (without a wrapper, as a list; id as text, number or between apostrophes), each once. A refused request creates nothing. The log says which form worked.'},
@@ -614,7 +615,7 @@ function bindWorkHours(){
     save();toast('Working hours saved');setTimeout(loadWorkHoursNow,2500);};
   loadWorkHoursNow();}
 async function loadWorkHoursNow(){const el=document.getElementById('whNow');if(!el)return;
-  try{const j=await haPost('hours/status');el.textContent=(j.describe==='always'?'off':(j.open?'open now':'closed now'))+(j.computer===true?' · computer on':j.computer===false?' · computer off':'')+(j.held?' · '+j.held+' notification(s) waiting':'')+(j.waiting?' · '+j.waiting+' label(s) waiting':'');}catch(e){el.textContent='';}}
+  try{const j=await haPost('hours/status');el.textContent=(j.describe==='always'?'off':(j.open?'open now':'closed now')+(j.now?' ('+j.now+')':''))+(j.computer===true?' · computer on':j.computer===false?' · computer off':'')+(j.held?' · '+j.held+' notification(s) waiting':'')+(j.waiting?' · '+j.waiting+' label(s) waiting':'');}catch(e){el.textContent='';}}
 async function loadVacationPanel(){
   const el=document.getElementById('vacationPanel');if(!el)return;
   let st;try{const r=await fetch('emag/status',{cache:'no-store'});st=await r.json();}catch(e){el.textContent='Could not reach the Atelier service.';return;}

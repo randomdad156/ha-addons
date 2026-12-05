@@ -214,5 +214,54 @@ class VacationTests(unittest.TestCase):
         self.assertEqual(res["results"][0]["zeroed"], 3)
 
 
+class TimeZoneTests(unittest.TestCase):
+    """Working hours follow Home Assistant's time zone, not the container clock (UTC)."""
+
+    def tearDown(self):
+        hours.ZONE = None
+
+    def test_saturday_noon_in_bucharest_is_open(self):
+        # Sat 5 Dec 2026 10:11 UTC = 12:11 in Bucharest; weekend hours 11:00 - 00:00
+        ts = 1796465460  # 2026-12-05 10:11:00 UTC
+        cfg = hours.config({"settings": {"workHours": {
+            "enabled": True, "weekdays": {"from": "10:00", "to": "00:00"},
+            "weekend": {"open": True, "from": "11:00", "to": "00:00"}}}})
+        self.assertTrue(hours.use_zone("UTC"))
+        self.assertFalse(hours.is_open(cfg, ts))            # what the container saw
+        self.assertTrue(hours.use_zone("Europe/Bucharest"))
+        self.assertEqual(time.strftime("%a %H:%M", hours.local(ts)), "Sat 12:11")
+        self.assertTrue(hours.is_open(cfg, ts))
+
+    def test_zone_comes_from_home_assistant(self):
+        class Resp:
+            def __init__(self, body):
+                self.body = body
+
+            def read(self):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        seen = []
+
+        def urlopen(req, timeout):
+            seen.append((req.full_url, req.get_header("Authorization")))
+            return Resp(b'{"time_zone": "Europe/Bucharest", "unit_system": {}}')
+        tz = hours.find_zone(urlopen, {"SUPERVISOR_TOKEN": "t", "TZ": "UTC"})
+        self.assertEqual(tz, "Europe/Bucharest")
+        self.assertEqual(seen, [("http://supervisor/core/api/config", "Bearer t")])
+
+    def test_zone_falls_back_to_tz(self):
+        def down(req, timeout):
+            raise OSError("no supervisor")
+        hours.log = lambda m: None
+        self.assertEqual(hours.find_zone(down, {"SUPERVISOR_TOKEN": "t", "TZ": "Europe/Sofia"}), "Europe/Sofia")
+        self.assertIsNone(hours.find_zone(down, {}))
+
+
 if __name__ == "__main__":
     unittest.main()

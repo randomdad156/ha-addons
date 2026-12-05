@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.2 (2026-12-05)
+
+- Working hours now follow Home Assistant time zone. The app clock was on UTC (2 hours behind Romania), so working hours opened and closed 2 hours late: on Saturday at 12:11 they still looked closed and the automatic labels kept waiting. Settings > Working hours now also shows the time Atelier uses.
+
 ## 1.17.1 (2026-12-05)
 
 - The version history is no longer listed at the bottom of Settings: press the version number next to Atelier (top left) to see it.

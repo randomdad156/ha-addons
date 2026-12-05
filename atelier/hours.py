@@ -19,6 +19,13 @@ import json
 import os
 import threading
 import time
+import urllib.request
+from datetime import datetime
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:         # very old Python: fall back to the container clock
+    ZoneInfo = None
 
 DEFAULT = {"enabled": False,
            "weekdays": {"from": "09:00", "to": "18:00"},
@@ -31,6 +38,50 @@ MAX_HELD = 50
 
 def log(msg):
     print("[hours] " + msg, flush=True)
+
+
+# Home Assistant's time zone. The add-on container's own clock can be on UTC (seen 2026-12-05:
+# Saturday 12:11 in Bucharest was 10:11 there, so 11:00 working hours looked closed), so the
+# zone is asked from Home Assistant at start (find_zone) and every time check goes through local().
+ZONE = None
+
+
+def use_zone(name):
+    global ZONE
+    if not name or ZoneInfo is None:
+        return False
+    try:
+        ZONE = ZoneInfo(str(name))
+        return True
+    except Exception:
+        return False
+
+
+def find_zone(urlopen=urllib.request.urlopen, env=os.environ):
+    """Use Home Assistant's time zone (its config, else TZ). Returns the zone name or None."""
+    token = env.get("SUPERVISOR_TOKEN")
+    if token:
+        try:
+            req = urllib.request.Request("http://supervisor/core/api/config",
+                                         headers={"Authorization": "Bearer " + token})
+            with urlopen(req, timeout=10) as r:
+                tz = json.loads(r.read()).get("time_zone")
+            if use_zone(tz):
+                return tz
+        except Exception as e:
+            log("could not read Home Assistant's time zone: %r" % e)
+    tz = env.get("TZ")
+    if use_zone(tz):
+        return tz
+    return None
+
+
+def local(ts=None):
+    """time.struct_time in Home Assistant's time zone (the container clock if it is unknown)."""
+    ts = time.time() if ts is None else ts
+    if ZONE is not None:
+        return datetime.fromtimestamp(ts, ZONE).timetuple()
+    return time.localtime(ts)
 
 
 def config(data):
@@ -74,7 +125,7 @@ def is_open(cfg, now=None):
     A window whose end is before its start runs past midnight (e.g. 20:00 - 02:00)."""
     if not cfg.get("enabled"):
         return True
-    t = now if isinstance(now, time.struct_time) else time.localtime(now if now is not None else time.time())
+    t = now if isinstance(now, time.struct_time) else local(now)
     m = t.tm_hour * 60 + t.tm_min
     today = _window(cfg, t.tm_wday)
     if today:

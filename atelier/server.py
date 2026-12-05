@@ -199,6 +199,7 @@ def need_sync_all():
 def hours_status():
     cfg = GATE.cfg() if GATE else hours.config({})
     return {"ok": True, "open": GATE.open(cfg) if GATE else True, "describe": hours.describe(cfg),
+            "now": time.strftime("%a %H:%M", hours.local()),
             "held": len(NOTIFIER.held) if NOTIFIER else 0,
             "computer": None if PRESENCE is None else PRESENCE.online(),
             "waiting": len(QUEUE.items) if QUEUE else 0}
@@ -312,6 +313,9 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
+    _zone = hours.find_zone()
+    print("[hours] time zone %s, local time %s" % (_zone or "unknown (container clock)",
+                                                   time.strftime("%a %H:%M", hours.local())), flush=True)
     _opts = emag_sync.load_options(os.path.join(DATA_DIR, "options.json"))
     PRINTER_DEVICE = (str(_opts.get("printer_device") or "").strip() or PRINTER_DEVICE)
     PRINTER_KEY = str(_opts.get("printer_key") or "").strip() or PRINTER_KEY
