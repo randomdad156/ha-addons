@@ -31,6 +31,11 @@ at the National Bank of Romania exchange rate of the day; the order note keeps t
 original amount. If no rate can be fetched, the price is left at 0 and the note says so;
 once a rate is available Atelier fills it in by itself (unless you set the price by hand).
 
+**Connection light.** Under *Home Assistant* (bottom left) an *eMAG* light shows whether
+Atelier can reach eMAG: green when the last check worked, red when it failed or no check
+ran for more than three check intervals. Hover it to see the reason; click it to open
+Settings. It refreshes every minute.
+
 ### Setup
 
 1. **API user.** In the eMAG Marketplace seller portal, make sure your user has API rights.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18.0 (2026-12-06)
+
+- eMAG connection light under Home Assistant (bottom left): green while Atelier can reach eMAG, red when the last check failed or no check ran for a while (hover it to see why, click it to open Settings). Checked every minute.
+
 ## 1.17.5 (2026-12-05)
 
 - eMAG BG / HU prices in RON again: the National Bank of Romania moved its exchange rate file to curs.bnr.ro, so Atelier found no rate and saved those orders at 0 RON. Atelier now uses the new address, and orders saved at 0 because of this are priced automatically at the BNR rate (an order whose price you set by hand is left alone).

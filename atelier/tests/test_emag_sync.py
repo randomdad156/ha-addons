@@ -127,6 +127,15 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(sync.run_once(), sync.state.get("last_error"))
         self.clock[0] += 300
 
+    def test_status_connection_light(self):
+        sync = self.make()
+        self.assertEqual(sync.status()["connection"]["state"], "starting")
+        self.run_cycle(sync)
+        self.assertEqual(sync.status()["connection"]["state"], "ok")
+        self.client.fail = "eMAG is down"
+        self.assertFalse(sync.run_once())
+        self.assertEqual(sync.status()["connection"], {"state": "error", "detail": "eMAG: eMAG is down"})
+
     def test_first_run_records_baseline_without_importing(self):
         self.client.orders = [emag_order(100), emag_order(101, status=4)]
         s = self.make()
@@ -616,6 +625,8 @@ class CountryTests(unittest.TestCase):
         st = self.multi.status(self.store.data)
         self.assertEqual([c["country"] for c in st["countries"]], ["ro", "bg", "hu"])
         self.assertEqual(st["last_error"], "eMAG HU: eMAG refused the call (HTTP 403)")
+        self.assertEqual(st["connection"]["state"], "error")
+        self.assertIn("HTTP 403", st["connection"]["detail"])
         self.assertIn("eMAG HU sync problem", self.notes.titles())
         self.assertIs(self.multi.get("BG"), self.syncs["bg"])
         with self.assertRaises(emag_sync.EmagError):
@@ -628,6 +639,32 @@ class CountryTests(unittest.TestCase):
         self.assertEqual(emag_sync.countries_from({"emag_countries": "ro, bg"}), ["ro", "bg"])
         self.assertTrue(emag_sync.state_file("/d", "ro").endswith("emag-state.json"))
         self.assertTrue(emag_sync.state_file("/d", "hu").endswith("emag-state-hu.json"))
+
+
+class ConnectionLightTests(unittest.TestCase):
+    """The eMAG light in the sidebar: green / red / connecting."""
+
+    def part(self, **kw):
+        p = {"label": "eMAG RO", "last_run": NOW - 60, "last_ok": NOW - 60, "last_error": None}
+        p.update(kw)
+        return p
+
+    def test_ok(self):
+        self.assertEqual(emag_sync.connection([self.part(), self.part(label="eMAG BG")], NOW, 5)["state"], "ok")
+
+    def test_error_names_the_country(self):
+        c = emag_sync.connection([self.part(), self.part(label="eMAG BG", last_error="timed out")], NOW, 5)
+        self.assertEqual(c, {"state": "error", "detail": "eMAG BG: timed out"})
+
+    def test_no_check_for_a_long_time_is_an_error(self):
+        c = emag_sync.connection([self.part(last_run=NOW - 21 * 60, last_ok=NOW - 21 * 60)], NOW, 5)
+        self.assertEqual(c["state"], "error")
+        self.assertIn("no check for 21 min", c["detail"])
+        self.assertEqual(emag_sync.connection([self.part(last_run=NOW - 19 * 60)], NOW, 5)["state"], "ok")
+
+    def test_starting_and_off(self):
+        self.assertEqual(emag_sync.connection([self.part(last_ok=None)], NOW, 5)["state"], "starting")
+        self.assertEqual(emag_sync.connection([], NOW, 5)["state"], "off")
 
 
 class ProductCheckTests(unittest.TestCase):

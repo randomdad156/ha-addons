@@ -32,6 +32,8 @@ a{color:var(--accent)}
 .storage .dotmini{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .storage .dotmini.on{background:var(--ok)}
 .storage .dotmini.save{background:var(--warn)}
+.storage .dotmini.err{background:var(--danger)}
+.storage .svc{cursor:pointer}
 .storage button{width:100%;margin-top:4px;background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:7px;border-radius:6px;font-size:11.5px}
 .storage button:hover{border-color:var(--accent)}
 /* Main */
@@ -171,6 +173,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
     </nav>
     <div class="storage">
       <div class="stat"><span class="dotmini" id="storDot"></span><span id="storLabel">In-memory</span></div>
+      <div class="stat svc" id="svcEmag" style="display:none" onclick="setView('settings')"><span class="dotmini"></span><span class="svcLbl">eMAG</span></div>
       <button id="btnConnect">Connect data file</button>
       <button id="btnExport">Export backup</button>
       <button id="btnImport">Import backup</button>
@@ -211,10 +214,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.17.5';
+const APP_VERSION='1.18.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.18.0',date:'2026-12-06',notes:'eMAG connection light under Home Assistant (bottom left): green while Atelier can reach eMAG, red when the last check failed or no check ran for a while (hover it to see why, click it to open Settings). Checked every minute.'},
   {v:'1.17.5',date:'2026-12-05',notes:'eMAG BG / HU prices in RON again: the National Bank of Romania moved its exchange rate file to curs.bnr.ro, so Atelier found no rate and saved those orders at 0 RON. Atelier now uses the new address, and orders saved at 0 because of this are priced automatically at the BNR rate (an order whose price you set by hand is left alone).'},
   {v:'1.17.4',date:'2026-12-05',notes:'Atelier could not reach Home Assistant at all: the app started without its access token (and without the time zone), so phone notifications were silently not sent and working hours ran 2 hours late. Both are now read from where Home Assistant keeps them for the app; the log shows where they came from.'},
   {v:'1.17.3',date:'2026-12-05',notes:'Working hours time zone, second try: 1.17.2 still could not use Home Assistant time zone inside the app. Atelier now also reads the zone file directly and, for Romania, Bulgaria and Hungary, falls back to built-in summer/winter time rules, and the log says which one it used.'},
@@ -296,6 +300,21 @@ async function downloadBackup(key){const snap=await backupGet(key);if(!snap)retu
 function setStorageUI(){
   const dot=document.getElementById('storDot');const lbl=document.getElementById('storLabel');const btn=document.getElementById('btnConnect');
   if(dot)dot.className='dotmini on';if(lbl)lbl.textContent='Home Assistant';if(btn)btn.style.display='none';
+}
+/* Connection lights under Home Assistant: one per outside service (eMAG; StartCo later).
+   conn = {state: ok|error|starting|off, detail}; red when the service cannot be reached. */
+function setServiceLight(id,name,conn){
+  const el=document.getElementById(id);if(!el)return;
+  if(!conn||conn.state==='off'){el.style.display='none';return;}
+  el.style.display='';
+  el.querySelector('.dotmini').className='dotmini'+(conn.state==='ok'?' on':conn.state==='error'?' err':'');
+  el.querySelector('.svcLbl').textContent=name+(conn.state==='error'?' - not reachable':conn.state==='starting'?' - connecting':'');
+  el.title=name+': '+(conn.detail||conn.state);
+}
+async function loadServiceLights(){
+  if(!HA_BUILD||document.hidden)return;
+  let st=null;try{const r=await fetch('emag/status',{cache:'no-store'});if(r.ok)st=await r.json();}catch(e){}
+  setServiceLight('svcEmag','eMAG',st?(st.configured?st.connection:{state:'off'}):{state:'error',detail:'Atelier service did not answer'});
 }
 function flashSaving(){const dot=document.getElementById('storDot');dot.className='dotmini save';}
 
@@ -1504,7 +1523,7 @@ window.setView=setView;window.closeModal=closeModal;
 new MutationObserver(()=>labelTables(content)).observe(content,{childList:true,subtree:true});
 const _bv=document.getElementById('brandVer');if(_bv){_bv.textContent='v'+APP_VERSION;_bv.onclick=showChangelog;}
 document.title='Atelier (HA) v'+APP_VERSION;
-(async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();if(HA_BUILD){setInterval(haPoll,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)haPoll();});}})();
+(async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();if(HA_BUILD){setInterval(haPoll,15000);loadServiceLights();setInterval(loadServiceLights,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)haPoll();});}})();
 </script>
 </body>
 </html>

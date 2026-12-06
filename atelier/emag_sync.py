@@ -123,6 +123,25 @@ def record_call(country, path, payload, ok, answer):
         del CALLS[:-CALLS_MAX]
 
 
+def connection(parts, now, poll_minutes):
+    """The eMAG light in the Atelier sidebar. parts: one status per country (label, last_run,
+    last_ok, last_error). ok = every country's last check worked; error = a check failed, or no
+    check for a long while (the sync thread is stuck); starting = first check not done yet."""
+    if not parts:
+        return {"state": "off", "detail": "eMAG sync is not set up"}
+    problems = ["%s: %s" % (p.get("label"), p["last_error"]) for p in parts if p.get("last_error")]
+    if problems:
+        return {"state": "error", "detail": " / ".join(problems)}
+    stale_after = (poll_minutes * 3 + 5) * 60
+    stale = [p for p in parts if p.get("last_run") and now - p["last_run"] > stale_after]
+    if stale:
+        return {"state": "error", "detail": " / ".join(
+            "%s: no check for %d min" % (p.get("label"), (now - p["last_run"]) // 60) for p in stale)}
+    if not all(p.get("last_ok") for p in parts):
+        return {"state": "starting", "detail": "first check with eMAG in progress"}
+    return {"state": "ok", "detail": "connected, last check %s" % fmt_ts(min(p["last_ok"] for p in parts))}
+
+
 def recent_calls():
     with _calls_lock:
         return list(reversed(CALLS))
@@ -1163,6 +1182,9 @@ class Sync:
             "vacation": bool(st.get("vacation")),
             "vacation_since": (st.get("vacation") or {}).get("on"),
             "vacation_listings": len((st.get("vacation") or {}).get("saved") or {}),
+            "connection": connection([{"label": self.label, "last_run": st.get("last_run"),
+                                       "last_ok": st.get("last_ok"), "last_error": st.get("last_error")}],
+                                     self.clock(), self.poll_minutes()),
         }
 
     def poll_minutes(self):
@@ -1230,6 +1252,8 @@ class MultiSync:
             "vacation": any(p["vacation"] for p in parts),
             "vacation_since": min([p["vacation_since"] for p in parts if p.get("vacation_since")] or [None]),
             "vacation_listings": sum(p["vacation_listings"] for p in parts),
+            "connection": connection(parts, min((s.clock() for s in self.syncs.values()), default=time.time()),
+                                     parts[0]["poll_minutes"] if parts else 5),
         }
 
     def vacation(self, on):
