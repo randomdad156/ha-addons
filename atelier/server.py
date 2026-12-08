@@ -65,6 +65,7 @@ import tracking  # noqa: E402
 import hours  # noqa: E402
 import print_queue  # noqa: E402
 import auto_labels  # noqa: E402
+import startco  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -166,6 +167,8 @@ GATE = None
 NOTIFIER = None
 PRESENCE = None     # is the computer with the print relay on (relay printing only)
 AUTO = None         # automatic labels for new orders
+STARTCO = None      # startco.Client (invoices)
+INVOICES = None     # startco.Invoices
 QUEUE = None        # labels waiting for the printer / working hours
 
 
@@ -236,6 +239,21 @@ def hours_status():
             "waiting": len(QUEUE.items) if QUEUE else 0}
 
 
+def need_invoices():
+    if not INVOICES:
+        raise emag_sync.EmagError("Invoices need eMAG and the StartCo API key (Settings > Apps > Atelier > "
+                                  "Configuration).")
+    return INVOICES
+
+
+def startco_status():
+    if INVOICES:
+        return INVOICES.status()
+    if STARTCO:
+        return {"ok": True, "configured": STARTCO.configured(), "connection": STARTCO.connection()}
+    return {"ok": True, "configured": False, "connection": {"state": "off"}}
+
+
 def need_labels():
     if not LABELS:
         raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
@@ -262,6 +280,11 @@ ACTIONS = {
     "/emag/calls": lambda b: {"ok": True, "calls": emag_sync.recent_calls()},
     "/emag/vacation": lambda b: need_sync_all().vacation(bool(b.get("on"))),
     "/hours/status": lambda b: hours_status(),
+    "/startco/status": lambda b: startco_status(),
+    "/startco/series": lambda b: {"ok": True, "series": STARTCO.series() if STARTCO else []},
+    "/startco/issue": lambda b: need_invoices().issue(int(b["order_id"]), b.get("country"), None,
+                                                      bool(b.get("force"))),
+    "/startco/upload": lambda b: dict(need_invoices().upload(int(b["order_id"]), b.get("country")), ok=True),
     "/tracking/check": lambda b: (TRACKER.trigger() if TRACKER else None) or {"ok": bool(TRACKER)},
     "/emag/products": lambda b: need_sync(b.get("country")).check_products(STORE.read()),
     "/emag/import": lambda b: need_sync(b.get("country")).import_one(int(b["order_id"])),
@@ -304,6 +327,9 @@ class Handler(BaseHTTPRequestHandler):
         if p.endswith("/emag/status"):
             st = SYNC.status(STORE.read()) if SYNC else {"configured": False}
             self._send(200, json.dumps(st).encode())
+            return
+        if p.endswith("/startco/status"):
+            self._send(200, json.dumps(startco_status()).encode())
             return
         if p.endswith("/printer/status"):
             self._send(200, json.dumps(label_printer.status(PRINTER_DEVICE, PRINTER_KEY)).encode())
@@ -373,6 +399,15 @@ if __name__ == "__main__":
         for s in SYNC.syncs.values():
             s.on_new_order = AUTO.new_order
         threading.Thread(target=AUTO.loop, name="auto-labels", daemon=True).start()
+    STARTCO = startco.Client(_opts.get("startco_api_key"))
+    if STARTCO.configured():
+        threading.Thread(target=STARTCO.loop, name="startco-ping", daemon=True).start()
+        if LABELS:
+            INVOICES = startco.Invoices(STARTCO, STORE, LABELS, NOTIFIER,
+                                        today=lambda: time.strftime("%Y-%m-%d", hours.local()))
+            LABELS.invoices = INVOICES
+    print("[startco] %s" % ("API key set" + ("" if INVOICES else ", but eMAG is not set up")
+                            if STARTCO.configured() else "not set up (no API key)"), flush=True)
     TRACKER = tracking.start(STORE, NOTIFIER)
     if label_printer.is_relay(PRINTER_DEVICE):
         print("Label printer: print relay at %s (%s)" % (PRINTER_DEVICE, "reachable" if PRESENCE.online()

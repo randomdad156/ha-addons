@@ -25,3 +25,6 @@ configuration:
   printer_key:
     name: Print relay key
     description: The key shown by the Atelier print relay installer. Only needed when printing through a computer.
+  startco_api_key:
+    name: StartCo API key
+    description: From your StartCo account (developer / API section). Lets Atelier issue invoices for eMAG orders; choose the series in Atelier > Settings > Invoices.

@@ -165,6 +165,8 @@ class AutoLabels:
         printed = ("printed" if res.get("printed") else
                    "waiting to print (%s)" % res.get("reason") if res.get("queued") else
                    "not printed: %s - use Reprint" % (res.get("print_error") or "unknown problem"))
+        if (res.get("invoice") or {}).get("text"):
+            printed += "; " + res["invoice"]["text"]
         log("auto label: %s order %s -> AWB %s, %s" % (LABEL.get(country, country), oid, awb, printed))
         self._notify("Label made for #%s" % oid, "%s order #%s: AWB %s, %s kg%s, %s." % (
             LABEL.get(country, "eMAG"), oid, awb, plan["weight"],

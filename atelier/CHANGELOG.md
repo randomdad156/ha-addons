@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.0 (2026-12-08)
+
+- Invoices with StartCo: add your StartCo API key in the app Configuration, choose the series in Settings > Invoices and tick Issue the invoice when the shipping label is made. Each eMAG order then gets its invoice (in RON, EUR or HUF, lines at 0% VAT) as soon as its label is made, attached to the eMAG order. The 🧾 button in Orders shows the invoice or issues it for orders that already had a label. A StartCo light under eMAG (bottom left) turns red when StartCo cannot be reached.
+
 ## 1.18.0 (2026-12-06)
 
 - eMAG connection light under Home Assistant (bottom left): green while Atelier can reach eMAG, red when the last check failed or no check ran for a while (hover it to see why, click it to open Settings). Checked every minute.

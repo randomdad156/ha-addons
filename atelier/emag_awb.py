@@ -310,6 +310,7 @@ class Labels:
         self.printer_send = printer_send  # bytes -> None, raises on failure
         self.gate = None                  # hours.Gate: no AWB / printing outside working hours
         self.render_pdf = render_pdf      # pdf bytes -> TSPL bytes
+        self.invoices = None              # startco.Invoices: the invoice is issued with the label
 
     def client(self, country="ro"):
         return self.syncs.get(country).client
@@ -398,6 +399,10 @@ class Labels:
         out = {"ok": True, "awb": awb, "printed": False}
         if do_print:
             out.update(self._print(awb, country, force))
+        if self.invoices is not None:
+            inv = self.invoices.for_label(order_id, country, order)
+            if inv:
+                out["invoice"] = inv
         return out
 
     def _save(self, client, payload, country, order_id):

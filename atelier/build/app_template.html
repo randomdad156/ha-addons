@@ -174,6 +174,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
     <div class="storage">
       <div class="stat"><span class="dotmini" id="storDot"></span><span id="storLabel">In-memory</span></div>
       <div class="stat svc" id="svcEmag" style="display:none" onclick="setView('settings')"><span class="dotmini"></span><span class="svcLbl">eMAG</span></div>
+      <div class="stat svc" id="svcStartco" style="display:none" onclick="setView('settings')"><span class="dotmini"></span><span class="svcLbl">StartCo</span></div>
       <button id="btnConnect">Connect data file</button>
       <button id="btnExport">Export backup</button>
       <button id="btnImport">Import backup</button>
@@ -205,10 +206,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.18.0';
+const APP_VERSION='1.19.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.19.0',date:'2026-12-08',notes:'Invoices with StartCo: add your StartCo API key in the app Configuration, choose the series in Settings > Invoices and tick Issue the invoice when the shipping label is made. Each eMAG order then gets its invoice (in RON, EUR or HUF, lines at 0% VAT) as soon as its label is made, attached to the eMAG order. The 🧾 button in Orders shows the invoice or issues it for orders that already had a label. A StartCo light under eMAG (bottom left) turns red when StartCo cannot be reached.'},
   {v:'1.18.0',date:'2026-12-06',notes:'eMAG connection light under Home Assistant (bottom left): green while Atelier can reach eMAG, red when the last check failed or no check ran for a while (hover it to see why, click it to open Settings). Checked every minute.'},
   {v:'1.17.5',date:'2026-12-05',notes:'eMAG BG / HU prices in RON again: the National Bank of Romania moved its exchange rate file to curs.bnr.ro, so Atelier found no rate and saved those orders at 0 RON. Atelier now uses the new address, and orders saved at 0 because of this are priced automatically at the BNR rate (an order whose price you set by hand is left alone).'},
   {v:'1.17.4',date:'2026-12-05',notes:'Atelier could not reach Home Assistant at all: the app started without its access token (and without the time zone), so phone notifications were silently not sent and working hours ran 2 hours late. Both are now read from where Home Assistant keeps them for the app; the log shows where they came from.'},
@@ -308,7 +310,12 @@ async function loadServiceLights(){
   if(!HA_BUILD||document.hidden)return;
   let st=null;try{const r=await fetch('emag/status',{cache:'no-store'});if(r.ok)st=await r.json();}catch(e){}
   setServiceLight('svcEmag','eMAG',st?(st.configured?st.connection:{state:'off'}):{state:'error',detail:'Atelier service did not answer'});
+  let sc=null;try{const r=await fetch('startco/status',{cache:'no-store'});if(r.ok)sc=await r.json();}catch(e){}
+  const was=STARTCO_ON;STARTCO_ON=!!(sc&&sc.configured);
+  setServiceLight('svcStartco','StartCo',sc?(sc.configured?sc.connection:{state:'off'}):{state:'off'});
+  if(was!==STARTCO_ON&&currentView==='orders')render();
 }
+let STARTCO_ON=false;
 function flashSaving(){const dot=document.getElementById('storDot');dot.className='dotmini save';}
 
 /* ---- Home Assistant: revision-checked saves, three-way merge, live refresh ---- */
@@ -448,11 +455,62 @@ async function awbDialog(id){
       const j=await haPost('emag/awb/create',{order_id:em.id,country:emCountry(em),parcels:+val('awbParcels')||1,weight:+val('awbWeight')||0.5,cod:isCod?(+val('awbCod')||0):0,print:true,force:awbForce});
       if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;awbForce=true;btn.textContent='Make it anyway (outside working hours)';btn.disabled=false;return;}
       if(!j.ok){out.textContent=j.error||'eMAG refused the AWB.';btn.disabled=false;return;}
-      const cur0=state.orders.find(x=>x.id===id);if(cur0&&cur0.emag){cur0.emag.awb=j.awb;save();}
-      out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':j.queued?'Label waiting: '+escapeHtml(j.reason||'')+'. It prints by itself as soon as it can.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).');
+      const cur0=state.orders.find(x=>x.id===id);if(cur0&&cur0.emag){cur0.emag.awb=j.awb;if(j.invoice&&j.invoice.invoice)cur0.emag.invoice=j.invoice.invoice;save();}
+      out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':j.queued?'Label waiting: '+escapeHtml(j.reason||'')+'. It prints by itself as soon as it can.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).')+(j.invoice?'<br>'+(j.invoice.ok?'🧾 ':'⚠️ ')+escapeHtml(j.invoice.text.charAt(0).toUpperCase()+j.invoice.text.slice(1))+'.':'');
       btn.textContent='Done';btn.onclick=()=>{closeModal();render();};btn.disabled=false;
     }catch(e){out.textContent='Could not reach the Atelier service. Check the order on eMAG before trying again.';btn.disabled=false;}
   };
+}
+async function invoiceDialog(id){
+  const o=state.orders.find(x=>x.id===id);if(!o||!o.emag)return;
+  const em=o.emag,inv=em.invoice||{};
+  const body=inv.id
+    ?`<div class="note">Invoice <b>${escapeHtml(inv.series+' '+inv.number)}</b>${inv.total!=null?' &middot; '+escapeHtml(String(inv.total)+' '+(inv.currency||'')):''}, issued ${inv.issued?escapeHtml(new Date(inv.issued*1000).toLocaleString()):''}.</div>
+       <div class="note" style="margin-top:6px">${inv.uploaded?'Attached to the eMAG order.':'Not attached to the eMAG order yet.'}</div>`
+    :inv.started
+      ?`<div class="note">⚠️ Atelier asked StartCo for this invoice on ${escapeHtml(new Date(inv.started*1000).toLocaleString())} and got no answer, so it may exist already. <b>Check StartCo first</b>; issue it again only if it is not there.</div>`
+      :`<div class="note">Issue the StartCo invoice for ${emLabel(em)} order #${em.id} (series from Settings &gt; Invoices) and attach it to the eMAG order.</div>`;
+  openModal(`<h3>Invoice &middot; ${emLabel(em)} #${em.id}</h3>${body}
+    <div class="note" id="invOut" style="margin-top:10px"></div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Close</button>
+      ${inv.id&&inv.shareUrl?`<a class="btn ghost" href="${escapeHtml(inv.shareUrl)}" target="_blank" rel="noopener">Open invoice</a>`:''}
+      ${inv.id&&!inv.uploaded?'<button class="btn" id="invUpload">Attach to eMAG</button>':''}
+      ${!inv.id?`<button class="btn" id="invIssue">${inv.started?'Issue it again':'Issue invoice'}</button>`:''}</div>`);
+  const out=document.getElementById('invOut');
+  const after=j=>{const cur=state.orders.find(x=>x.id===id);if(cur&&cur.emag&&j.invoice){cur.emag.invoice=Object.assign({},j.invoice,j.uploaded?{uploaded:Math.floor(Date.now()/1000)}:{});save();}};
+  const up=document.getElementById('invUpload');
+  if(up)up.onclick=async()=>{up.disabled=true;out.textContent='Attaching…';
+    try{const j=await haPost('startco/upload',{order_id:em.id,country:emCountry(em)});
+      if(!j.ok){out.textContent=j.error||'Not attached.';up.disabled=false;return;}
+      const cur=state.orders.find(x=>x.id===id);if(cur&&cur.emag&&cur.emag.invoice){cur.emag.invoice.uploaded=Math.floor(Date.now()/1000);save();}
+      out.textContent='Attached to the eMAG order.';up.remove();render();}catch(e){out.textContent='Could not reach the Atelier service.';up.disabled=false;}};
+  const is=document.getElementById('invIssue');
+  if(is)is.onclick=async()=>{is.disabled=true;out.textContent='Issuing the invoice on StartCo…';
+    try{const j=await haPost('startco/issue',{order_id:em.id,country:emCountry(em),force:!!inv.started});
+      if(!j.ok){out.textContent=j.error||'StartCo refused the invoice.';is.disabled=false;return;}
+      after(j);
+      out.innerHTML='Invoice <b>'+escapeHtml(j.invoice.series+' '+j.invoice.number)+'</b> issued. '+(j.uploaded?'Attached to the eMAG order.':j.upload_error?'Not attached to eMAG: '+escapeHtml(j.upload_error):'');
+      is.textContent='Done';is.onclick=()=>{closeModal();render();};is.disabled=false;
+    }catch(e){out.textContent='Could not reach the Atelier service. Check StartCo before trying again.';is.disabled=false;}};
+}
+async function loadInvoicePanel(){
+  const el=document.getElementById('invoicePanel');if(!el)return;
+  let st;try{st=await (await fetch('startco/status',{cache:'no-store'})).json();}catch(e){el.innerHTML='<div class="note">Could not reach the Atelier service.</div>';return;}
+  if(!st.configured){el.innerHTML='<div class="note">Add your StartCo API key in Home Assistant: Settings &gt; Apps &gt; Atelier &gt; Configuration (<b>StartCo API key</b>), then restart the app.</div>';return;}
+  const cfg=state.settings.invoicing=state.settings.invoicing||{};
+  const sj=await haPost('startco/series').catch(()=>({ok:false}));
+  const series=(sj&&sj.series)||[];
+  const c=st.connection||{};
+  el.innerHTML=`<div class="note" style="margin-bottom:10px">StartCo: <b>${c.state==='ok'?'connected':c.state==='error'?'not reachable':'connecting'}</b> <span class="hint">${escapeHtml(c.detail||'')}</span></div>
+    <div class="grid2"><label class="fld">Invoice series<select id="invSeries"><option value="">Choose…</option>${series.map(x=>`<option value="${escapeHtml(x.series)}" ${cfg.series===x.series?'selected':''}>${escapeHtml(x.series)}</option>`).join('')}${cfg.series&&!series.some(x=>x.series===cfg.series)?`<option value="${escapeHtml(cfg.series)}" selected>${escapeHtml(cfg.series)}</option>`:''}</select></label></div>
+    <label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="invAuto" ${cfg.auto?'checked':''}> <b>Issue the invoice when the shipping label is made</b> (by hand or automatically)</label>
+    <label class="note" style="display:flex;gap:8px;align-items:center;margin:6px 0 0 26px"><input type="checkbox" id="invUp" ${cfg.upload!==false?'checked':''}> Attach it to the eMAG order</label>
+    <div class="hint" style="margin-top:8px">One invoice per order, in the order's eMAG currency (RON, EUR for Bulgaria, HUF for Hungary), lines at 0% VAT: products, shipping and vouchers as the buyer paid them. The buyer is the person or company on the eMAG order. Orders that already have a label get theirs from the 🧾 button in Orders.</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="invSave">Save invoice settings</button></div>`;
+  document.getElementById('invSave').onclick=()=>{const c2=state.settings.invoicing=state.settings.invoicing||{};
+    c2.series=val('invSeries');c2.auto=document.getElementById('invAuto').checked;c2.upload=document.getElementById('invUp').checked;
+    if(c2.auto&&!c2.series){toast('Choose the invoice series first');return;}
+    save();toast('Invoice settings saved');};
 }
 async function loadShippingPanel(){
   const el=document.getElementById('shippingPanel');if(!el)return;
@@ -1019,7 +1077,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}</td>
       <td class="wrap">${contactCell(o)}</td>
-      <td class="acts">${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
+      <td class="acts">${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD&&STARTCO_ON&&o.emag&&(o.emag.awb||o.emag.invoice)?`<button class="iconbtn" data-inv="${o.id}" title="${o.emag.invoice&&o.emag.invoice.id?'Invoice '+escapeHtml(o.emag.invoice.series+' '+o.emag.invoice.number):'Issue the invoice'}" style="${o.emag.invoice&&o.emag.invoice.id?'':'opacity:.45'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
   document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();const el=document.getElementById('oq');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(_){}}};
@@ -1029,6 +1087,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   content.querySelectorAll('th[data-s]').forEach(th=>th.onclick=()=>{const s=th.dataset.s;if(f.sort===s)f.dir*=-1;else{f.sort=s;f.dir=1;}renderOrders();});
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>orderModal(b.dataset.edit));
   content.querySelectorAll('[data-awb]').forEach(b=>b.onclick=()=>awbDialog(b.dataset.awb));
+  content.querySelectorAll('[data-inv]').forEach(b=>b.onclick=()=>invoiceDialog(b.dataset.inv));
   content.querySelectorAll('[data-trk]').forEach(b=>b.onclick=()=>trackDialog(b.dataset.trk));
   content.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>confirmDel('order',b.dataset.del));
   content.querySelectorAll('select[data-status]').forEach(sel=>sel.onchange=()=>{const o=state.orders.find(x=>x.id===sel.dataset.status);if(o){o.status=sel.value;sel.className='statussel b-'+sel.value.replace(' ','');save();toast('Status → '+sel.value);}});
@@ -1424,6 +1483,10 @@ function renderSettings(){
     <div id="shippingPanel" class="note">Loading…</div>
   </div>
   <div class="panel">
+    <h2>Invoices <span class="hint">StartCo</span></h2>
+    <div id="invoicePanel" class="note">Loading…</div>
+  </div>
+  <div class="panel">
     <h2>Label printer <span class="hint">USB &middot; 4&times;6 thermal</span></h2>
     <div id="printerPanel" class="note">Loading…</div>
   </div>
@@ -1464,7 +1527,7 @@ function renderSettings(){
   document.getElementById('d_import').onclick=()=>document.getElementById('fileInput').click();
   document.getElementById('d_reset').onclick=()=>openConfirm('Erase ALL data and start from an empty app (no products, platforms, inventory, orders or expenses)? This cannot be undone — export a backup first.',()=>{state=migrate(deepClone(SEED));save();toast('Reset to empty');render();});
   document.getElementById('b_now').onclick=async()=>{const ok=await makeBackup();toast(ok?'Backup saved':'Backup not available here');loadBackupList();};
-  loadBackupList();if(HA_BUILD){loadEmagPanel();loadShippingPanel();loadPrinterPanel();bindWorkHours();loadVacationPanel();}
+  loadBackupList();if(HA_BUILD){loadEmagPanel();loadShippingPanel();loadInvoicePanel();loadPrinterPanel();bindWorkHours();loadVacationPanel();}
 }
 function geniusModal(i){
   const b=(i!=null)?state.geniusBands[i]:{min:0,max:0,commission:0,tva:21,totalTax:0};

@@ -176,6 +176,28 @@ knows, on an order that is already Delivered, Returned or Cancelled, shows as **
 no courier history** (not an error) and is not checked again. Many AWBs added at once
 are checked in batches of 25 about half a minute apart, newest numbers first.
 
+## Invoices (StartCo)
+
+1. In StartCo, create an API key. In Home Assistant: Settings > Apps > Atelier >
+   Configuration, paste it into **StartCo API key** and restart the app.
+2. In Atelier: Settings > Invoices, choose the **invoice series**, tick **Issue the invoice
+   when the shipping label is made** (and **Attach it to the eMAG order**), then Save.
+
+From then on, every eMAG order whose label is made (by hand or automatically) gets one
+StartCo invoice: in the order's eMAG currency (RON, EUR for Bulgaria, HUF for Hungary), lines
+at 0% VAT (products, shipping and vouchers as the buyer paid them, so the total equals the
+cash-on-delivery amount), with the person or company from the eMAG order as buyer. The PDF
+is then attached to the eMAG order. The result is in the label message and in the phone
+notification when something goes wrong; the label is made either way.
+
+The 🧾 button in Orders opens an order's invoice, attaches it to eMAG if that failed, or
+issues it for an order that got its label before invoicing was switched on. Atelier never
+issues two invoices for an order: if StartCo did not answer, it asks you to check StartCo
+before issuing again.
+
+The **StartCo** light under eMAG (bottom left) is red when StartCo cannot be reached or
+refuses the API key.
+
 ## Label printer
 
 Plug a 4x6 USB thermal label printer (tested model: Y813BT) into the Home Assistant box
