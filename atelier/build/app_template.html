@@ -168,6 +168,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
       <button data-view="products"><span class="ico">📦</span><span class="lbl">Products</span></button>
       <button data-view="inventory"><span class="ico">🕯️</span><span class="lbl">Inventory</span></button>
       <button data-view="expenses"><span class="ico">💸</span><span class="lbl">Expenses</span></button>
+      <button data-view="taxes"><span class="ico">🏛️</span><span class="lbl">Taxes</span></button>
       <button data-view="platforms"><span class="ico">🛒</span><span class="lbl">Platforms</span></button>
       <button data-view="settings"><span class="ico">⚙️</span><span class="lbl">Settings</span></button>
     </nav>
@@ -206,10 +207,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.19.0';
+const APP_VERSION='1.20.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.20.0',date:'2026-12-09',notes:'New Taxes page for the yearly Declaratia unica (D212). It works out the PFA in sistem real (income from your orders, deductible expenses, losses carried forward, CAS, CASS and the 10% tax) and rental income (properties with ownership shares, rental contracts, 20% flat expenses, 10% tax, CASS on rent and other income). Pick the year at the top right. Print buttons make a sheet laid out like the ANAF form for you and one for the co-owner, with only their share of the rent. Expenses get a Deductible for tax tick (on by default), and Settings has the PFA details printed on the sheet.'},
   {v:'1.19.0',date:'2026-12-08',notes:'Invoices with StartCo: add your StartCo API key in the app Configuration, choose the series in Settings > Invoices and tick Issue the invoice when the shipping label is made. Each eMAG order then gets its invoice (in RON, EUR or HUF, lines at 0% VAT) as soon as its label is made, attached to the eMAG order. The 🧾 button in Orders shows the invoice or issues it for orders that already had a label. A StartCo light under eMAG (bottom left) turns red when StartCo cannot be reached.'},
   {v:'1.18.0',date:'2026-12-06',notes:'eMAG connection light under Home Assistant (bottom left): green while Atelier can reach eMAG, red when the last check failed or no check ran for a while (hover it to see why, click it to open Settings). Checked every minute.'},
   {v:'1.17.5',date:'2026-12-05',notes:'eMAG BG / HU prices in RON again: the National Bank of Romania moved its exchange rate file to curs.bnr.ro, so Atelier found no rate and saved those orders at 0 RON. Atelier now uses the new address, and orders saved at 0 because of this are priced automatically at the BNR rate (an order whose price you set by hand is left alone).'},
@@ -719,6 +721,7 @@ function migrate(d){
   d.settings=Object.assign({currency:'RON',profitPerHour:4,pfaTaxRate:10,lowStockThreshold:5,shippingThreshold:125,shippingMaxKg:10,incomeCountsStatuses:['Delivered','Shipped'],year:2026},d.settings||{});
   d.platforms=d.platforms||[];d.geniusBands=d.geniusBands||[];d.products=d.products||[];
   d.orders=d.orders||[];d.inventory=d.inventory||[];d.expenses=d.expenses||[];
+  d.tax=(d.tax&&typeof d.tax==='object')?d.tax:{};d.tax.years=d.tax.years||{};d.tax.properties=d.tax.properties||[];d.tax.contracts=d.tax.contracts||[];d.tax.pfa=d.tax.pfa||{};
   d.platforms.forEach(p=>{if(p.pfa===undefined)p.pfa=/emag|trendyol|trendiol|olx/i.test(p.name);});
   if(d._shipUnit!=='kg'){d.shippingBands=[{min:0,max:3,fee:10.55,tva:0,totalFee:10.55},{min:3,max:4,fee:11.31,tva:0,totalFee:11.31},{min:4,max:5,fee:12.07,tva:0,totalFee:12.07},{min:5,max:6,fee:12.83,tva:0,totalFee:12.83},{min:6,max:7,fee:13.59,tva:0,totalFee:13.59},{min:7,max:8,fee:14.35,tva:0,totalFee:14.35},{min:8,max:9,fee:15.11,tva:0,totalFee:15.11},{min:9,max:12,fee:17.38,tva:0,totalFee:17.38},{min:12,max:15,fee:19.66,tva:0,totalFee:19.66},{min:15,max:20,fee:23.46,tva:0,totalFee:23.46},{min:20,max:25,fee:27.78,tva:0,totalFee:27.78},{min:25,max:30,fee:31.65,tva:0,totalFee:31.65},{min:30,max:31,fee:35.92,tva:0,totalFee:35.92}];d._shipUnit='kg';}
   if(d.shippingReducedBands===undefined)d.shippingReducedBands=[{min:0,max:39.99,fee:3,tva:0,totalFee:3},{min:40,max:49.99,fee:4,tva:0,totalFee:4},{min:50,max:74.99,fee:5,tva:0,totalFee:5},{min:75,max:124.99,fee:8,tva:0,totalFee:8}];
@@ -941,6 +944,56 @@ function ytd(){
   return {income,expenses,profit:income-expenses};
 }
 
+
+/* ==== D212 calc (pure functions; tests/test_d212.py runs them in node) ==== */
+// Minimum gross wage in force on 1 January of the income year (the value D212 uses all year).
+const D212_MIN_WAGE={2023:3000,2024:3300,2025:4050,2026:4050};
+function d212MinWage(y){if(D212_MIN_WAGE[y])return D212_MIN_WAGE[y];const ks=Object.keys(D212_MIN_WAGE).map(Number).filter(k=>k<y).sort((a,b)=>b-a);return ks.length?D212_MIN_WAGE[ks[0]]:4050;}
+function d212CassCap(y){return y<=2025?60:72;}  // CASS base cap, in minimum wages
+function d212Lei(x){return Math.round(+x||0);}   // the D212 is filled in whole lei
+// Monthly rent falls due on the start day of each month (start + k months); count those in `year`, not after `end`.
+function d212RentPeriods(start,end,year){
+  if(!start)return 0;const s=new Date(start+'T00:00:00Z');if(isNaN(s.getTime()))return 0;
+  const e=end?new Date(end+'T00:00:00Z'):null;let n=0;
+  for(let k=0;k<1200;k++){
+    const y0=s.getUTCFullYear(),m0=s.getUTCMonth()+k;
+    const dim=new Date(Date.UTC(y0,m0+1,0)).getUTCDate();
+    const d=new Date(Date.UTC(y0,m0,Math.min(s.getUTCDate(),dim)));
+    if(d.getUTCFullYear()>year)break;if(e&&!isNaN(e.getTime())&&d>e)break;if(d.getUTCFullYear()===year)n++;
+  }
+  return n;
+}
+// PFA in sistem real: p = {year, minWage, gross, expenses, lossCarried, salaryCovers}
+function d212Pfa(p){
+  const W=+p.minWage||d212MinWage(p.year),gross=d212Lei(p.gross),exp=d212Lei(p.expenses),carried=Math.max(0,d212Lei(p.lossCarried));
+  const net=gross-exp,profit=Math.max(0,net),loss=Math.max(0,-net);
+  const lossUsed=Math.min(carried,Math.floor(profit*0.7));        // carried losses offset at most 70% of the profit
+  const netRecalc=profit-lossUsed;
+  const casBase=profit>=24*W?24*W:(profit>=12*W?12*W:0);           // CAS 25%, due from 12 minimum wages
+  const cas=d212Lei(casBase*0.25);
+  let cassBase=0;                                                  // CASS 10% of the profit (losses ignored)
+  if(profit>0){cassBase=Math.min(profit,d212CassCap(p.year)*W);if(!p.salaryCovers&&cassBase<6*W)cassBase=6*W;}
+  const cass=d212Lei(cassBase*0.10);
+  const taxable=Math.max(0,netRecalc-cas-cass),tax=d212Lei(taxable*0.10);
+  return {gross,expenses:exp,net:profit,loss,lossCarried:carried,lossUsed,lossLeft:carried-lossUsed+loss,netRecalc,casBase,cas,cassBase,cass,taxable,tax};
+}
+// Rental income: 20% flat expenses, 10% tax on the rest.
+function d212Rent(gross){const g=d212Lei(gross),flat=d212Lei(g*0.20),net=g-flat;return {gross:g,flat,net,tax:d212Lei(net*0.10)};}
+// CASS on rent + other non-salary income (art. 155 c-h): fixed base of 6/12/24 minimum wages; a salary does not exempt it.
+function d212Cass22(total,W){const b=total>=24*W?24*W:(total>=12*W?12*W:(total>=6*W?6*W:0));return {base:b,cass:d212Lei(b*0.10)};}
+// One person's declaration: o = {year, minWage, pfa: null|{gross,expenses,lossCarried,salaryCovers}, rents: [gross lei...], otherIncome}
+function d212Person(o){
+  const W=+o.minWage||d212MinWage(o.year);
+  const pfa=o.pfa?d212Pfa(Object.assign({},o.pfa,{year:o.year,minWage:W})):null;
+  const rents=(o.rents||[]).map(d212Rent);
+  const rentNet=rents.reduce((a,r)=>a+r.net,0),other=Math.max(0,d212Lei(o.otherIncome));
+  const c22=d212Cass22(rentNet+other,W);
+  const incomeTax=(pfa?pfa.tax:0)+rents.reduce((a,r)=>a+r.tax,0);
+  const cas=pfa?pfa.cas:0,cass=(pfa?pfa.cass:0)+c22.cass;
+  return {minWage:W,pfa,rents,rentNet,otherIncome:other,otherTotal:rentNet+other,cass22Base:c22.base,cass22:c22.cass,incomeTax,cas,cass,total:incomeTax+cas+cass,bonus:d212Lei(incomeTax*0.03)};
+}
+/* ==== end D212 calc ==== */
+
 /* ============ Rendering ============ */
 const content=document.getElementById('content');
 let currentView='dashboard';
@@ -950,6 +1003,7 @@ const VIEWS={
   products:['Products & Pricing','Define products and compute sale prices per platform'],
   inventory:['Inventory','LED candles and consumables stock'],
   expenses:['Expenses','Every business expense'],
+  taxes:['Taxes · D212','Declarația unică figures for the PFA and rental income'],
   platforms:['Platforms','Selling channels, cuts and fees'],
   settings:['Settings','Rates, tax, Genius bands and data']
 };
@@ -964,7 +1018,7 @@ function syncYearSelector(){
   const sel=document.getElementById('yearSel');if(!sel)return;
   const years=availableYears();
   if(viewYear!=='all'&&years.indexOf(viewYear)===-1)viewYear=currentYear();
-  const yearViews={dashboard:1,orders:1,expenses:1};
+  const yearViews={dashboard:1,orders:1,expenses:1,taxes:1};
   sel.style.display=yearViews[currentView]?'':'none';
   sel.innerHTML=years.map(y=>`<option value="${y}" ${viewYear===y?'selected':''}>${y}${y===currentYear()?' · current':' · archived'}</option>`).join('')+`<option value="all" ${viewYear==='all'?'selected':''}>All years</option>`;
   sel.onchange=()=>{viewYear=(sel.value==='all'?'all':+sel.value);render();};
@@ -972,7 +1026,7 @@ function syncYearSelector(){
 function render(){
   document.getElementById('topActions').innerHTML='';
   syncYearSelector();
-  ({dashboard:renderDashboard,orders:renderOrders,products:renderProducts,inventory:renderInventory,expenses:renderExpenses,platforms:renderPlatforms,settings:renderSettings}[currentView])();
+  ({dashboard:renderDashboard,orders:renderOrders,products:renderProducts,inventory:renderInventory,expenses:renderExpenses,taxes:renderTaxes,platforms:renderPlatforms,settings:renderSettings}[currentView])();
 }
 function topBtn(label,fn){const b=document.createElement('button');b.className='btn';b.textContent=label;b.onclick=fn;document.getElementById('topActions').appendChild(b);}
 
@@ -1366,7 +1420,7 @@ function renderExpenses(){document.getElementById('topActions').innerHTML='';
   <div class="cards">${Object.entries(byCat).map(([c,v])=>`<div class="kpi"><div class="label">${escapeHtml(c||'Uncategorized')}</div><div class="val" style="font-size:20px">${money(v)}</div></div>`).join('')||''}
     <div class="kpi"><div class="label">Total expenses</div><div class="val" style="font-size:20px">${money(total)}</div></div></div>
   <div class="panel" style="padding:0"><div class="tablewrap"><table><thead><tr><th>Date</th><th>Item</th><th>Category</th><th class="num">Cost</th><th>Notes</th><th></th></tr></thead><tbody>
-  ${rows.length?rows.map(e=>`<tr><td>${e.date||''}</td><td>${escapeHtml(e.item)}</td><td>${escapeHtml(e.category||'')}</td><td class="num">${money(e.cost)}</td><td style="white-space:normal;max-width:280px;color:var(--muted)">${escapeHtml(e.notes||'')}</td>
+  ${rows.length?rows.map(e=>`<tr><td>${e.date||''}</td><td>${escapeHtml(e.item)}</td><td>${escapeHtml(e.category||'')}${e.nonDeductible?' <span class="badge b-Cancelled" title="Not counted on the Taxes page">not deductible</span>':''}</td><td class="num">${money(e.cost)}</td><td style="white-space:normal;max-width:280px;color:var(--muted)">${escapeHtml(e.notes||'')}</td>
     <td style="text-align:right"><button class="iconbtn" data-edit="${e._i=state.expenses.indexOf(e)}">✎</button> <button class="iconbtn" data-del="${state.expenses.indexOf(e)}">🗑</button></td></tr>`).join(''):'<tr><td colspan="6" class="empty">No expenses</td></tr>'}
   </tbody></table></div></div>`;
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>expenseModal(+b.dataset.edit));
@@ -1381,9 +1435,10 @@ function expenseModal(i){
       <label class="fld">Item<input id="e_item" value="${escapeHtml(e.item)}"></label>
       <label class="fld">Cost (${cur()})<input type="number" step="0.01" id="e_cost" value="${e.cost}"></label>
       <label class="fld" style="grid-column:1/3">Notes<textarea id="e_notes" rows="2">${escapeHtml(e.notes||'')}</textarea></label>
+      <label class="pill" style="grid-column:1/3;justify-self:start"><input type="checkbox" id="e_ded" ${e.nonDeductible?'':'checked'}> Deductible for tax (counted on the Taxes page)</label>
     </div>
     <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="e_save">Save</button></div>`);
-  document.getElementById('e_save').onclick=()=>{const obj={date:val('e_date'),item:val('e_item'),category:val('e_cat'),cost:+val('e_cost')||0,notes:val('e_notes')};if(i!=null)Object.assign(state.expenses[i],obj);else state.expenses.push(obj);closeModal();save();renderExpenses();toast('Saved');};
+  document.getElementById('e_save').onclick=()=>{const obj={date:val('e_date'),item:val('e_item'),category:val('e_cat'),cost:+val('e_cost')||0,notes:val('e_notes')};const _nd=!document.getElementById('e_ded').checked;if(_nd)obj.nonDeductible=true;if(i!=null){Object.assign(state.expenses[i],obj);if(!_nd)delete state.expenses[i].nonDeductible;}else state.expenses.push(obj);closeModal();save();renderExpenses();toast('Saved');};
 }
 
 /* ---- Platforms ---- */
@@ -1406,6 +1461,211 @@ function platformModal(i){
 }
 
 /* ---- Settings ---- */
+
+/* ---- Taxes (D212) ---- */
+function taxY(y){return Object.assign({minWage:d212MinWage(y),salaryCovers:true,gross:'',expenses:'',lossCarried:'',eurAvg:'',otherMe:'',otherCo:''},state.tax.years[String(y)]||{});}
+function taxYSet(y,patch){const k=String(y);state.tax.years[k]=Object.assign({},state.tax.years[k]||{},patch);save();}
+function taxAtelierGross(y){return state.orders.filter(o=>yearOf(o.orderDate)===y&&countsAsIncome(o)).reduce((a,o)=>a+orderTotal(o),0);}
+function taxAtelierExpenses(y){return state.expenses.filter(e=>yearOf(e.date)===y&&!e.nonDeductible).reduce((a,e)=>a+(+e.cost||0),0);}
+function taxProp(id){return state.tax.properties.find(p=>p.id===id);}
+function taxCoName(){return (state.tax.coOwner||'').trim()||'Co-owner';}
+function taxHasCo(){return state.tax.properties.some(p=>(+p.myShare)<100)||state.tax.contracts.some(c=>c.myShare!==''&&c.myShare!=null&&(+c.myShare)<100);}
+function taxMyShare(c){if(c.myShare!==''&&c.myShare!=null)return Math.min(100,Math.max(0,+c.myShare));const p=taxProp(c.propertyId);return p?Math.min(100,Math.max(0,+p.myShare)):100;}
+// Gross rent of one contract for year y (lei), with how it was worked out.
+function taxContractGross(c,y,ty){
+  const ov=(c.overrides||{})[String(y)];
+  if(ov!==undefined&&ov!==''&&ov!=null)return {gross:d212Lei(ov),months:null,how:'set by hand',missing:false};
+  const months=d212RentPeriods(c.start,c.end,y),rent=+c.rent||0;
+  if(c.currency==='EUR'){const r=+ty.eurAvg||0;return {gross:d212Lei(months*rent*r),months,how:months+' × '+fmt(rent)+' EUR × '+(r?r:'?'),missing:!r&&months>0};}
+  return {gross:d212Lei(months*rent),months,how:months+' × '+fmt(rent)+' lei',missing:false};
+}
+// Everything needed for both declarations of year y.
+function taxModel(y){
+  const ty=taxY(y),W=+ty.minWage||d212MinWage(y);
+  const atG=taxAtelierGross(y),atE=taxAtelierExpenses(y);
+  const gross=ty.gross!==''?+ty.gross:atG,expenses=ty.expenses!==''?+ty.expenses:atE;
+  const rows=state.tax.contracts.map(c=>{const g=taxContractGross(c,y,ty);const sh=taxMyShare(c);const mine=d212Lei(g.gross*sh/100);return {c,p:taxProp(c.propertyId),g,share:sh,mine,co:g.gross-mine};}).filter(r=>r.g.gross>0||r.g.missing);
+  const me=d212Person({year:y,minWage:W,pfa:{gross,expenses,lossCarried:+ty.lossCarried||0,salaryCovers:!!ty.salaryCovers},rents:rows.filter(r=>r.mine>0).map(r=>r.mine),otherIncome:+ty.otherMe||0});
+  me.rentRows=rows.filter(r=>r.mine>0).map((r,i)=>Object.assign({},r,{calc:me.rents[i]}));
+  const co=d212Person({year:y,minWage:W,pfa:null,rents:rows.filter(r=>r.co>0).map(r=>r.co),otherIncome:+ty.otherCo||0});
+  co.rentRows=rows.filter(r=>r.co>0).map((r,i)=>Object.assign({},r,{calc:co.rents[i]}));
+  return {y,ty,W,atG,atE,gross,expenses,rows,me,co};
+}
+function taxLn(label,v,cls){return `<div class="ln${cls?' '+cls:''}"><span>${label}</span><span>${typeof v==='number'?fmt(v)+' lei':v}</span></div>`;}
+function renderTaxes(){
+  if(viewYear==='all'){content.innerHTML='<div class="panel"><div class="note">Pick a year at the top right: the Declarația unică is filed for one year of income at a time.</div></div>';return;}
+  const y=viewYear,m=taxModel(y),ty=m.ty,p=m.me.pfa,coN=escapeHtml(taxCoName()),hasCo=taxHasCo();
+  topBtn('Print my D212 sheet',()=>taxPrint(y,'me'));
+  if(hasCo)topBtn('Print '+taxCoName()+'\u2019s sheet',()=>taxPrint(y,'co'));
+  const props=state.tax.properties,cons=state.tax.contracts;
+  content.innerHTML=`
+  <div class="cards">
+    <div class="kpi"><div class="label">You pay for ${y}</div><div class="val">${fmt(m.me.total)} lei</div><div class="sub">tax ${fmt(m.me.incomeTax)} · CAS ${fmt(m.me.cas)} · CASS ${fmt(m.me.cass)}</div></div>
+    ${hasCo?`<div class="kpi"><div class="label">${coN} pays for ${y}</div><div class="val">${fmt(m.co.total)} lei</div><div class="sub">tax ${fmt(m.co.incomeTax)} · CASS ${fmt(m.co.cass)}</div></div>`:''}
+    <div class="kpi"><div class="label">Deadline</div><div class="val" style="font-size:20px">25 May ${y+1}</div><div class="sub">file at anaf.ro/declaratii/duf, then pay</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>PFA · sistem real <span class="hint">income of ${y}</span></h2>
+    <div class="grid2">
+      <label class="fld">Gross income (lei)<input type="number" step="1" id="t_gross" value="${escapeHtml(ty.gross)}" placeholder="${fmt(m.atG)}"><span class="note">Empty = Atelier's ${fmt(m.atG)} lei (orders counted as income, by order date). The D212 counts money actually received in ${y}: type the total from your invoices if it differs.</span></label>
+      <label class="fld">Deductible expenses (lei)<input type="number" step="1" id="t_exp" value="${escapeHtml(ty.expenses)}" placeholder="${fmt(m.atE)}"><span class="note">Empty = Atelier's ${fmt(m.atE)} lei (expenses of ${y} marked deductible, by date paid). Equipment above the fixed-asset limit is depreciated over years, not deducted at once.</span></label>
+      <label class="fld">Losses carried forward (lei)<input type="number" step="1" min="0" id="t_loss" value="${escapeHtml(ty.lossCarried)}" placeholder="0"><span class="note">PFA losses of the last 5 years not used yet (row 5 of earlier declarations).</span></label>
+      <label class="fld">Minimum gross wage on 1 January ${y} (lei)<input type="number" step="1" id="t_w" value="${escapeHtml(ty.minWage)}"><span class="note">The thresholds below are counted in this wage: 6 × = ${fmt(6*m.W)}, 12 × = ${fmt(12*m.W)}, 24 × = ${fmt(24*m.W)} lei.</span></label>
+    </div>
+    <label class="pill" style="display:inline-block;margin-top:12px"><input type="checkbox" id="t_sal" ${ty.salaryCovers?'checked':''}> My salary in ${y} was at least 6 minimum wages (so no CASS top-up to 6 wages on the PFA)</label>
+    <div class="breakdown">
+      ${taxLn('Venit brut (rd.1)',p.gross)}${taxLn('Cheltuieli deductibile (rd.2)',p.expenses)}
+      ${p.loss?taxLn('Pierdere fiscală anuală (rd.4) — no tax, carried forward',p.loss):taxLn('Venit net anual (rd.3)',p.net)}
+      ${p.lossCarried?taxLn('Pierdere compensată (rd.6), max 70% of the profit',p.lossUsed):''}
+      ${taxLn('CAS 25% '+(p.casBase?'on '+fmt(p.casBase)+' lei':'— not due (under 12 minimum wages)'),p.cas)}
+      ${taxLn('CASS 10% on '+fmt(p.cassBase)+' lei',p.cass)}
+      ${taxLn('Venit net impozabil (Secț. 4 rd.4)',p.taxable)}
+      ${taxLn('Impozit 10%',p.tax,'total')}
+      ${p.lossLeft?taxLn('Loss to carry into '+(y+1),p.lossLeft):''}
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Rental income <span class="hint">cedarea folosinței bunurilor · ${y}</span></h2>
+    <div class="grid2">
+      <label class="fld">Co-owner's name (for the second sheet)<input id="t_co" value="${escapeHtml(state.tax.coOwner||'')}" placeholder="e.g. the other owner"></label>
+      ${cons.some(c=>c.currency==='EUR')?`<label class="fld">BNR average EUR rate for ${y}<input type="number" step="0.0001" id="t_eur" value="${escapeHtml(ty.eurAvg)}" placeholder="e.g. 4.9746"><span class="note">Rent set in EUR is counted at BNR's yearly average rate (published in January).</span></label>`:'<div></div>'}
+    </div>
+    <h2 style="margin-top:18px">Properties</h2>
+    <div class="tablewrap"><table><thead><tr><th>Property</th><th>Address</th><th class="num">Your share</th><th class="num">${coN}</th><th></th></tr></thead><tbody>
+    ${props.length?props.map(pr=>`<tr><td>${escapeHtml(pr.name)}</td><td class="wrap">${escapeHtml(pr.address||'')}</td><td class="num">${fmt(+pr.myShare)}%</td><td class="num">${fmt(100-(+pr.myShare))}%</td><td style="text-align:right"><button class="iconbtn" data-pedit="${pr.id}">✎</button> <button class="iconbtn" data-pdel="${pr.id}">🗑</button></td></tr>`).join(''):'<tr><td colspan="5" class="empty">No property yet</td></tr>'}
+    </tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm ghost" id="t_padd">+ Add property</button></div>
+    <h2 style="margin-top:18px">Rental contracts</h2>
+    <div class="tablewrap"><table><thead><tr><th>Tenant</th><th>Property</th><th>Contract</th><th>Period</th><th class="num">Rent / month</th><th class="num">${y} gross</th><th class="num">You</th><th class="num">${coN}</th><th></th></tr></thead><tbody>
+    ${cons.length?cons.map(c=>{const g=taxContractGross(c,y,ty),sh=taxMyShare(c),mine=d212Lei(g.gross*sh/100),pr=taxProp(c.propertyId);return `<tr><td>${escapeHtml(c.tenant||'')}</td><td>${escapeHtml(pr?pr.name:'—')}</td><td>${escapeHtml(c.number||'')}${c.date?' / '+escapeHtml(c.date):''}${c.c168?'<div class="note">C168 '+escapeHtml(c.c168)+'</div>':''}</td><td>${escapeHtml(c.start||'?')} → ${escapeHtml(c.end||'open')}</td><td class="num">${fmt(c.rent)} ${c.currency==='EUR'?'EUR':'lei'}</td><td class="num">${fmt(g.gross)}<div class="note">${escapeHtml(g.how)}${g.missing?' ⚠️ set the EUR rate':''}</div></td><td class="num">${fmt(mine)}<div class="note">${fmt(sh)}%</div></td><td class="num">${fmt(g.gross-mine)}</td><td style="text-align:right"><button class="iconbtn" data-cedit="${c.id}">✎</button> <button class="iconbtn" data-cdel="${c.id}">🗑</button></td></tr>`;}).join(''):'<tr><td colspan="9" class="empty">No contract yet</td></tr>'}
+    </tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm ghost" id="t_cadd">+ Add contract</button></div>
+    <div class="note" style="margin-top:10px">Gross rent is what the contract says is due for the year (monthly rent counted on the start day of each month), whether it was paid or not. Each owner declares their share; on it the D212 deducts 20% flat and charges 10% tax. Register each contract (and its changes) with form C168 within 30 days.</div>
+  </div>
+
+  <div class="panel">
+    <h2>Other income counted for CASS <span class="hint">interest, dividends, crypto… (net, lei)</span></h2>
+    <div class="grid2">
+      <label class="fld">You<input type="number" step="1" id="t_om" value="${escapeHtml(ty.otherMe)}" placeholder="0"></label>
+      ${hasCo?`<label class="fld">${coN}<input type="number" step="1" id="t_oc" value="${escapeHtml(ty.otherCo)}" placeholder="0"></label>`:'<div></div>'}
+    </div>
+    <div class="note" style="margin-top:8px">Rent plus this income: CASS is due on a fixed base once it reaches 6 minimum wages (${fmt(6*m.W)} lei), even with a salary. You: ${fmt(m.me.otherTotal)} lei → CASS ${fmt(m.me.cass22)} lei${hasCo?` · ${coN}: ${fmt(m.co.otherTotal)} lei → CASS ${fmt(m.co.cass22)} lei`:''}.</div>
+  </div>
+
+  <div class="panel">
+    <h2>What to pay for ${y} <span class="hint">file and pay by 25 May ${y+1}</span></h2>
+    <div class="tablewrap"><table><thead><tr><th></th><th class="num">You</th>${hasCo?`<th class="num">${coN}</th>`:''}</tr></thead><tbody>
+      <tr><td>Income tax (PFA + rent)</td><td class="num">${fmt(m.me.incomeTax)}</td>${hasCo?`<td class="num">${fmt(m.co.incomeTax)}</td>`:''}</tr>
+      <tr><td>CAS (pension)</td><td class="num">${fmt(m.me.cas)}</td>${hasCo?`<td class="num">${fmt(m.co.cas)}</td>`:''}</tr>
+      <tr><td>CASS (health)</td><td class="num">${fmt(m.me.cass)}</td>${hasCo?`<td class="num">${fmt(m.co.cass)}</td>`:''}</tr>
+      <tr style="font-weight:700"><td>Total to pay</td><td class="num">${fmt(m.me.total)}</td>${hasCo?`<td class="num">${fmt(m.co.total)}</td>`:''}</tr>
+    </tbody></table></div>
+    <div class="note" style="margin-top:10px">If ANAF offers the early-filing bonus again (3% of the income tax for 2025 income, when filed and paid by 15 April), that is about ${fmt(m.me.bonus)} lei for you${hasCo?` and ${fmt(m.co.bonus)} lei for ${coN}`:''}. These figures follow the D212 rules in force in 2026 and are general information, not tax advice: check them against ANAF's form before filing. Use the Print buttons at the top for a sheet laid out like the form.</div>
+  </div>`;
+  const num=(id,key)=>{const el=document.getElementById(id);if(el)el.onchange=()=>{taxYSet(y,{[key]:el.value===''?'':+el.value});renderTaxes();};};
+  num('t_gross','gross');num('t_exp','expenses');num('t_loss','lossCarried');num('t_w','minWage');num('t_eur','eurAvg');num('t_om','otherMe');num('t_oc','otherCo');
+  document.getElementById('t_sal').onchange=e=>{taxYSet(y,{salaryCovers:e.target.checked});renderTaxes();};
+  document.getElementById('t_co').onchange=e=>{state.tax.coOwner=e.target.value.trim();save();renderTaxes();};
+  document.getElementById('t_padd').onclick=()=>taxPropertyModal();
+  document.getElementById('t_cadd').onclick=()=>{if(!state.tax.properties.length){toast('Add the property first');return;}taxContractModal();};
+  content.querySelectorAll('[data-pedit]').forEach(b=>b.onclick=()=>taxPropertyModal(b.dataset.pedit));
+  content.querySelectorAll('[data-cedit]').forEach(b=>b.onclick=()=>taxContractModal(b.dataset.cedit));
+  content.querySelectorAll('[data-pdel]').forEach(b=>b.onclick=()=>{const id=b.dataset.pdel;if(state.tax.contracts.some(c=>c.propertyId===id)){toast('Delete its contracts first');return;}openConfirm('Delete this property?',()=>{state.tax.properties=state.tax.properties.filter(x=>x.id!==id);save();renderTaxes();});});
+  content.querySelectorAll('[data-cdel]').forEach(b=>b.onclick=()=>{const id=b.dataset.cdel;openConfirm('Delete this rental contract?',()=>{state.tax.contracts=state.tax.contracts.filter(x=>x.id!==id);save();renderTaxes();});});
+}
+function taxPropertyModal(id){
+  const p=id?taxProp(id):{name:'',address:'',myShare:50};
+  openModal(`<h3>${id?'Edit':'New'} property</h3>
+    <div class="grid2">
+      <label class="fld">Name<input id="tp_name" value="${escapeHtml(p.name)}" placeholder="e.g. Apartment"></label>
+      <label class="fld">Your ownership share (%)<input type="number" step="0.01" min="0" max="100" id="tp_share" value="${escapeHtml(p.myShare)}"></label>
+      <label class="fld" style="grid-column:1/3">Address (as on the D212: county, town, street, number, flat)<input id="tp_addr" value="${escapeHtml(p.address||'')}"></label>
+    </div>
+    <div class="note" style="margin-top:8px">The rest of the share belongs to the co-owner (set their name on the Taxes page). Their sheet gets their share of the rent.</div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="tp_save">Save</button></div>`);
+  document.getElementById('tp_save').onclick=()=>{const sh=+val('tp_share');if(!(sh>=0&&sh<=100)){toast('Share must be 0-100');return;}
+    const o={name:val('tp_name').trim()||'Property',address:val('tp_addr').trim(),myShare:sh};
+    if(id)Object.assign(p,o);else state.tax.properties.push(Object.assign({id:uid()},o));closeModal();save();renderTaxes();};
+}
+function taxContractModal(id){
+  const y=viewYear==='all'?currentYear():viewYear;
+  const c=id?state.tax.contracts.find(x=>x.id===id):{propertyId:(state.tax.properties[0]||{}).id,tenant:'',number:'',date:'',c168:'',start:'',end:'',rent:0,currency:'RON',myShare:'',overrides:{}};
+  const ov=(c.overrides||{})[String(y)];
+  openModal(`<h3>${id?'Edit':'New'} rental contract</h3>
+    <div class="grid2">
+      <label class="fld">Property<select id="tc_prop">${state.tax.properties.map(p=>`<option value="${p.id}" ${p.id===c.propertyId?'selected':''}>${escapeHtml(p.name)}</option>`).join('')}</select></label>
+      <label class="fld">Tenant<input id="tc_tenant" value="${escapeHtml(c.tenant)}"></label>
+      <label class="fld">Contract number<input id="tc_num" value="${escapeHtml(c.number)}"></label>
+      <label class="fld">Contract date<input type="date" id="tc_date" value="${escapeHtml(c.date)}"></label>
+      <label class="fld">Start date (first rent due)<input type="date" id="tc_start" value="${escapeHtml(c.start)}"></label>
+      <label class="fld">End date (empty = still running)<input type="date" id="tc_end" value="${escapeHtml(c.end)}"></label>
+      <label class="fld">Rent per month<input type="number" step="0.01" id="tc_rent" value="${escapeHtml(c.rent)}"></label>
+      <label class="fld">Currency<select id="tc_cur"><option ${c.currency!=='EUR'?'selected':''}>RON</option><option ${c.currency==='EUR'?'selected':''}>EUR</option></select></label>
+      <label class="fld">C168 registration (number / date)<input id="tc_c168" value="${escapeHtml(c.c168)}"></label>
+      <label class="fld">Your share of this contract (%)<input type="number" step="0.01" min="0" max="100" id="tc_share" value="${escapeHtml(c.myShare)}" placeholder="property share"></label>
+      <label class="fld" style="grid-column:1/3">Gross rent for ${y}, set by hand (lei)<input type="number" step="1" id="tc_ov" value="${ov==null?'':escapeHtml(ov)}" placeholder="empty = months × rent"></label>
+    </div>
+    <div class="note" style="margin-top:8px">Your share of this contract: leave empty to use the property's. Use 100 or 0 when one owner declares the whole contract (e.g. two tenants, one on each declaration).</div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="tc_save">Save</button></div>`);
+  document.getElementById('tc_save').onclick=()=>{
+    const sh=val('tc_share').trim();if(sh!==''&&!(+sh>=0&&+sh<=100)){toast('Share must be 0-100');return;}
+    if(!val('tc_start')){toast('Set the start date');return;}
+    const o={propertyId:val('tc_prop'),tenant:val('tc_tenant').trim(),number:val('tc_num').trim(),date:val('tc_date'),c168:val('tc_c168').trim(),start:val('tc_start'),end:val('tc_end'),rent:+val('tc_rent')||0,currency:val('tc_cur'),myShare:sh===''?'':+sh};
+    const ovs=Object.assign({},c.overrides||{});const v=val('tc_ov').trim();if(v==='')delete ovs[String(y)];else ovs[String(y)]=+v;o.overrides=ovs;
+    if(id)Object.assign(c,o);else state.tax.contracts.push(Object.assign({id:uid()},o));closeModal();save();renderTaxes();};
+}
+// A printable sheet laid out like ANAF's D212 web form, for one person.
+function roDate(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||'');return m?m[3]+'.'+m[2]+'.'+m[1]:(iso||'');}
+function taxSheetHtml(y,who){
+  const m=taxModel(y),r=who==='co'?m.co:m.me,p=r.pfa,pf=state.tax.pfa||{},name=who==='co'?taxCoName():'You';
+  const L=n=>(Math.round(+n||0)).toLocaleString('ro-RO');
+  const row=(rd,label,v)=>`<tr><td class="rd">${rd}</td><td>${label}</td><td class="v">${v===''||v==null?'':L(v)}</td></tr>`;
+  const sec=(t,body)=>`<h2>${t}</h2><table>${body}</table>`;
+  let h='';
+  if(p){
+    h+=sec('Capitolul I · Secțiunea 1 · Subsecțiunea 1 — activități independente, sistem real',
+      `<tr><td class="rd">A</td><td>Categoria de venit: Activități independente · Determinarea venitului net: Sistem real · Forma de organizare: Individual${pf.activity?' · Obiectul principal de activitate: '+escapeHtml(pf.activity):''}${pf.address?' · Sediu: '+escapeHtml(pf.address):''}${pf.docNo?' · Document de autorizare: '+escapeHtml(pf.docNo)+(pf.docDate?' / '+escapeHtml(pf.docDate):''):''}</td><td></td></tr>`+
+      row('rd.1','Venit brut',p.gross)+row('rd.2','Cheltuieli deductibile, potrivit legii',p.expenses)+row('rd.3','Venit net anual (rd.1 − rd.2)',p.loss?'':p.net)+row('rd.4','Pierdere fiscală anuală (rd.2 − rd.1)',p.loss||'')+
+      row('rd.5','Pierderi fiscale reportate din anii precedenți',p.lossCarried||'')+row('rd.6','Pierdere fiscală compensată în anul de raportare',p.lossUsed)+row('rd.7','Venit net anual impozabil / recalculat (rd.3 − rd.6)',p.netRecalc));
+  }
+  r.rentRows.forEach(x=>{const c=x.c,k=x.calc,pr=x.p||{};
+    h+=sec('Capitolul I · Secțiunea 1 · Subsecțiunea 1 — cedarea folosinței bunurilor, cote forfetare de cheltuieli',
+      `<tr><td class="rd">A</td><td>Determinarea venitului net: Cote forfetare de cheltuieli · Sediu / loc: ${escapeHtml(pr.address||pr.name||'')} · Contract: ${escapeHtml(c.number||'')}${c.date?' / '+escapeHtml(roDate(c.date)):''}${(c.start||'').slice(0,4)===String(y)?' · Data începerii: '+escapeHtml(roDate(c.start)):''}${c.end&&c.end.slice(0,4)===String(y)?' · Data încetării: '+escapeHtml(roDate(c.end)):''} · Chiriaș: ${escapeHtml(c.tenant||'')} · Cota: ${who==='co'?fmt(100-x.share):fmt(x.share)}%</td><td></td></tr>`+
+      row('rd.1','Venit brut',k.gross)+row('rd.2','Cheltuieli deductibile (20% forfetar)',k.flat)+row('rd.3','Venit net anual',k.net)+row('rd.6','Pierdere fiscală compensată',0)+row('rd.7','Venit net anual impozabil',k.net)+row('rd.9','Impozit anual datorat (rd.7 × 10%)',k.tax));});
+  if(p){
+    h+=sec('Secțiunea 3 · Subsecțiunea 1 — CAS',p.cas?row('','Bifă: '+(p.casBase>=24*r.minWage?'venituri cel puțin egale cu 24 salarii minime':'venituri între 12 și 24 salarii minime'),'')+row('rd.1','Total venituri anuale din activități independente',p.net)+row('rd.2','Baza anuală de calcul al CAS',p.casBase)+row('rd.3','CAS datorată (rd.2 × 25%)',p.cas)+row('rd.5','Diferența stabilită în plus',p.cas):row('','Nu se completează: venit sub 12 salarii minime (CAS opțională)',''));
+    h+=sec('Secțiunea 3 · Subsecțiunea 2 · 2.1 — CASS pe activitățile independente',p.net?row('rd.1','Total venit anual din activități independente',p.net)+row('rd.2','Baza anuală de calcul al CASS',p.cassBase)+row('rd.3','CASS anuală (rd.2 × 10%)',p.cass)+row('rd.5','CASS datorată',p.cass)+row('rd.6','CASS reținută',0)+row('rd.7','Diferența stabilită în plus',p.cass):row('','Nu se completează: fără venit net (pierdere)',''));
+  }
+  if(r.rentRows.length||r.otherIncome){
+    h+=sec('Secțiunea 3 · Subsecțiunea 2 · 2.2 — CASS pe chirii și alte venituri',r.cass22?row('','Bifă: '+(r.cass22Base>=24*r.minWage?'cel puțin 24 salarii minime':r.cass22Base>=12*r.minWage?'între 12 și 24 salarii minime':'între 6 și 12 salarii minime'),'')+row('1.3','Venit din cedarea folosinței bunurilor',r.rentNet)+(r.otherIncome?row('1.x','Alte venituri (investiții, alte surse)',r.otherIncome):'')+row('','TOTAL',r.otherTotal)+row('rd.2','Baza anuală de calcul al CASS',r.cass22Base)+row('rd.3','CASS anuală (rd.2 × 10%)',r.cass22)+row('rd.5','CASS datorată',r.cass22)+row('rd.7','Diferența stabilită în plus',r.cass22):row('','Nu se completează: '+L(r.otherTotal)+' lei, sub 6 salarii minime ('+L(6*r.minWage)+' lei)',''));
+  }
+  if(p){
+    h+=sec('Secțiunea 4 — impozitul pe venitul net din activități independente, sistem real',
+      row('rd.1','Suma veniturilor nete recalculate',p.netRecalc)+row('rd.2','CAS deductibilă',p.cas)+row('rd.3','CASS deductibilă',p.cass)+row('rd.4','Venit net anual impozabil (rd.1 − rd.2 − rd.3)',p.taxable)+row('rd.6','Total impozit anual datorat (rd.4 × 10%)',p.tax)+
+      row('4.1 rd.1','Suma veniturilor nete din activități independente, sistem real',p.net)+row('4.1 rd.2','Total venituri (art.148 alin.2)',p.net)+row('4.1 rd.5','CAS deductibilă',p.cas)+
+      row('4.2 rd.1','Suma veniturilor nete din activități independente, sistem real',p.net)+row('4.2 rd.2','Total venit cumulat (art.170 alin.1)',p.net)+row('4.2 rd.3','Ponderea (rd.1 / rd.2)',p.net?'1.00000':'')+row('4.2 rd.4','CASS datorată',p.cass)+row('4.2 rd.6','CASS deductibilă',p.cass));
+  }
+  h+=sec('Secțiunea 7 — sumarul obligațiilor',row('I.1','Impozitul pe venitul anual',r.incomeTax)+row('I.3','Diferențe de impozit în plus',r.incomeTax)+row('II.1','CAS — diferența stabilită în plus',r.cas)+row('III.1','CASS — activități independente, în plus',p?p.cass:0)+row('III.3','CASS — chirii și alte surse, în plus',r.cass22)+row('IV.6','Diferența de plată',r.total));
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>D212 ${y} - ${escapeHtml(name)}</title><style>
+    body{font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#000;margin:24px}h1{font-size:18px;margin:0 0 4px}h2{font-size:13px;margin:18px 0 6px;border-bottom:1px solid #000;padding-bottom:3px}
+    table{width:100%;border-collapse:collapse}td{border-bottom:1px solid #ccc;padding:4px 6px;vertical-align:top}td.rd{width:70px;color:#444;white-space:nowrap}td.v{width:110px;text-align:right;font-weight:bold;white-space:nowrap}.sub{color:#444}
+    .tot{margin-top:16px;font-size:14px;font-weight:bold}</style></head><body>
+    <h1>Declarația unică (D212) — veniturile anului ${y}</h1>
+    <div class="sub">${escapeHtml(name==='You'?'Sheet for you':'Sheet for '+name)} · generated by Atelier on ${new Date().toLocaleDateString('ro-RO')} · fill in at anaf.ro/declaratii/duf, then upload the PDF in SPV · deadline 25 May ${y+1} · amounts in lei, rounded</div>
+    ${h}
+    <div class="tot">Total de plată: ${L(r.total)} lei (impozit ${L(r.incomeTax)} · CAS ${L(r.cas)} · CASS ${L(r.cass)})</div>
+    <div class="sub" style="margin-top:8px">Secțiunea 8 (bonificație): if ANAF offers it for ${y}, about ${L(r.bonus)} lei (3% of the income tax). General information worked out by Atelier, not tax advice; check against the form.</div>
+    </body></html>`;
+}
+function taxPrint(y,who){
+  let f=document.getElementById('taxPrintFrame');if(f)f.remove();
+  f=document.createElement('iframe');f.id='taxPrintFrame';f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(f);
+  const d=f.contentWindow.document;d.open();d.write(taxSheetHtml(y,who));d.close();
+  setTimeout(()=>{try{f.contentWindow.focus();f.contentWindow.print();}catch(e){toast('Could not open the print dialog: '+e.message);}},300);
+}
+
 function renderSettings(){
   const s=state.settings;const statuses=['Pending','In Progress','Shipped','Delivered','Returned','Cancelled'];
   content.innerHTML=`
@@ -1453,6 +1713,18 @@ function renderSettings(){
     </tbody></table></div>
     <div class="row" style="margin-top:12px"><button class="btn sm ghost" id="rd_add">+ Add band</button></div>
     <div class="note" style="margin-top:10px">Trendyol Under-Threshold Support Model: when a Trendyol sale is under the threshold (${s.shippingThreshold||125} RON) and the parcel is ≤ ${s.shippingMaxKg||10} kg, this reduced fee (by selling price) applies instead of the standard weight rate. The app picks per product automatically.</div>
+  </div>
+
+  <div class="panel">
+    <h2>PFA details for the D212 sheet</h2>
+    <div class="grid2">
+      <label class="fld">Main activity (as on the D212)<input id="pf_act" value="${escapeHtml((state.tax.pfa||{}).activity||'')}" placeholder="CAEN code - activity name"></label>
+      <label class="fld">Registered office<input id="pf_addr" value="${escapeHtml((state.tax.pfa||{}).address||'')}"></label>
+      <label class="fld">Authorisation document number<input id="pf_doc" value="${escapeHtml((state.tax.pfa||{}).docNo||'')}" placeholder="registration certificate number"></label>
+      <label class="fld">Document date<input id="pf_docd" value="${escapeHtml((state.tax.pfa||{}).docDate||'')}" placeholder="dd.mm.yyyy"></label>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn sm" id="pf_save">Save PFA details</button></div>
+    <div class="note" style="margin-top:8px">Printed at the top of your D212 sheet on the Taxes page.</div>
   </div>
 
   <div class="panel">
@@ -1508,6 +1780,7 @@ function renderSettings(){
     <div class="row" style="margin-bottom:12px"><button class="btn" id="b_now">Back up now</button></div>
     <div id="backupList" class="note">Loading…</div>
   </div>`;
+  {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
   document.getElementById('s_save').onclick=()=>{
     s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;
     s.incomeCountsStatuses=[...document.querySelectorAll('.s_inc:checked')].map(c=>c.value);

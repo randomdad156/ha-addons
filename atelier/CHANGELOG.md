@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.20.0 (2026-12-09)
+
+- New Taxes page for the yearly Declarația unică (D212). It works out the PFA in sistem real (income from your orders, deductible expenses, losses carried forward, CAS, CASS and the 10% tax) and rental income (properties with ownership shares, rental contracts, 20% flat expenses, 10% tax, CASS on rent and other income). Pick the year at the top right. The Print buttons make a sheet laid out like the ANAF form for you, and one for the co-owner with only their share of the rent. Expenses get a "Deductible for tax" tick (on by default), and Settings has the PFA details printed on the sheet.
+
 ## 1.19.0 (2026-12-08)
 
 - Invoices with StartCo: add your StartCo API key in the app Configuration, choose the series in Settings > Invoices and tick Issue the invoice when the shipping label is made. Each eMAG order then gets its invoice (in RON, EUR or HUF, lines at 0% VAT) as soon as its label is made, attached to the eMAG order. The 🧾 button in Orders shows the invoice or issues it for orders that already had a label. A StartCo light under eMAG (bottom left) turns red when StartCo cannot be reached.

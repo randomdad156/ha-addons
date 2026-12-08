@@ -176,6 +176,36 @@ knows, on an order that is already Delivered, Returned or Cancelled, shows as **
 no courier history** (not an error) and is not checked again. Many AWBs added at once
 are checked in batches of 25 about half a minute apart, newest numbers first.
 
+## Taxes (D212)
+
+The **Taxes** page works out the figures for the yearly Declarația unică (D212) and prints them
+in the order of ANAF's web form (anaf.ro/declaratii/duf). Pick the income year at the top right.
+Filing stays manual: type the numbers into the form, generate its PDF and upload it in SPV by 25 May.
+
+- **PFA (sistem real):** gross income defaults to the year's orders counted as income (by order
+  date) and deductible expenses to the year's expenses with **Deductible for tax** ticked (by
+  date). Type your own totals when they differ, for example money actually received in the year.
+  Add losses carried forward from earlier declarations. Atelier then works out:
+  - CAS (25%, due from 12 minimum wages);
+  - CASS (10% of the profit, topped up to 6 minimum wages unless your salary covers it);
+  - the tax (10% of the profit after losses, CAS and CASS).
+  A loss means no tax and no CASS; it is carried into the next year (at most 70% of a later
+  profit can be offset).
+- **Rental income:** add each property with your ownership share and each rental contract
+  (tenant, contract and C168 numbers, start/end dates, monthly rent in RON or EUR). The year's
+  gross rent is the rent due under the contract (counted on the start day of each month), or a
+  total you type. Each owner declares their share: 20% flat expenses, 10% tax. A contract can
+  override the property share (100 or 0 when one owner declares a whole contract).
+- **CASS on rent and other income** (interest, dividends, crypto): due on a fixed base once the
+  total reaches 6 minimum wages, even with a salary.
+- **Print my D212 sheet / Print <co-owner>'s sheet:** the co-owner's sheet has only their share
+  of the rent. Set the co-owner's name on the page, and your PFA details (main activity, office,
+  registration certificate) in Settings.
+
+The minimum wage used is the one in force on 1 January of the income year (4,050 lei for 2025
+and 2026); change it on the page for later years. These are general rules worked out by Atelier,
+not tax advice: check the figures against the form before filing.
+
 ## Invoices (StartCo)
 
 1. In StartCo, create an API key. In Home Assistant: Settings > Apps > Atelier >
