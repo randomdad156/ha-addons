@@ -176,6 +176,24 @@ knows, on an order that is already Delivered, Returned or Cancelled, shows as **
 no courier history** (not an error) and is not checked again. Many AWBs added at once
 are checked in batches of 25 about half a minute apart, newest numbers first.
 
+## eMAG payouts (paid dates)
+
+eMAG pays out about twice a month, and its API has no payout data, so Atelier reads eMAG's account statement export:
+
+1. In the eMAG portal open **Financiar > Plăți** and click the **Total** of a payout. This opens **Fișa de cont** filtered on that payout.
+2. Click **Descarcă XLS**.
+3. In Atelier, **Orders > Import eMAG payout** and pick the downloaded `.xlsx`.
+
+Atelier shows each payout in the file with its date and total, and every row:
+
+- **Card online / Revolving collections**: the eMAG order is marked **paid on the payout date** (💰 under the status in Orders). Rows whose order is not in Atelier are listed and left alone.
+- **Card refunds**: recorded on the order as a refund.
+- **eMAG invoices** settled in the payout (commission `C-MKTP-…` and others): tick the ones to add as expenses, dated on the payout day (they are paid by offset). Invoices already in Expenses are recognised and left out.
+
+A statement for a longer period (for example a whole year, without the payout filter) works too: every payout in it is imported. Rows not paid out yet are skipped. Importing the same file again changes nothing.
+
+The **Taxes** page counts an order's income on its payout date once it is imported, otherwise on the order date, and says how many orders use each.
+
 ## Taxes (D212)
 
 The **Taxes** page works out the figures for the yearly Declarația unică (D212) and prints them

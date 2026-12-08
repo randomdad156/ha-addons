@@ -154,6 +154,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
   .tablewrap{overflow:visible}
   .panel[style*="padding:0"] .tablewrap{padding:10px}
 }
+.paidline{font-size:11px;color:var(--muted);margin-top:2px}
 .ordnote{color:var(--muted);font-size:11px;margin-top:2px;line-height:1.35}
 .ordnote a{color:inherit}
 </style>
@@ -207,10 +208,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.20.0';
+const APP_VERSION='1.21.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.21.0',date:'2026-12-09',notes:"Import eMAG payouts on the Orders page: in the eMAG portal open Financiar > Plăți, click a payout's total and use Descarcă XLS, then Import eMAG payout in Atelier and pick the file. Atelier shows what it will do, then marks each order in that payout as paid on the payout date (💰 under the status), records refunds, and can add eMAG's invoices settled in the payout (commissions and others) as expenses dated on the payout. The Taxes page now counts an order's income on its payout date once imported, else on the order date. Importing the same file again changes nothing."},
   {v:'1.20.0',date:'2026-12-09',notes:'New Taxes page for the yearly Declaratia unica (D212). It works out the PFA in sistem real (income from your orders, deductible expenses, losses carried forward, CAS, CASS and the 10% tax) and rental income (properties with ownership shares, rental contracts, 20% flat expenses, 10% tax, CASS on rent and other income). Pick the year at the top right. Print buttons make a sheet laid out like the ANAF form for you and one for the co-owner, with only their share of the rent. Expenses get a Deductible for tax tick (on by default), and Settings has the PFA details printed on the sheet.'},
   {v:'1.19.0',date:'2026-12-08',notes:'Invoices with StartCo: add your StartCo API key in the app Configuration, choose the series in Settings > Invoices and tick Issue the invoice when the shipping label is made. Each eMAG order then gets its invoice (in RON, EUR or HUF, lines at 0% VAT) as soon as its label is made, attached to the eMAG order. The 🧾 button in Orders shows the invoice or issues it for orders that already had a label. A StartCo light under eMAG (bottom left) turns red when StartCo cannot be reached.'},
   {v:'1.18.0',date:'2026-12-06',notes:'eMAG connection light under Home Assistant (bottom left): green while Atelier can reach eMAG, red when the last check failed or no check ran for a while (hover it to see why, click it to open Settings). Checked every minute.'},
@@ -924,6 +926,9 @@ function orderQty(o){return orderItems(o).reduce((s,i)=>s+(+i.quantity||0),0);}
 function orderLabel(o){return orderItems(o).map(i=>((+i.quantity||0)>1?i.quantity+'\u00d7 ':'')+i.product).join(', ');}
 function orderTotal(o){return orderItems(o).reduce((s,i)=>s+(+i.itemSellPrice||0)*(+i.quantity||0),0);}
 function countsAsIncome(o){return state.settings.incomeCountsStatuses.includes(o.status);}
+// When the money arrived: the eMAG payout date once a statement was imported, else the order date.
+function orderIncomeDate(o){return (o.paid&&o.paid.date)||o.orderDate;}
+function paidLine(o){const p=o.paid;if(!p||!p.date)return '';return `<div class="paidline" title="eMAG payout ${escapeHtml(p.payout||'')}${p.refund?' · refunded '+escapeHtml(roDate(p.refund.date)):''}">💰 paid ${escapeHtml(roDate(p.date))}${p.refund?' · refunded':''}</div>`;}
 function yearOf(iso){return iso?parseInt(iso.slice(0,4),10):null;}
 function currentYear(){return new Date().getFullYear();}
 let viewYear=currentYear();
@@ -1101,6 +1106,7 @@ function barChart(inc,exp){
 let orderFilters={q:'',status:'',platform:'',month:'',sort:'orderDate',dir:-1};
 function renderOrders(){document.getElementById('topActions').innerHTML='';
   topBtn('+ New order',()=>orderModal());
+  if(HA_BUILD)topBtn('Import eMAG payout',()=>payoutPick());
   const statuses=['Pending','In Progress','Shipped','Delivered','Returned','Cancelled'];
   let rows=ordersForYear();
   const f=orderFilters;
@@ -1128,7 +1134,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td class="wrap">${orderItems(o).map(i=>`<div>${(+i.quantity||0)>1?i.quantity+'\u00d7 ':''}${escapeHtml(i.product)}</div>`).join('')}${o.notes?`<div class="ordnote">${escapeHtml(o.notes)}</div>`:''}</td>
       <td class="num">${orderQty(o)}</td>
       <td>${escapeHtml(o.platform)}</td>
-      <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}</td>
+      <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}${paidLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}</td>
       <td class="wrap">${contactCell(o)}</td>
       <td class="acts">${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD&&STARTCO_ON&&o.emag&&(o.emag.awb||o.emag.invoice)?`<button class="iconbtn" data-inv="${o.id}" title="${o.emag.invoice&&o.emag.invoice.id?'Invoice '+escapeHtml(o.emag.invoice.series+' '+o.emag.invoice.number):'Issue the invoice'}" style="${o.emag.invoice&&o.emag.invoice.id?'':'opacity:.45'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
@@ -1465,7 +1471,9 @@ function platformModal(i){
 /* ---- Taxes (D212) ---- */
 function taxY(y){return Object.assign({minWage:d212MinWage(y),salaryCovers:true,gross:'',expenses:'',lossCarried:'',eurAvg:'',otherMe:'',otherCo:''},state.tax.years[String(y)]||{});}
 function taxYSet(y,patch){const k=String(y);state.tax.years[k]=Object.assign({},state.tax.years[k]||{},patch);save();}
-function taxAtelierGross(y){return state.orders.filter(o=>yearOf(o.orderDate)===y&&countsAsIncome(o)).reduce((a,o)=>a+orderTotal(o),0);}
+function taxAtelierGross(y){return state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o)).reduce((a,o)=>a+orderTotal(o),0);}
+// Year y's income orders: how many have an eMAG payout date and how many still go by the order date.
+function taxPaidCounts(y){const r=state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o));const paid=r.filter(o=>o.paid&&o.paid.date).length;return {paid,unpaid:r.length-paid};}
 function taxAtelierExpenses(y){return state.expenses.filter(e=>yearOf(e.date)===y&&!e.nonDeductible).reduce((a,e)=>a+(+e.cost||0),0);}
 function taxProp(id){return state.tax.properties.find(p=>p.id===id);}
 function taxCoName(){return (state.tax.coOwner||'').trim()||'Co-owner';}
@@ -1508,7 +1516,7 @@ function renderTaxes(){
   <div class="panel">
     <h2>PFA · sistem real <span class="hint">income of ${y}</span></h2>
     <div class="grid2">
-      <label class="fld">Gross income (lei)<input type="number" step="1" id="t_gross" value="${escapeHtml(ty.gross)}" placeholder="${fmt(m.atG)}"><span class="note">Empty = Atelier's ${fmt(m.atG)} lei (orders counted as income, by order date). The D212 counts money actually received in ${y}: type the total from your invoices if it differs.</span></label>
+      <label class="fld">Gross income (lei)<input type="number" step="1" id="t_gross" value="${escapeHtml(ty.gross)}" placeholder="${fmt(m.atG)}"><span class="note">Empty = Atelier's ${fmt(m.atG)} lei (orders counted as income${(function(){const c=taxPaidCounts(y);return ': '+c.paid+' by eMAG payout date, '+c.unpaid+' by order date';})()}). The D212 counts money actually received in ${y}: import eMAG's payout statements on the Orders page (Import eMAG payout) so each order counts on the day you were paid.</span></label>
       <label class="fld">Deductible expenses (lei)<input type="number" step="1" id="t_exp" value="${escapeHtml(ty.expenses)}" placeholder="${fmt(m.atE)}"><span class="note">Empty = Atelier's ${fmt(m.atE)} lei (expenses of ${y} marked deductible, by date paid). Equipment above the fixed-asset limit is depreciated over years, not deducted at once.</span></label>
       <label class="fld">Losses carried forward (lei)<input type="number" step="1" min="0" id="t_loss" value="${escapeHtml(ty.lossCarried)}" placeholder="0"><span class="note">PFA losses of the last 5 years not used yet (row 5 of earlier declarations).</span></label>
       <label class="fld">Minimum gross wage on 1 January ${y} (lei)<input type="number" step="1" id="t_w" value="${escapeHtml(ty.minWage)}"><span class="note">The thresholds below are counted in this wage: 6 × = ${fmt(6*m.W)}, 12 × = ${fmt(12*m.W)}, 24 × = ${fmt(24*m.W)} lei.</span></label>
@@ -1615,6 +1623,39 @@ function taxContractModal(id){
     const o={propertyId:val('tc_prop'),tenant:val('tc_tenant').trim(),number:val('tc_num').trim(),date:val('tc_date'),c168:val('tc_c168').trim(),start:val('tc_start'),end:val('tc_end'),rent:+val('tc_rent')||0,currency:val('tc_cur'),myShare:sh===''?'':+sh};
     const ovs=Object.assign({},c.overrides||{});const v=val('tc_ov').trim();if(v==='')delete ovs[String(y)];else ovs[String(y)]=+v;o.overrides=ovs;
     if(id)Object.assign(c,o);else state.tax.contracts.push(Object.assign({id:uid()},o));closeModal();save();renderTaxes();};
+}
+/* ---- eMAG payouts: import the account statement XLS, mark orders paid on the payout date ---- */
+function payoutPick(){const inp=document.createElement('input');inp.type='file';inp.accept='.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  inp.onchange=()=>{const f=inp.files&&inp.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>payoutPreview(String(rd.result),f.name);rd.readAsDataURL(f);};inp.click();}
+const PAYOUT_STATE={new:['Will be marked paid',''],already:['Already marked','b-Delivered'],moved:['Was in another payout, will move','b-Pending'],missing:['Not in Atelier','b-Cancelled']};
+async function payoutPreview(file,name){
+  openModal(`<h3>Import eMAG payout</h3><div class="note">Reading ${escapeHtml(name)}…</div>`,true);
+  let pv;try{pv=await haPost('payouts/preview',{file});}catch(e){pv={ok:false,error:'Could not reach the Atelier service.'};}
+  if(!pv.ok){openModal(`<h3>Import eMAG payout</h3><div class="note">${escapeHtml(pv.error||'The file could not be read.')}</div><div class="actions"><button class="btn" onclick="closeModal()">Close</button></div>`);return;}
+  const L=n=>fmt(+n||0);
+  const body=pv.payouts.map(p=>{
+    const ord=p.orders.map(r=>{const st=r.kind==='refund'?(r.state==='new'?['Refund, will be recorded','b-Returned']:(PAYOUT_STATE[r.state]||['',''])):(PAYOUT_STATE[r.state]||['','']);
+      return `<tr><td>${escapeHtml(r.ref)}</td><td class="wrap">${escapeHtml(r.label||'')}</td><td>${escapeHtml(r.type)}</td><td class="num">${L(r.amount)}</td><td><span class="badge ${st[1]}">${st[0]}</span></td></tr>`;}).join('');
+    const inv=p.invoices.map(r=>`<tr><td><label><input type="checkbox" class="po_inv" value="${escapeHtml(r.ref)}" ${r.state==='new'?'checked':''} ${r.state==='exists'?'disabled':''}> ${escapeHtml(r.ref)}</label></td><td>${escapeHtml(roDate(r.date))}</td><td class="num">${L(r.amount)}</td><td class="wrap">${r.state==='exists'?'Already an expense':r.state==='maybe'?'An expense with this amount exists: tick to add anyway':'Add as expense'}</td></tr>`).join('');
+    const oth=p.other.map(r=>`<div>${escapeHtml(r.type)}: ${L(r.amount)}</div>`).join('');
+    return `<div class="panel" style="margin-bottom:10px"><b>Payout ${escapeHtml(p.id)}</b> (${escapeHtml(p.country.toUpperCase())}) · ${p.needsDate?`date <input type="date" class="po_date" data-id="${escapeHtml(p.id)}">`:escapeHtml(roDate(p.date))} · ${L(p.total)} ${escapeHtml(p.currency||'')}${p.imported?' · <span class="badge b-Delivered">imported before</span>':''}
+      ${ord?`<table style="margin-top:6px"><thead><tr><th>eMAG order</th><th>Products</th><th>Type</th><th class="num">Amount</th><th></th></tr></thead><tbody>${ord}</tbody></table>`:''}
+      ${inv?`<div style="margin-top:8px"><b>eMAG invoices paid by offset</b> (expenses dated on the payout)</div><table><tbody>${inv}</tbody></table>`:''}
+      ${oth?`<div class="note" style="margin-top:6px">${oth}</div>`:''}</div>`;}).join('');
+  const n=pv.payouts.reduce((a,p)=>a+p.orders.filter(r=>r.kind==='collection'&&r.state!=='already'&&r.state!=='missing').length,0);
+  const miss=pv.payouts.reduce((a,p)=>a+p.orders.filter(r=>r.state==='missing').length,0);
+  openModal(`<h3>Import eMAG payout</h3>
+    <div class="note">${n} order(s) will be marked paid on the payout date${miss?`, ${miss} not found in Atelier (listed, nothing changes for them)`:''}.${pv.open?` ${pv.open} row(s) are not paid out yet and are skipped.`:''} Importing the same file again changes nothing.</div>
+    <div style="max-height:60vh;overflow:auto;margin-top:8px">${body||'<div class="note">No payouts in this file.</div>'}</div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="po_apply">Import</button></div>`,true);
+  document.getElementById('po_apply').onclick=async()=>{
+    const dates={};for(const el of document.querySelectorAll('.po_date')){if(!el.value){toast('Set the payout date');return;}dates[el.dataset.id]=el.value;}
+    const expenses=[...document.querySelectorAll('.po_inv:checked')].map(el=>el.value);
+    const btn=document.getElementById('po_apply');btn.disabled=true;btn.textContent='Importing…';
+    await haFlush();
+    let j;try{j=await haPost('payouts/apply',{file,dates,expenses});}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}
+    if(!j.ok){btn.disabled=false;btn.textContent='Import';toast(j.error||'Import failed');return;}
+    closeModal();toast(`${j.marked} order(s) marked paid${j.refunds?`, ${j.refunds} refund(s)`:''}${j.expenses?`, ${j.expenses} expense(s) added`:''}`);await haPoll();};
 }
 // A printable sheet laid out like ANAF's D212 web form, for one person.
 function roDate(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||'');return m?m[3]+'.'+m[2]+'.'+m[1]:(iso||'');}
@@ -1858,7 +1899,7 @@ document.getElementById('fileInput').onchange=e=>{const f=e.target.files[0];if(!
 
 /* ============ Modal / confirm / toast ============ */
 const modalBg=document.getElementById('modalBg'),modal=document.getElementById('modal');
-function openModal(html){modal.innerHTML=html;modalBg.classList.add('open');}
+function openModal(html,wide){modal.innerHTML=html;modal.style.maxWidth=wide?'900px':'';modalBg.classList.add('open');}
 function closeModal(){modalBg.classList.remove('open');if(modalBg._cancel){const c=modalBg._cancel;modalBg._cancel=null;c();}}
 modalBg.onclick=e=>{/* click-outside intentionally does NOT close; use Save/Cancel */};
 function openConfirm(msg,fn){openModal(`<h3>Confirm</h3><p class="note">${escapeHtml(msg)}</p><div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn danger" id="cf_ok">Confirm</button></div>`);document.getElementById('cf_ok').onclick=()=>{closeModal();fn();};}

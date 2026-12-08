@@ -66,6 +66,7 @@ import hours  # noqa: E402
 import print_queue  # noqa: E402
 import auto_labels  # noqa: E402
 import startco  # noqa: E402
+import payouts  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -155,6 +156,7 @@ class Store:
 
 
 STORE = Store()
+PAYOUTS = payouts.Payouts(STORE)   # eMAG account statement import (orders paid on the payout date)
 SYNC = None
 PRINTER_DEVICE = os.environ.get("ATELIER_PRINTER", label_printer.DEFAULT_DEVICE)
 PRINTER_KEY = os.environ.get("ATELIER_PRINTER_KEY", "")
@@ -285,6 +287,8 @@ ACTIONS = {
     "/startco/issue": lambda b: need_invoices().issue(int(b["order_id"]), b.get("country"), None,
                                                       bool(b.get("force"))),
     "/startco/upload": lambda b: dict(need_invoices().upload(int(b["order_id"]), b.get("country")), ok=True),
+    "/payouts/preview": lambda b: PAYOUTS.preview(b),
+    "/payouts/apply": lambda b: PAYOUTS.apply(b),
     "/tracking/check": lambda b: (TRACKER.trigger() if TRACKER else None) or {"ok": bool(TRACKER)},
     "/emag/products": lambda b: need_sync(b.get("country")).check_products(STORE.read()),
     "/emag/import": lambda b: need_sync(b.get("country")).import_one(int(b["order_id"])),
@@ -298,7 +302,7 @@ ACTIONS = {
 def run_action(name, body):
     try:
         return ACTIONS[name](body)
-    except (emag_sync.EmagError, label_printer.PrinterError) as e:
+    except (emag_sync.EmagError, label_printer.PrinterError, payouts.PayoutError) as e:
         return {"ok": False, "error": str(e)}
     except (KeyError, ValueError, TypeError) as e:
         return {"ok": False, "error": "Bad request: %s" % e}

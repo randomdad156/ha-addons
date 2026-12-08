@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.0 (2026-12-09)
+
+- Import eMAG payouts on the Orders page: in the eMAG portal open Financiar > Plăți, click a payout's total and use Descarcă XLS, then Import eMAG payout in Atelier and pick the file. Atelier shows what it will do, then marks each order in that payout as paid on the payout date (💰 under the status), records refunds, and can add eMAG's invoices settled in the payout (commissions and others) as expenses dated on the payout. The Taxes page now counts an order's income on its payout date once imported, else on the order date. Importing the same file again changes nothing.
+
 ## 1.20.0 (2026-12-09)
 
 - New Taxes page for the yearly Declarația unică (D212). It works out the PFA in sistem real (income from your orders, deductible expenses, losses carried forward, CAS, CASS and the 10% tax) and rental income (properties with ownership shares, rental contracts, 20% flat expenses, 10% tax, CASS on rent and other income). Pick the year at the top right. The Print buttons make a sheet laid out like the ANAF form for you, and one for the co-owner with only their share of the rent. Expenses get a "Deductible for tax" tick (on by default), and Settings has the PFA details printed on the sheet.
