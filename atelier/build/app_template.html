@@ -208,10 +208,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.21.1';
+const APP_VERSION='1.21.2';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.21.2',date:'2026-12-09',notes:'eMAG payout import: an order that already has a real payout keeps it. A group eMAG settled inside its own companies no longer replaces the payout date, whatever order you import the statements in (the preview shows it as kept).'},
   {v:'1.21.1',date:'2026-12-09',notes:'eMAG payout import reads the full account statement: cash on delivery, RoPay and voucher payments now mark orders paid too, several payments for one order add up, and collections eMAG settled inside its own companies (no bank payout of their own) count on their last document date. Rows not cleared yet are skipped.'},
   {v:'1.21.0',date:'2026-12-09',notes:"Import eMAG payouts on the Orders page: in the eMAG portal open Financiar > Plăți, click a payout's total and use Descarcă XLS, then Import eMAG payout in Atelier and pick the file. Atelier shows what it will do, then marks each order in that payout as paid on the payout date (💰 under the status), records refunds, and can add eMAG's invoices settled in the payout (commissions and others) as expenses dated on the payout. The Taxes page now counts an order's income on its payout date once imported, else on the order date. Importing the same file again changes nothing."},
   {v:'1.20.0',date:'2026-12-09',notes:'New Taxes page for the yearly Declaratia unica (D212). It works out the PFA in sistem real (income from your orders, deductible expenses, losses carried forward, CAS, CASS and the 10% tax) and rental income (properties with ownership shares, rental contracts, 20% flat expenses, 10% tax, CASS on rent and other income). Pick the year at the top right. Print buttons make a sheet laid out like the ANAF form for you and one for the co-owner, with only their share of the rent. Expenses get a Deductible for tax tick (on by default), and Settings has the PFA details printed on the sheet.'},
@@ -1628,7 +1629,7 @@ function taxContractModal(id){
 /* ---- eMAG payouts: import the account statement XLS, mark orders paid on the payout date ---- */
 function payoutPick(){const inp=document.createElement('input');inp.type='file';inp.accept='.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   inp.onchange=()=>{const f=inp.files&&inp.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>payoutPreview(String(rd.result),f.name);rd.readAsDataURL(f);};inp.click();}
-const PAYOUT_STATE={new:['Will be marked paid',''],already:['Already marked','b-Delivered'],moved:['Was in another payout, will move','b-Pending'],missing:['Not in Atelier','b-Cancelled']};
+const PAYOUT_STATE={new:['Will be marked paid',''],already:['Already marked','b-Delivered'],moved:['Was in another payout, will move','b-Pending'],kept:['Already paid by a real payout, kept','b-Delivered'],missing:['Not in Atelier','b-Cancelled']};
 async function payoutPreview(file,name){
   openModal(`<h3>Import eMAG payout</h3><div class="note">Reading ${escapeHtml(name)}…</div>`,true);
   let pv;try{pv=await haPost('payouts/preview',{file});}catch(e){pv={ok:false,error:'Could not reach the Atelier service.'};}

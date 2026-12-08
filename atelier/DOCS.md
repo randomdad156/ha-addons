@@ -190,7 +190,7 @@ Atelier shows each payout in the file with its date and total, and every row:
 - **Card refunds**: recorded on the order as a refund.
 - **eMAG invoices** settled in the payout (commission `C-MKTP-…` and others): tick the ones to add as expenses, dated on the payout day (they are paid by offset). Invoices already in Expenses are recognised and left out.
 
-Cash on delivery, RoPay and voucher payments count like card payments. eMAG keeps one statement per eMAG company (Companie filter: HeyBlu FS, Dante International, and the HU/BG ones): export and import each. Groups eMAG settled inside its own companies, with no bank payout of their own, are marked **settled inside eMAG** and count on their last document date.
+Cash on delivery, RoPay and voucher payments count like card payments. eMAG keeps one statement per eMAG company (Companie filter: HeyBlu FS, Dante International, and the HU/BG ones): export and import each. Groups eMAG settled inside its own companies, with no bank payout of their own, are marked **settled inside eMAG** and count on their last document date. They never replace a real payout an order already has (shown as **kept**), so the statements can be imported in any order.
 
 A statement for a longer period (for example a whole year, without the payout filter) works too: every payout in it is imported. Rows not paid out yet are skipped. Importing the same file again changes nothing.
 

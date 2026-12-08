@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.2 (2026-12-09)
+
+- eMAG payout import: an order that already has a real payout keeps it. A group eMAG settled inside its own companies no longer replaces the payout date, whatever order you import the statements in (the preview shows it as kept).
+
 ## 1.21.1 (2026-12-09)
 
 - eMAG payout import reads the full account statement: cash on delivery, RoPay and voucher payments now mark orders paid too, several payments for one order add up, and collections eMAG settled inside its own companies (no bank payout of their own) count on their last document date. Rows not cleared yet are skipped.

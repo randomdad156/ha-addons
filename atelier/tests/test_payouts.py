@@ -219,6 +219,44 @@ class MoreTypesTest(unittest.TestCase):
         self.assertEqual(d["orders"][1]["paid"]["date"], "2026-10-09")
         payouts.apply(parsed, d)
         self.assertEqual(d["orders"][0]["paid"]["amount"], 65.0)      # re-import changes nothing
+        self.assertTrue(d["orders"][1]["paid"]["offset"])
+        self.assertNotIn("offset", d["orders"][0]["paid"])
+        self.assertTrue(next(p for p in d["payouts"] if p["id"] == off["id"])["offset"])
+
+    OFFSET = [HEAD,
+              row("LF", "Incasare RoPay (LF)", "2026-10-08", 500000001, -35.0, clearing="230000001"),
+              row("C2", "Notificare transfer datorii (C2)", "2026-10-09", "0230000001", 35.0,
+                  clearing="230000001")]
+    REAL = [HEAD,
+            row("KD", "Incasare card online (KD)", "2026-10-08", 500000001, -35.0),
+            row("ZP", "Compensare la payout (ZP)", "2026-10-20", None, 35.0)]
+
+    def test_offset_group_never_replaces_a_real_payout(self):
+        off, real = payouts.parse(xlsx(self.OFFSET)), payouts.parse(xlsx(self.REAL))
+        for first, second in ((real, off), (off, real)):
+            d = data()
+            payouts.apply(first, d)
+            if first is real:
+                st = payouts.preview(off, d)["payouts"][0]["orders"][0]["state"]
+                self.assertEqual(st, "kept")
+            payouts.apply(second, d)
+            paid = d["orders"][0]["paid"]
+            self.assertEqual((paid["date"], paid["payout"]), ("2026-10-20", "2027-4100000001"))
+            self.assertNotIn("offset", paid)
+
+    def test_offset_group_does_not_replace_a_collection_entered_elsewhere(self):
+        d = data()
+        d["orders"][0]["paid"] = {"date": "2026-01-05", "payout": "2026-4100000099", "amount": 35.0,
+                                  "source": "StartCo collection"}
+        res = payouts.apply(payouts.parse(xlsx(self.OFFSET)), d)
+        self.assertEqual(res["marked"], 0)
+        self.assertEqual(d["orders"][0]["paid"]["date"], "2026-01-05")
+
+    def test_offset_group_moves_an_older_offset(self):
+        d = data()
+        d["orders"][0]["paid"] = {"date": "2026-09-01", "payout": "2026-230000000", "offset": True}
+        st = payouts.preview(payouts.parse(xlsx(self.OFFSET)), d)["payouts"][0]["orders"][0]["state"]
+        self.assertEqual(st, "moved")
 
 
 class ImageTest(unittest.TestCase):

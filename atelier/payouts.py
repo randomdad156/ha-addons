@@ -12,8 +12,9 @@ is one document, cleared ("Clearing document") by a payout:
   ZP Compensare la payout                           the payout itself; its date is the payout date
 
 A group cleared without a ZP row was settled inside eMAG (collections or debts moved between eMAG's
-companies, compensations): it counts as settled on its latest document date. Clearing document 0 =
-not cleared yet.
+companies, compensations): it counts as settled on its latest document date, and the order gets
+`paid.offset = True`. Such a group never replaces a payout that is not itself an offset ("kept"),
+so importing statements in any order keeps real payout dates. Clearing document 0 = not cleared yet.
 
 Orders get `paid = {date, payout, amount, country}` (refunds: `paid.refund`), so income can be
 counted on the date the money arrived. eMAG's invoices can be added as expenses dated on the
@@ -295,7 +296,16 @@ def preview(parsed, d, dates=None):
                 if not o:
                     state = "missing"
                 elif kind == "collections":
-                    state = "already" if paid.get("payout") == p["id"] else ("moved" if paid.get("payout") else "new")
+                    if paid.get("payout") == p["id"]:
+                        state = "already"
+                    elif not paid.get("payout"):
+                        state = "new"
+                    elif p.get("offset") and not paid.get("offset"):
+                        # settled inside eMAG, but the order already has a real payout
+                        # (bank payout or a collection entered elsewhere): keep that one
+                        state = "kept"
+                    else:
+                        state = "moved"
                 else:
                     state = "already" if (paid.get("refund") or {}).get("payout") == p["id"] else "new"
                 rows.append(dict(r, kind=kind[:-1], state=state, order=(o or {}).get("id"),
@@ -330,7 +340,7 @@ def apply(parsed, d, dates=None, expenses=None, now=None):
             raise PayoutError("Set the payout date for %s first." % p["id"])
         for r in p["orders"]:
             o = idx.get(r["order"])
-            if not o or r["state"] == "already":
+            if not o or r["state"] in ("already", "kept"):
                 continue
             key = (r["kind"], r["order"], p["id"])
             paid = dict(o.get("paid") or {})
@@ -340,6 +350,11 @@ def apply(parsed, d, dates=None, expenses=None, now=None):
                 else:
                     paid.update({"date": p["date"], "payout": p["id"], "amount": r["amount"],
                                  "country": p["country"]})
+                    paid.pop("source", None)
+                    if p.get("offset"):
+                        paid["offset"] = True
+                    else:
+                        paid.pop("offset", None)
                     marked += 1
             else:
                 ref = paid.get("refund") if key in touched else None
@@ -362,6 +377,7 @@ def apply(parsed, d, dates=None, expenses=None, now=None):
             rec = {"id": p["id"]}
             d["payouts"].append(rec)
         rec.update({"country": p["country"], "date": p["date"], "total": p["total"],
+                    "offset": bool(p.get("offset")),
                     "orders": sum(1 for r in p["orders"] if r["kind"] == "collection"),
                     "imported": int(now if now is not None else time.time())})
     return {"ok": True, "marked": marked, "refunds": refunds, "expenses": added,
