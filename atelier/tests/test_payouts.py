@@ -156,7 +156,7 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(res["expenses"], 0)
 
     def test_payout_without_date_needs_one(self):
-        rows = [HEAD, row("KD", "Incasare card online (KD)", "2026-11-18", 500000001, -100.0)]
+        rows = [HEAD, row("KD", "Incasare card online (KD)", None, 500000001, -100.0)]
         parsed = payouts.parse(xlsx(rows))
         pv = payouts.preview(parsed, data())
         self.assertTrue(pv["payouts"][0]["needsDate"])
@@ -188,6 +188,37 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(payouts.Payouts(s).apply(body)["marked"], 2)
         with self.assertRaises(payouts.PayoutError):
             payouts.Payouts(s).preview({})
+
+
+class MoreTypesTest(unittest.TestCase):
+    def test_cod_ropay_voucher_offset_and_open(self):
+        rows = [HEAD,
+                row("KX", "Incasare ramburs (KX)", "2026-09-01", 500000001, -60.0),
+                row("KM", "Decont voucher (KM)", "2026-09-01", 500000001, -5.0),
+                row("KM", "Decont voucher (KM)", "2026-09-02", "V-MKTP-1", -3.0),
+                row("ZP", "Compensare la payout (ZP)", "2026-09-17", None, 68.0),
+                # settled inside eMAG: no ZP row, date = latest document date
+                row("LF", "Incasare RoPay (LF)", "2026-10-08", 500000002, -35.0, clearing="230000001"),
+                row("C2", "Notificare transfer datorii (C2)", "2026-10-09", "0230000001", 35.0,
+                    clearing="230000001"),
+                # clearing document 0 = not cleared yet
+                row("KX", "Incasare ramburs (KX)", "2026-12-03", 500000009, -11.0, clearing=0)]
+        parsed = payouts.parse(xlsx(rows))
+        self.assertEqual(parsed["open"], 1)
+        pay, off = parsed["payouts"]
+        self.assertFalse(pay["offset"])
+        self.assertEqual([r["ref"] for r in pay["collections"]], ["500000001", "500000001"])
+        self.assertEqual([r["ref"] for r in pay["other"]], ["V-MKTP-1"])
+        self.assertTrue(off["offset"])
+        self.assertEqual(off["date"], "2026-10-09")
+        d = data()
+        res = payouts.apply(parsed, d)
+        self.assertEqual(res["marked"], 2)
+        self.assertEqual(d["orders"][0]["paid"]["amount"], 65.0)      # COD + voucher add up
+        self.assertEqual(d["orders"][0]["paid"]["date"], "2026-09-17")
+        self.assertEqual(d["orders"][1]["paid"]["date"], "2026-10-09")
+        payouts.apply(parsed, d)
+        self.assertEqual(d["orders"][0]["paid"]["amount"], 65.0)      # re-import changes nothing
 
 
 class ImageTest(unittest.TestCase):

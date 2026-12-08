@@ -4,12 +4,16 @@ eMAG's API has no payout endpoint. In the eMAG portal, Financiar > Plăți > cli
 opens the account statement filtered on that payout; "Descarcă XLS" exports it as .xlsx. Each row
 is one document, cleared ("Clearing document") by a payout:
 
-  KD Incasare card online / P6 Incasare Revolving   money collected for an order (Reference ID =
-                                                     eMAG order id), negative amount = owed to you
-  ZC Restituire card online                         a refund to the customer (Reference ID = order)
+  KD card online, P6 Revolving, KX cash on        money collected for an order (Reference ID =
+  delivery, LF RoPay, KM voucher, ...              eMAG order id), negative amount = owed to you
+  ZC card refund, RM cash-on-delivery refund, ...   a refund to the customer (Reference ID = order)
   DM Factura / DH Stornare factura                  eMAG's invoices to you (commission C-MKTP-...,
                                                      others), settled by offset in the payout
   ZP Compensare la payout                           the payout itself; its date is the payout date
+
+A group cleared without a ZP row was settled inside eMAG (collections or debts moved between eMAG's
+companies, compensations): it counts as settled on its latest document date. Clearing document 0 =
+not cleared yet.
 
 Orders get `paid = {date, payout, amount, country}` (refunds: `paid.refund`), so income can be
 counted on the date the money arrived. eMAG's invoices can be added as expenses dated on the
@@ -20,15 +24,17 @@ import datetime
 import io
 import re
 import time
-import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
 M = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
-COLLECTION = ("KD", "P6")      # card online, Revolving
-REFUND = ("ZC",)
+# money collected by eMAG for an order: card online, Revolving, cash on delivery, RoPay, card/POS,
+# WBS, D2D, voucher settlement (only rows whose Reference ID is an order id count as order money)
+COLLECTION = ("KD", "P6", "KX", "LF", "LB", "D3", "D2", "KI", "KK", "KM", "DZ")
+# money given back: card, cash on delivery, Revolving (refund / storno), RoPay, WBS, D2D, voucher storno
+REFUND = ("ZC", "RM", "P7", "P8", "LM", "LS", "KJ", "KL", "KH")
 INVOICE = ("DM", "DH")         # eMAG invoice, storno invoice
 PAYOUT = ("ZP",)
 
@@ -188,8 +194,8 @@ def records(rows):
 
 def payout_id(rec):
     doc = _text(rec.get("clearing"))
-    if not doc:
-        return ""
+    if not doc or not doc.strip("0"):
+        return ""      # not cleared yet
     year = _text(rec.get("clearing_year"))
     return "%s-%s" % (year, doc) if year else doc
 
@@ -205,6 +211,7 @@ def parse(data):
             continue
         if pid not in payouts:
             payouts[pid] = {"id": pid, "country": _country(rec), "date": "", "total": 0.0, "currency": "",
+                            "offset": True, "last": "",
                             "collections": [], "refunds": [], "invoices": [], "other": []}
             order.append(pid)
         p = payouts[pid]
@@ -213,12 +220,15 @@ def parse(data):
             p["currency"] = str(rec["currency"])
         row = {"code": code, "type": str(rec.get("type") or code), "ref": _text(rec.get("ref")),
                "date": _date(rec.get("date")), "amount": round(-amount, 2)}
+        p["last"] = max(p["last"], row["date"])
+        order_ref = row["ref"].isdigit()
         if code in PAYOUT:
             p["date"] = max(p["date"], row["date"])
             p["total"] = round(p["total"] + amount, 2)
-        elif code in COLLECTION and row["ref"]:
+            p["offset"] = False
+        elif code in COLLECTION and order_ref:
             p["collections"].append(row)
-        elif code in REFUND and row["ref"]:
+        elif code in REFUND and order_ref:
             row["amount"] = round(amount, 2)          # money given back
             p["refunds"].append(row)
         elif code in INVOICE and row["ref"]:
@@ -227,6 +237,13 @@ def parse(data):
         else:
             row["amount"] = round(amount, 2)
             p["other"].append(row)
+    for pid in order:
+        p = payouts[pid]
+        if p["offset"]:
+            # cleared inside eMAG (debts/collections moved between eMAG companies, compensations): no bank
+            # payout of its own; the money counts as settled on the latest document date of the group
+            p["date"] = p["last"]
+        del p["last"]
     if not order and not open_rows:
         raise PayoutError("The file has no statement rows.")
     return {"payouts": [payouts[k] for k in order], "open": open_rows}
@@ -285,6 +302,7 @@ def preview(parsed, d, dates=None):
                                  label=", ".join(str(i.get("product") or "") for i in (o or {}).get("items") or [])))
         inv = [dict(r, state=_expense_match(d, r["ref"], r["amount"], day or r["date"])) for r in p["invoices"]]
         out.append({"id": p["id"], "country": p["country"], "date": day, "needsDate": not p["date"],
+                    "offset": p.get("offset", False),
                     "total": p["total"], "currency": p["currency"], "imported": p["id"] in imported,
                     "orders": rows, "invoices": inv, "other": p["other"]})
     return {"ok": True, "payouts": out, "open": parsed["open"]}
@@ -306,6 +324,7 @@ def apply(parsed, d, dates=None, expenses=None, now=None):
     d.setdefault("expenses", [])
     d.setdefault("payouts", [])
     marked = refunds = added = 0
+    touched = set()    # (order id, payout) set in this run: more rows for one order add up
     for p in pv["payouts"]:
         if not p["date"]:
             raise PayoutError("Set the payout date for %s first." % p["id"])
@@ -313,16 +332,23 @@ def apply(parsed, d, dates=None, expenses=None, now=None):
             o = idx.get(r["order"])
             if not o or r["state"] == "already":
                 continue
+            key = (r["kind"], r["order"], p["id"])
+            paid = dict(o.get("paid") or {})
             if r["kind"] == "collection":
-                paid = dict(o.get("paid") or {})
-                paid.update({"date": p["date"], "payout": p["id"], "amount": r["amount"], "country": p["country"]})
-                o["paid"] = paid
-                marked += 1
+                if key in touched:
+                    paid["amount"] = round(paid.get("amount", 0) + r["amount"], 2)
+                else:
+                    paid.update({"date": p["date"], "payout": p["id"], "amount": r["amount"],
+                                 "country": p["country"]})
+                    marked += 1
             else:
-                paid = dict(o.get("paid") or {})
-                paid["refund"] = {"date": p["date"], "payout": p["id"], "amount": r["amount"]}
-                o["paid"] = paid
-                refunds += 1
+                ref = paid.get("refund") if key in touched else None
+                paid["refund"] = {"date": p["date"], "payout": p["id"],
+                                  "amount": round((ref or {}).get("amount", 0) + r["amount"], 2)}
+                if not ref:
+                    refunds += 1
+            touched.add(key)
+            o["paid"] = paid
         for r in p["invoices"]:
             if r["ref"] not in want or r["state"] == "exists":
                 continue

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.1 (2026-12-09)
+
+- eMAG payout import reads the full account statement: cash on delivery, RoPay and voucher payments now mark orders paid too, several payments for one order add up, and collections eMAG settled inside its own companies (no bank payout of their own) count on their last document date. Rows not cleared yet are skipped.
+
 ## 1.21.0 (2026-12-09)
 
 - Import eMAG payouts on the Orders page: in the eMAG portal open Financiar > Plăți, click a payout's total and use Descarcă XLS, then Import eMAG payout in Atelier and pick the file. Atelier shows what it will do, then marks each order in that payout as paid on the payout date (💰 under the status), records refunds, and can add eMAG's invoices settled in the payout (commissions and others) as expenses dated on the payout. The Taxes page now counts an order's income on its payout date once imported, else on the order date. Importing the same file again changes nothing.
