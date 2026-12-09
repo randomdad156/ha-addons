@@ -7,6 +7,7 @@ Installs the Atelier print relay for the current Windows user.
 - finds the COM port of the paired Bluetooth printer (or uses -Port)
 - keeps the existing key, or makes a new one
 - starts the relay now and at every logon (Startup folder, no window)
+- adds a watchdog task that starts it again within 5 minutes if it ever stops
 - adds "Send to > Atelier label printer" for PDFs (installs the PDF reader, pypdfium2)
 - allows it through Windows Firewall for the local network (asks for admin once)
 Prints the address and key to enter in Atelier.
@@ -22,6 +23,7 @@ $dir = Join-Path $env:USERPROFILE "AtelierPrintRelay"   # not AppData: Store Pyt
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item (Join-Path $PSScriptRoot "atelier_print_relay.py") $dir -Force
 Copy-Item (Join-Path $PSScriptRoot "atelier_print_file.py") $dir -Force
+Copy-Item (Join-Path $PSScriptRoot "atelier_relay_watchdog.py") $dir -Force
 $script = Join-Path $dir "atelier_print_relay.py"
 
 # --- the printer's Bluetooth serial port
@@ -54,6 +56,15 @@ $s.TargetPath = $pyw
 $s.Arguments = '"' + $script + '"'
 $s.WorkingDirectory = $dir
 $s.Save()
+
+# --- watchdog: every 5 minutes, start the relay again if it is not running (this user, no window)
+$action = New-ScheduledTaskAction -Execute $pyw -Argument ('"' + (Join-Path $dir "atelier_relay_watchdog.py") + '"') -WorkingDirectory $dir
+$every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+    -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+Register-ScheduledTask -TaskName "Atelier print relay watchdog" -Action $action -Trigger $every -Settings $settings `
+    -Principal $principal -Description "Starts the Atelier print relay again if it stops" -Force | Out-Null
 
 # --- Send to > Atelier label printer (print PDFs from this computer)
 $py = Join-Path (Split-Path $pyw) "python.exe"

@@ -16,7 +16,8 @@ relay passes it to the printer's Bluetooth serial (COM) port.
    ```
 
    It finds the printer's COM port, starts the relay (and at every logon, without a
-   window), allows it through Windows Firewall for the local network only (one admin
+   window), adds a watchdog task that starts the relay again within 5 minutes if it
+   ever stops (Task Scheduler: "Atelier print relay watchdog"), allows it through Windows Firewall for the local network only (one admin
    prompt) and prints the two values for Atelier.
 3. In Home Assistant: Settings > Add-ons > Atelier > Configuration, set
    `printer_device` to the address it printed (e.g. `http://192.168.1.20:8732`) and
@@ -42,4 +43,5 @@ It goes through the relay, so it never collides with a label from Atelier; a pro
 
 Settings and log: `%USERPROFILE%\AtelierPrintRelay` (`config.json`, `relay.log`).
 To remove: delete "Atelier print relay" from the Startup folder
-(`shell:startup`), "Atelier label printer" from `shell:sendto`, the firewall rule of the same name and that folder.
+(`shell:startup`), the task "Atelier print relay watchdog" in Task Scheduler,
+"Atelier label printer" from `shell:sendto`, the firewall rule of the same name and that folder.
