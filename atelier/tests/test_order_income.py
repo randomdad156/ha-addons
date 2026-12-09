@@ -12,7 +12,8 @@ END = "/* ==== end order income ==== */"
 NODE = shutil.which("node")
 STUBS = ("function orderItems(o){return o.items||[];}"
          "function fmt(n){return (+n).toFixed(2);}"
-         "function escapeHtml(s){return String(s);}\n")
+         "function escapeHtml(s){return String(s);}"
+         "function roDate(d){return d.split('-').reverse().join('.');}\n")
 
 
 def run(expr):
@@ -64,3 +65,28 @@ class OrderIncomeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class PaidDotTests(unittest.TestCase):
+    def test_states(self):
+        cases = {
+            "{emag:{id:1},status:'Delivered',paid:{date:'2026-12-08',payout:'P1'}}": "paid",
+            "{emag:{id:1},status:'Returned',paid:{date:'2026-12-08',refund:{date:'2026-12-10'}}}": "refunded",
+            "{emag:{id:1},status:'Delivered'}": "unpaid",
+            "{emag:{id:1},status:'Shipped'}": "unpaid",
+            "{emag:{id:1},status:'Returned'}": "",       # nothing to collect
+            "{emag:{id:1},status:'Cancelled'}": "",
+            "{platform:'Vinted',status:'Delivered'}": "",  # paid on the spot, no payout to wait for
+            "{platform:'Local',status:'Delivered',paid:{date:'2026-12-01'}}": "paid",
+        }
+        for order, want in cases.items():
+            self.assertEqual(run("payState(%s)" % order), want, order)
+
+    def test_dot(self):
+        dot = run("payDot({emag:{id:1},status:'Delivered',paid:{date:'2026-12-08',payout:'P1'}})")
+        self.assertIn('class="paydot paid"', dot)
+        self.assertIn("Paid 08.12.2026", dot)
+        self.assertIn("P1", dot)
+        self.assertIn("Not paid yet", run("payDot({emag:{id:1},status:'Delivered'})"))
+        self.assertEqual(run("payDot({platform:'OLX',status:'Delivered'})"), "")

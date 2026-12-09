@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.22.1 (2026-12-09)
+
+- Orders: whether an order is paid is now a dot before its buttons (green paid, red still waiting for the eMAG payout, grey refunded; click it for the date and payout) instead of the line under the status, and a new Paid / Not paid filter lists only those orders.
+
 ## 1.22.0 (2026-12-09)
 
 - Orders keep what the customer paid on top of the products: the delivery fee and vouchers. eMAG orders get them automatically (older eMAG orders are filled in over the next hours, a few at each sync); for other orders type them in the order editor (Delivery fee charged, Voucher / discount). An order can also hold its invoice. Income on the Dashboard, the Orders total and the Taxes page now count the invoice amount when the order has one, else products + delivery fee - vouchers, so they match your invoices.

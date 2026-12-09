@@ -186,7 +186,7 @@ eMAG pays out about twice a month, and its API has no payout data, so Atelier re
 
 Atelier shows each payout in the file with its date and total, and every row:
 
-- **Card online / Revolving collections**: the eMAG order is marked **paid on the payout date** (💰 under the status in Orders). Rows whose order is not in Atelier are listed and left alone.
+- **Card online / Revolving collections**: the eMAG order is marked **paid on the payout date** (a green dot next to the order's buttons in Orders). Rows whose order is not in Atelier are listed and left alone.
 - **Card refunds**: recorded on the order as a refund.
 - **eMAG invoices** settled in the payout (commission `C-MKTP-…` and others): tick the ones to add as expenses, dated on the payout day (they are paid by offset). Invoices already in Expenses are recognised and left out.
 
@@ -195,6 +195,14 @@ Cash on delivery, RoPay and voucher payments count like card payments. eMAG keep
 A statement for a longer period (for example a whole year, without the payout filter) works too: every payout in it is imported. Rows not paid out yet are skipped. Importing the same file again changes nothing.
 
 The **Taxes** page counts an order's income on its payout date once it is imported, otherwise on the order date, and says how many orders use each.
+
+## Paid or not
+
+In Orders, a dot before each order's buttons shows whether the money came in: **green** paid
+(eMAG paid it out, or a payment was recorded), **red** an eMAG order still waiting for its payout,
+**grey** paid and then refunded. Click the dot for the date and the payout. Orders from other
+platforms are paid on the spot and get no dot; nor do returned or cancelled orders with nothing to
+collect. The **Paid / Not paid** filter at the top lists only those orders.
 
 ## Delivery fees, vouchers and invoices
 
