@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.22.2 (2026-12-09)
+
+- Orders: the paid dots sit in one straight column, whatever buttons an order has.
+
 ## 1.22.1 (2026-12-09)
 
 - Orders: whether an order is paid is now a dot before its buttons (green paid, red still waiting for the eMAG payout, grey refunded; click it for the date and payout) instead of the line under the status, and a new Paid / Not paid filter lists only those orders.

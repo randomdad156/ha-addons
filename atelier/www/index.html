@@ -149,12 +149,15 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
   table.rtable td::before{content:attr(data-label);position:absolute;left:0;top:7px;width:36%;text-align:left;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.3px}
   table.rtable td[data-label=""]{padding-left:0}
   table.rtable td.acts{position:static;background:none;border-top:1px solid var(--line);margin-top:4px;padding-top:8px}
+  table.rtable .payslot{margin-right:0}
   table.rtable td input,table.rtable td select{max-width:100%}
   .trk{min-width:0;max-width:none}
   .tablewrap{overflow:visible}
   .panel[style*="padding:0"] .tablewrap{padding:10px}
 }
-.paydot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;margin-right:8px;cursor:help}
+.actrow{display:flex;align-items:center;justify-content:flex-end;gap:4px}
+.payslot{flex:none;width:18px;margin-right:auto;padding-right:8px;display:flex}
+.paydot{display:inline-block;flex:none;width:10px;height:10px;border-radius:50%;cursor:help}
 .paydot.paid{background:var(--ok)} .paydot.unpaid{background:var(--danger)} .paydot.refunded{background:var(--muted)}
 .ordnote{color:var(--muted);font-size:11px;margin-top:2px;line-height:1.35}
 .ordnote a{color:inherit}
@@ -218,10 +221,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.22.1';
+const APP_VERSION='1.22.2';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.22.2',date:'2026-12-09',notes:'Orders: the paid dots sit in one straight column, whatever buttons an order has.'},
   {v:'1.22.1',date:'2026-12-09',notes:'Orders: whether an order is paid is now a dot before its buttons (green paid, red still waiting for the eMAG payout, grey refunded; click it for the date and payout) instead of the line under the status, and a new Paid / Not paid filter lists only those orders.'},
   {v:'1.22.0',date:'2026-12-09',notes:'Orders keep what the customer paid on top of the products: the delivery fee and vouchers. eMAG orders get them automatically (older eMAG orders are filled in over the next hours, a few at each sync); for other orders type them in the order editor (Delivery fee charged, Voucher / discount). An order can also hold its invoice. Income on the Dashboard, the Orders total and the Taxes page now count the invoice amount when the order has one, else products + delivery fee - vouchers, so they match your invoices.'},
   {v:'1.21.2',date:'2026-12-09',notes:'eMAG payout import: an order that already has a real payout keeps it. A group eMAG settled inside its own companies no longer replaces the payout date, whatever order you import the statements in (the preview shows it as kept).'},
@@ -1141,7 +1145,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}${chargesLine(o)}</td>
       <td class="wrap">${contactCell(o)}</td>
-      <td class="acts">${payDot(o)}${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD&&STARTCO_ON&&o.emag&&(o.emag.awb||o.emag.invoice)?`<button class="iconbtn" data-inv="${o.id}" title="${o.emag.invoice&&o.emag.invoice.id?'Invoice '+escapeHtml(o.emag.invoice.series+' '+o.emag.invoice.number):'Issue the invoice'}" style="${o.emag.invoice&&o.emag.invoice.id?'':'opacity:.45'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
+      <td class="acts"><div class="actrow"><span class="payslot">${payDot(o)}</span>${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD&&STARTCO_ON&&o.emag&&(o.emag.awb||o.emag.invoice)?`<button class="iconbtn" data-inv="${o.id}" title="${o.emag.invoice&&o.emag.invoice.id?'Invoice '+escapeHtml(o.emag.invoice.series+' '+o.emag.invoice.number):'Issue the invoice'}" style="${o.emag.invoice&&o.emag.invoice.id?'':'opacity:.45'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></div></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
   document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();const el=document.getElementById('oq');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(_){}}};
