@@ -208,10 +208,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.21.2';
+const APP_VERSION='1.22.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.22.0',date:'2026-12-09',notes:'Orders keep what the customer paid on top of the products: the delivery fee and vouchers. eMAG orders get them automatically (older eMAG orders are filled in over the next hours, a few at each sync); for other orders type them in the order editor (Delivery fee charged, Voucher / discount). An order can also hold its invoice. Income on the Dashboard, the Orders total and the Taxes page now count the invoice amount when the order has one, else products + delivery fee - vouchers, so they match your invoices.'},
   {v:'1.21.2',date:'2026-12-09',notes:'eMAG payout import: an order that already has a real payout keeps it. A group eMAG settled inside its own companies no longer replaces the payout date, whatever order you import the statements in (the preview shows it as kept).'},
   {v:'1.21.1',date:'2026-12-09',notes:'eMAG payout import reads the full account statement: cash on delivery, RoPay and voucher payments now mark orders paid too, several payments for one order add up, and collections eMAG settled inside its own companies (no bank payout of their own) count on their last document date. Rows not cleared yet are skipped.'},
   {v:'1.21.0',date:'2026-12-09',notes:"Import eMAG payouts on the Orders page: in the eMAG portal open Financiar > Plăți, click a payout's total and use Descarcă XLS, then Import eMAG payout in Atelier and pick the file. Atelier shows what it will do, then marks each order in that payout as paid on the payout date (💰 under the status), records refunds, and can add eMAG's invoices settled in the payout (commissions and others) as expenses dated on the payout. The Taxes page now counts an order's income on its payout date once imported, else on the order date. Importing the same file again changes nothing."},
@@ -926,7 +927,17 @@ function computePrice(prod, platformName){
 function orderItems(o){return (o.items&&o.items.length)?o.items:[{product:o.product||'',quantity:+o.quantity||1,itemSellPrice:+o.itemSellPrice||0}];}
 function orderQty(o){return orderItems(o).reduce((s,i)=>s+(+i.quantity||0),0);}
 function orderLabel(o){return orderItems(o).map(i=>((+i.quantity||0)>1?i.quantity+'\u00d7 ':'')+i.product).join(', ');}
+/* ==== order income (tests/test_order_income.py runs this block in node) ==== */
 function orderTotal(o){return orderItems(o).reduce((s,i)=>s+(+i.itemSellPrice||0)*(+i.quantity||0),0);}
+/* What the customer pays on top of the products: delivery fee and vouchers (negative), in lei. */
+function orderCharges(o){const c=o.charges||{};return (+c.shipping||0)+(+c.voucher||0);}
+function orderPays(o){return orderTotal(o)+orderCharges(o);}
+/* The order's invoice {number, date, ron, currency, total}: Atelier's own, or one issued through StartCo in lei. */
+function orderInvoice(o){const i=o.invoice;if(i&&i.number)return i;const e=o.emag&&o.emag.invoice;if(e&&e.number&&(e.currency||'RON')==='RON'&&e.total!=null)return {number:(e.series?e.series+' ':'')+e.number,ron:+e.total};return null;}
+/* Income from an order: the invoice amount when there is one, else products + delivery fee - vouchers. */
+function orderIncome(o){const i=orderInvoice(o);return i&&i.ron!=null&&i.ron!==''?+i.ron:orderPays(o);}
+function chargesLine(o){const c=o.charges||{},inv=orderInvoice(o),out=[];if(+c.shipping)out.push('+'+fmt(c.shipping)+' delivery');if(+c.voucher)out.push(fmt(c.voucher)+' voucher');if(inv)out.push('🧾 '+escapeHtml(inv.number)+(inv.ron!=null&&inv.ron!==''?' · '+fmt(inv.ron):''));return out.length?'<div style="color:var(--muted);font-size:11px">'+out.join('<br>')+'</div>':'';}
+/* ==== end order income ==== */
 function countsAsIncome(o){return state.settings.incomeCountsStatuses.includes(o.status);}
 // When the money arrived: the eMAG payout date once a statement was imported, else the order date.
 function orderIncomeDate(o){return (o.paid&&o.paid.date)||o.orderDate;}
@@ -941,7 +952,7 @@ function ordersForYear(){return state.orders.filter(o=>inViewYear(o.orderDate));
 function expensesForYear(){return state.expenses.filter(e=>inViewYear(e.date));}
 function monthlyAgg(){
   const inc=Array(12).fill(0),exp=Array(12).fill(0);
-  state.orders.forEach(o=>{if(!inViewYear(o.orderDate))return;const m=monthOf(o.orderDate);if(m!=null&&countsAsIncome(o))inc[m]+=orderTotal(o);});
+  state.orders.forEach(o=>{if(!inViewYear(o.orderDate))return;const m=monthOf(o.orderDate);if(m!=null&&countsAsIncome(o))inc[m]+=orderIncome(o);});
   state.expenses.forEach(e=>{if(!inViewYear(e.date))return;const m=monthOf(e.date);if(m!=null)exp[m]+=(+e.cost||0);});
   return {inc,exp};
 }
@@ -1117,7 +1128,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   if(f.platform)rows=rows.filter(o=>o.platform===f.platform);
   if(f.month!=='')rows=rows.filter(o=>monthOf(o.orderDate)==+f.month);
   rows.sort((a,b)=>{let x=a[f.sort],y=b[f.sort];if(f.sort==='itemSellPrice'){x=orderTotal(a);y=orderTotal(b);}else if(f.sort==='quantity'){x=orderQty(a);y=orderQty(b);}else if(f.sort==='product'){x=orderLabel(a).toLowerCase();y=orderLabel(b).toLowerCase();}if(x<y)return -1*f.dir;if(x>y)return 1*f.dir;return (b.createdAt||0)-(a.createdAt||0);});
-  const sumTotal=rows.reduce((s,o)=>s+orderTotal(o),0);
+  const sumTotal=rows.reduce((s,o)=>s+orderIncome(o),0);
   content.innerHTML=`
   <div class="filters">
     <input type="search" id="oq" placeholder="Search product / contact / notes" value="${escapeHtml(f.q)}">
@@ -1137,7 +1148,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td class="num">${orderQty(o)}</td>
       <td>${escapeHtml(o.platform)}</td>
       <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}${paidLine(o)}</td>
-      <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}</td>
+      <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}${chargesLine(o)}</td>
       <td class="wrap">${contactCell(o)}</td>
       <td class="acts">${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD&&STARTCO_ON&&o.emag&&(o.emag.awb||o.emag.invoice)?`<button class="iconbtn" data-inv="${o.id}" title="${o.emag.invoice&&o.emag.invoice.id?'Invoice '+escapeHtml(o.emag.invoice.series+' '+o.emag.invoice.number):'Issue the invoice'}" style="${o.emag.invoice&&o.emag.invoice.id?'':'opacity:.45'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
@@ -1160,6 +1171,7 @@ function orderModal(id){
   let items=ex?orderItems(ex).map(i=>({product:i.product,quantity:+i.quantity||1,itemSellPrice:+i.itemSellPrice||0})):[{product:(productsByPopularity()[0]&&productsByPopularity()[0].name)||'',quantity:1,itemSellPrice:0}];
   if(!o.platform)o.platform=defaultChannelFor(productByName(items[0].product));
   const statuses=['Pending','In Progress','Shipped','Delivered','Returned','Cancelled'];
+  const ch=(ex&&ex.charges)||{},inv0=ex?orderInvoice(ex):null;
   openModal(`<h3>${id?'Edit':'New'} order</h3>
     <div class="grid2">
       <label class="fld">Platform<select id="f_platform">${platformOptions(productByName(items[0].product),o.platform)}</select></label>
@@ -1174,6 +1186,9 @@ function orderModal(id){
         <div id="f_items" style="display:flex;flex-direction:column;gap:8px"></div>
         <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" class="btn sm ghost" id="f_addItem">+ Add item</button><span class="note" id="f_ototal"></span></div>
       </div>
+      <label class="fld">Delivery fee charged (${cur()})<input type="number" step="0.01" min="0" id="f_ship" value="${+ch.shipping?ch.shipping:''}" placeholder="0"></label>
+      <label class="fld">Voucher / discount (${cur()})<input type="number" step="0.01" min="0" id="f_disc" value="${+ch.voucher?Math.abs(ch.voucher):''}" placeholder="0"></label>
+      ${inv0?`<div class="note" style="grid-column:1/3">🧾 Invoice <b>${escapeHtml(inv0.number)}</b>${inv0.date?' of '+escapeHtml(roDate(inv0.date)):''}${inv0.ron!=null&&inv0.ron!==''?' · '+money(inv0.ron):''}${inv0.currency&&inv0.currency!=='RON'&&inv0.total!=null?' ('+fmt(inv0.total)+' '+escapeHtml(inv0.currency)+')':''}. The Taxes page counts the invoice amount.</div>`:''}
       <label class="fld" style="grid-column:1/3">Notes<textarea id="f_notes" rows="2">${escapeHtml(o.notes||'')}</textarea></label>
     </div>
     <div class="actions">
@@ -1181,7 +1196,7 @@ function orderModal(id){
       <button class="btn" id="f_save">${id?'Save':'Add order'}</button>
     </div>`);
   const wrap=document.getElementById('f_items');
-  function totalLbl(){const t=items.reduce((s,i)=>s+(+i.itemSellPrice||0)*(+i.quantity||0),0);document.getElementById('f_ototal').innerHTML='Order total: <b>'+money(t)+'</b>';}
+  function totalLbl(){const t=items.reduce((s,i)=>s+(+i.itemSellPrice||0)*(+i.quantity||0),0);const extra=(+val('f_ship')||0)-Math.abs(+val('f_disc')||0);document.getElementById('f_ototal').innerHTML='Order total: <b>'+money(t)+'</b>'+(extra?' · customer pays: <b>'+money(t+extra)+'</b>':'');}
   function rowsHtml(){
     const plat=val('f_platform');
     wrap.innerHTML=items.map((it,idx)=>{
@@ -1202,9 +1217,12 @@ function orderModal(id){
   }
   document.getElementById('f_addItem').onclick=()=>{items.push({product:(productsByPopularity()[0]&&productsByPopularity()[0].name)||'',quantity:1,itemSellPrice:0});rowsHtml();};
   document.getElementById('f_platform').onchange=rowsHtml;
+  ['f_ship','f_disc'].forEach(k=>document.getElementById(k).oninput=totalLbl);
   rowsHtml();
   document.getElementById('f_save').onclick=()=>{
     const obj={platform:val('f_platform'),orderDate:val('f_orderDate'),status:val('f_status'),pointOfContact:val('f_contact'),phone:val('f_phone').trim(),notes:val('f_notes'),items:items.map(i=>({product:i.product,quantity:+i.quantity||1,itemSellPrice:+i.itemSellPrice||0}))};
+    const ship=Math.round((+val('f_ship')||0)*100)/100,disc=Math.round(Math.abs(+val('f_disc')||0)*100)/100;
+    if((ex&&ex.charges)||ship||disc)obj.charges={shipping:ship,voucher:disc?-disc:0};
     let relinked=false;
     if(HA_BUILD&&document.getElementById('f_emagId')&&!(o.emag&&o.emag.awb)){
       const eid=parseInt(String(val('f_emagId')).replace(/\D/g,''),10),ec=val('f_emagCountry')||'ro';
@@ -1473,9 +1491,9 @@ function platformModal(i){
 /* ---- Taxes (D212) ---- */
 function taxY(y){return Object.assign({minWage:d212MinWage(y),salaryCovers:true,gross:'',expenses:'',lossCarried:'',eurAvg:'',otherMe:'',otherCo:''},state.tax.years[String(y)]||{});}
 function taxYSet(y,patch){const k=String(y);state.tax.years[k]=Object.assign({},state.tax.years[k]||{},patch);save();}
-function taxAtelierGross(y){return state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o)).reduce((a,o)=>a+orderTotal(o),0);}
+function taxAtelierGross(y){return state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o)).reduce((a,o)=>a+orderIncome(o),0);}
 // Year y's income orders: how many have an eMAG payout date and how many still go by the order date.
-function taxPaidCounts(y){const r=state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o));const paid=r.filter(o=>o.paid&&o.paid.date).length;return {paid,unpaid:r.length-paid};}
+function taxPaidCounts(y){const r=state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o));const paid=r.filter(o=>o.paid&&o.paid.date).length;const inv=r.filter(o=>orderInvoice(o)).length;return {paid,unpaid:r.length-paid,invoiced:inv,noInvoice:r.length-inv};}
 function taxAtelierExpenses(y){return state.expenses.filter(e=>yearOf(e.date)===y&&!e.nonDeductible).reduce((a,e)=>a+(+e.cost||0),0);}
 function taxProp(id){return state.tax.properties.find(p=>p.id===id);}
 function taxCoName(){return (state.tax.coOwner||'').trim()||'Co-owner';}
@@ -1518,7 +1536,7 @@ function renderTaxes(){
   <div class="panel">
     <h2>PFA · sistem real <span class="hint">income of ${y}</span></h2>
     <div class="grid2">
-      <label class="fld">Gross income (lei)<input type="number" step="1" id="t_gross" value="${escapeHtml(ty.gross)}" placeholder="${fmt(m.atG)}"><span class="note">Empty = Atelier's ${fmt(m.atG)} lei (orders counted as income${(function(){const c=taxPaidCounts(y);return ': '+c.paid+' by eMAG payout date, '+c.unpaid+' by order date';})()}). The D212 counts money actually received in ${y}: import eMAG's payout statements on the Orders page (Import eMAG payout) so each order counts on the day you were paid.</span></label>
+      <label class="fld">Gross income (lei)<input type="number" step="1" id="t_gross" value="${escapeHtml(ty.gross)}" placeholder="${fmt(m.atG)}"><span class="note">Empty = Atelier's ${fmt(m.atG)} lei (orders counted as income${(function(){const c=taxPaidCounts(y);return ': '+c.paid+' by eMAG payout date, '+c.unpaid+' by order date; '+c.invoiced+' at their invoice amount, '+c.noInvoice+' at products + delivery fee - vouchers';})()}). The D212 counts money actually received in ${y}: import eMAG's payout statements on the Orders page (Import eMAG payout) so each order counts on the day you were paid.</span></label>
       <label class="fld">Deductible expenses (lei)<input type="number" step="1" id="t_exp" value="${escapeHtml(ty.expenses)}" placeholder="${fmt(m.atE)}"><span class="note">Empty = Atelier's ${fmt(m.atE)} lei (expenses of ${y} marked deductible, by date paid). Equipment above the fixed-asset limit is depreciated over years, not deducted at once.</span></label>
       <label class="fld">Losses carried forward (lei)<input type="number" step="1" min="0" id="t_loss" value="${escapeHtml(ty.lossCarried)}" placeholder="0"><span class="note">PFA losses of the last 5 years not used yet (row 5 of earlier declarations).</span></label>
       <label class="fld">Minimum gross wage on 1 January ${y} (lei)<input type="number" step="1" id="t_w" value="${escapeHtml(ty.minWage)}"><span class="note">The thresholds below are counted in this wage: 6 × = ${fmt(6*m.W)}, 12 × = ${fmt(12*m.W)}, 24 × = ${fmt(24*m.W)} lei.</span></label>

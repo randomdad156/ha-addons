@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.22.0 (2026-12-09)
+
+- Orders keep what the customer paid on top of the products: the delivery fee and vouchers. eMAG orders get them automatically (older eMAG orders are filled in over the next hours, a few at each sync); for other orders type them in the order editor (Delivery fee charged, Voucher / discount). An order can also hold its invoice. Income on the Dashboard, the Orders total and the Taxes page now count the invoice amount when the order has one, else products + delivery fee - vouchers, so they match your invoices.
+
 ## 1.21.2 (2026-12-09)
 
 - eMAG payout import: an order that already has a real payout keeps it. A group eMAG settled inside its own companies no longer replaces the payout date, whatever order you import the statements in (the preview shows it as kept).

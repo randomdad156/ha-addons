@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-from emag_sync import CURRENCY, LABEL, EmagError, connection, gross_price, log
+from emag_sync import CURRENCY, LABEL, EmagError, connection, gross_price, log, order_charges
 
 BASE = "https://api.cloud.startco.ro"
 VAT = 0                          # not a VAT payer
@@ -166,10 +166,9 @@ def lines(order):
             continue
         out.append({"name": str(line.get("name") or line.get("part_number") or "Produs")[:250],
                     "price": round(gross_price(line), 2), "qty": qty})
-    shipping = _f(order.get("shipping_tax"))
+    shipping, vouchers = order_charges(order)
     if shipping:
         out.append({"name": "Transport", "price": round(shipping, 2), "qty": 1})
-    vouchers = sum(_f(v.get("sale_price")) + _f(v.get("sale_price_vat")) for v in order.get("vouchers") or [])
     if vouchers:
         out.append({"name": "Voucher eMAG", "price": round(vouchers, 2), "qty": 1})
     for p in out:

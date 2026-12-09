@@ -1,0 +1,66 @@
+"""How much income an order brings (Orders, dashboard, Taxes): the invoice amount when the order has
+an invoice, else products + delivery fee - vouchers. Runs the app's own block in node."""
+import json
+import os
+import shutil
+import subprocess
+import unittest
+
+TEMPLATE = os.path.join(os.path.dirname(__file__), "..", "build", "app_template.html")
+START = "/* ==== order income"
+END = "/* ==== end order income ==== */"
+NODE = shutil.which("node")
+STUBS = ("function orderItems(o){return o.items||[];}"
+         "function fmt(n){return (+n).toFixed(2);}"
+         "function escapeHtml(s){return String(s);}\n")
+
+
+def run(expr):
+    with open(TEMPLATE, encoding="utf-8") as f:
+        s = f.read()
+    i = s.index(START)
+    js = STUBS + s[i:s.index(END, i)] + "\nprocess.stdout.write(JSON.stringify(" + expr + "));\n"
+    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=30)
+    if out.returncode:
+        raise AssertionError(out.stderr)
+    return json.loads(out.stdout)
+
+
+ITEMS = "items:[{product:'Lamp',quantity:1,itemSellPrice:35.76}]"
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class OrderIncomeTests(unittest.TestCase):
+    def test_products_only(self):
+        self.assertAlmostEqual(run("orderIncome({%s})" % ITEMS), 35.76)
+
+    def test_delivery_fee_and_voucher_count(self):
+        # lamp fully covered by a voucher, 10 lei delivery: the customer paid 10
+        self.assertAlmostEqual(run("orderIncome({%s,charges:{shipping:10,voucher:-35.76}})" % ITEMS), 10)
+        self.assertAlmostEqual(run("orderIncome({%s,charges:{shipping:12.99,voucher:0}})" % ITEMS), 48.75)
+
+    def test_invoice_amount_wins(self):
+        self.assertAlmostEqual(run("orderIncome({%s,charges:{shipping:12.99},invoice:{number:'F-AV-20269002',"
+                                   "ron:50.1}})" % ITEMS), 50.1)
+
+    def test_invoice_without_lei_amount_falls_back(self):
+        self.assertAlmostEqual(run("orderIncome({%s,invoice:{number:'X 1',ron:''}})" % ITEMS), 35.76)
+
+    def test_foreign_startco_invoice_is_not_taken_as_lei(self):
+        self.assertAlmostEqual(run("orderIncome({%s,emag:{invoice:{series:'F-AV-2026',number:3,total:2320.8,"
+                                   "currency:'HUF'}}})" % ITEMS), 35.76)
+        self.assertAlmostEqual(run("orderIncome({%s,emag:{invoice:{series:'F-AV-2026',number:4,total:40,"
+                                   "currency:'RON'}}})" % ITEMS), 40)
+
+    def test_line_under_the_total(self):
+        line = run("chargesLine({%s,charges:{shipping:10,voucher:-35.76},invoice:{number:'F-AV-20269001',ron:10}})"
+                   % ITEMS)
+        self.assertIn("+10.00 delivery", line)
+        self.assertIn("-35.76 voucher", line)
+        self.assertIn("F-AV-20269001", line)
+        self.assertTrue(line.endswith("10.00</div>"))
+        self.assertEqual(run("chargesLine({%s})" % ITEMS), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

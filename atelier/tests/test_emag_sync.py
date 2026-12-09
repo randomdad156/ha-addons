@@ -797,6 +797,92 @@ class LinkTests(unittest.TestCase):
             self.assertFalse(emag_sync.is_cashed(v), v)
 
 
+class ChargesTests(unittest.TestCase):
+    """Orders keep the delivery fee and vouchers the customer paid (order.charges, in lei)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.client = FakeClient()
+        self.store = MemStore(atelier_data())
+        self.notes = FakeNotifier()
+        self.clock = [NOW]
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make(self, country="ro", rates=None):
+        return emag_sync.Sync(self.client, self.store, self.notes, {"poll_minutes": 5},
+                              os.path.join(self.tmp, country + ".json"), clock=lambda: self.clock[0],
+                              country=country, rates=rates)
+
+    def cycle(self, s):
+        self.assertTrue(s.run_once(), s.state.get("last_error"))
+        self.clock[0] += 300
+
+    VOUCHER = [{"voucher_id": 1, "sale_price": -29.55, "sale_price_vat": -6.21}]
+
+    def test_new_order_gets_delivery_fee_and_voucher(self):
+        s = self.make()
+        self.cycle(s)
+        self.client.orders = [emag_order(300, shipping_tax=10, vouchers=self.VOUCHER)]
+        self.cycle(s)
+        o = self.store.data["orders"][0]
+        self.assertEqual(o["charges"], {"shipping": 10.0, "voucher": -35.76})
+        self.assertTrue(s.state["charges"]["300"])     # imported with its charges: never re-read for them
+
+    def test_foreign_order_is_converted_at_the_import_rate(self):
+        s = self.make("hu", rates=FakeRates({"HUF": 0.0125}))
+        self.cycle(s)
+        prods = [{"id": 1, "ext_part_number": "LAMP1", "status": 1, "quantity": 1, "sale_price": 2000,
+                  "vat": "0.27", "currency": "HUF"}]
+        self.client.orders = [emag_order(301, products=prods, shipping_tax=1000)]
+        self.cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["charges"], {"shipping": 12.5, "voucher": 0.0})
+
+    def test_older_orders_are_filled_a_few_per_cycle(self):
+        s = self.make()
+        self.cycle(s)
+        self.client.lookup = []
+        for n in range(7):
+            oid = 400 + n
+            self.store.data["orders"].append({"id": "x%d" % n, "status": "Delivered", "emag": {"id": oid, "status": 4},
+                                              "items": [{"product": "Moon lamp", "quantity": 1, "itemSellPrice": 60.5}]})
+            self.client.lookup.append(emag_order(oid, status=4, shipping_tax=12.99 if n else 0, products=[
+                {"id": 1, "ext_part_number": "LAMP1", "status": 1, "quantity": 1, "sale_price": 50.0, "vat": "0.21"}]))
+        self.cycle(s)
+        filled = [o for o in self.store.data["orders"] if "charges" in o]
+        self.assertEqual(len(filled), emag_sync.CHARGES_BUDGET)
+        self.cycle(s)
+        self.assertTrue(all("charges" in o for o in self.store.data["orders"]))
+        self.assertEqual(self.store.data["orders"][0]["charges"], {"shipping": 0, "voucher": 0})
+        self.assertEqual(self.store.data["orders"][1]["charges"], {"shipping": 12.99, "voucher": 0.0})
+        self.assertNotIn("401", s.state["orders"])     # no sync record invented for these orders
+        n = len(self.client.calls)
+        self.cycle(s)
+        self.assertEqual([c for c in self.client.calls[n:] if c[0] == "/order/read" and "id" in (c[1] or {})], [])
+
+    def test_missing_order_is_not_asked_again(self):
+        s = self.make()
+        self.cycle(s)
+        self.client.lookup = []
+        self.store.data["orders"].append({"id": "g", "status": "Delivered", "emag": {"id": 999, "status": 4},
+                                          "items": []})
+        self.cycle(s)
+        self.cycle(s)
+        reads = [c for c in self.client.calls if c[0] == "/order/read" and c[1] == {"id": 999}]
+        self.assertEqual(len(reads), 1)
+        self.assertNotIn("charges", self.store.data["orders"][0])
+
+    def test_charges_set_by_hand_are_kept(self):
+        s = self.make()
+        self.cycle(s)
+        self.client.lookup = [emag_order(500, status=4, shipping_tax=12.99)]
+        self.store.data["orders"].append({"id": "h", "status": "Delivered", "emag": {"id": 500, "status": 4},
+                                          "items": [], "charges": {"shipping": 5, "voucher": 0}})
+        self.cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["charges"], {"shipping": 5, "voucher": 0})
+
+
 class RatesTests(unittest.TestCase):
     XML = ('<DataSet><Body><Cube date="2026-12-03"><Rate currency="EUR">5.0912</Rate>'
            '<Rate currency="HUF" multiplier="100">1.3050</Rate></Cube></Body></DataSet>')

@@ -62,6 +62,7 @@ RMA_LOOKBACK_S = 60 * 86400
 AWB_TRACK_DAYS = 30
 PHONE_BACKFILL_MAX = 30         # open orders imported before phones were kept: read at most this many per pass
 KEEP_ORDERS_DAYS = 120
+CHARGES_BUDGET = 5              # eMAG order reads per cycle to fill older orders' delivery fee and vouchers
 LINK_BUDGET = 15                # eMAG order reads per cycle for orders linked by hand / COD checks
 COD_RECHECK_S = 3600            # how often to re-read a shipped cash-on-delivery order
 
@@ -347,6 +348,40 @@ def gross_price(line):
     return round(sp * (1 + vat), 2)
 
 
+def _num(v):
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def order_charges(order):
+    """What the customer pays on top of the products, in the order's currency: the delivery fee
+    (shipping_tax) and the vouchers (negative). Products + these = the invoice total."""
+    shipping = _num(order.get("shipping_tax"))
+    vouchers = sum(_num(v.get("sale_price")) + _num(v.get("sale_price_vat")) for v in order.get("vouchers") or [])
+    return round(shipping, 2), round(vouchers, 2)
+
+
+def products_total(order):
+    """The products' total in the order's currency (lines still in the order)."""
+    total = 0.0
+    for line in order.get("products") or []:
+        try:
+            if int(line.get("status", 1)) == 0:
+                continue
+        except (TypeError, ValueError):
+            pass
+        total += gross_price(line) * max(0, int(line.get("quantity") or 0))
+    return round(total, 2)
+
+
+def charges_in_ron(order, rate):
+    """The order's delivery fee and vouchers in RON as Atelier stores them (order.charges)."""
+    shipping, vouchers = order_charges(order)
+    return {"shipping": round(shipping * rate, 2), "voucher": round(vouchers * rate, 2)}
+
+
 def line_keys(line):
     keys = [norm_key(line.get(k)) for k in ("ext_part_number", "part_number", "product_id", "part_number_key")]
     return [k for k in keys if k]
@@ -609,6 +644,8 @@ class Sync:
             result = {}
             self.store.mutate(lambda d: self._import_order(d, o, result))
             rec["linked"] = bool(result.get("imported"))
+            if rec["linked"]:
+                self.state.setdefault("charges", {})[oid] = True
             self._notify_new_order(o, result)
             if self.on_new_order and status in (1, 2):
                 try:
@@ -630,6 +667,8 @@ class Sync:
                 if phone:
                     self.store.mutate(lambda d: self._fill_phone(d, oid, phone))
                 rec["phone"] = True
+            if rec.get("linked"):
+                self._charges_once(o)
             old = rec.get("status")
             if old != status:
                 rec["status"] = status
@@ -801,7 +840,7 @@ class Sync:
             note += " - " + city
         if unlinked:
             note += " - not linked to an Atelier product: " + ", ".join(unlinked)
-        orders.append({
+        new = {
             "id": new_uid(created * 1000),
             "createdAt": int(created * 1000),
             "orderDate": str(o.get("date") or fmt_ts(created))[:10],
@@ -812,7 +851,10 @@ class Sync:
             "notes": note,
             "items": items,
             "emag": {"id": oid, "status": int(o.get("status", 1)), "country": self.country},
-        })
+        }
+        if rate:
+            new["charges"] = charges_in_ron(o, rate)
+        orders.append(new)
         result["imported"] = True
         result["currency"] = currency
         result["original_total"] = original_total
@@ -825,6 +867,45 @@ class Sync:
             if float(it.get("qty") or 0) <= threshold < before.get(it.get("id"), 0)
         ]
         return True
+
+    def _fill_charges(self, d, o):
+        """Give an Atelier order linked to eMAG order o its delivery fee and vouchers (order.charges)
+        when it has none yet. Foreign currency uses the rate the order's prices were saved at."""
+        oid = str(o.get("id"))
+        for x in d.get("orders") or []:
+            em = x.get("emag") or {}
+            if str(em.get("id")) != oid or not self._mine(em):
+                continue
+            if "charges" in x:
+                return False
+            shipping, vouchers = order_charges(o)
+            if not shipping and not vouchers:
+                x["charges"] = {"shipping": 0, "voucher": 0}
+                return True
+            mine = sum(_num(i.get("itemSellPrice")) * _num(i.get("quantity")) for i in x.get("items") or [])
+            theirs = products_total(o)
+            currency = next((str(l["currency"]).upper() for l in o.get("products") or [] if l.get("currency")),
+                            self.currency)
+            if currency == "RON":
+                rate = 1.0
+            elif mine > 0 and theirs > 0:
+                rate = mine / theirs
+            else:
+                rate = self.rates.rate(currency) if self.rates else None
+            if not rate:
+                return False
+            x["charges"] = charges_in_ron(o, rate)
+            return True
+        return False
+
+    def _charges_once(self, o):
+        """Fill order.charges the first time a linked order is read again (at most once per order)."""
+        done = self.state.setdefault("charges", {})
+        oid = str(o.get("id"))
+        if done.get(oid):
+            return
+        done[oid] = True
+        self.store.mutate(lambda d: self._fill_charges(d, o))
 
     def _set_order_status(self, d, oid, new_status, emag_status=None):
         for x in d.get("orders") or []:
@@ -899,7 +980,7 @@ class Sync:
         eMAG status yet); shipped cash-on-delivery orders without an Atelier AWB are re-read hourly
         to catch the delivery (eMAG only tracks AWBs created through the API)."""
         d = self.store.read() or {}
-        new_links, cod_watch = [], []
+        new_links, cod_watch, no_charges = [], [], []
         for x in d.get("orders") or []:
             em = x.get("emag") or {}
             if not em.get("id") or not self._mine(em):
@@ -909,6 +990,8 @@ class Sync:
                 new_links.append(oid)
                 continue
             rec = self.state["orders"].get(oid)
+            if "charges" not in x and not self.state.setdefault("charges", {}).get(oid):
+                no_charges.append(oid)
             if (rec and rec.get("cod") and rec.get("status") == 4 and not rec.get("delivered")
                     and not rec.get("awb") and not em.get("awb") and x.get("status") != "Delivered"
                     and now - rec.get("seen", now) <= AWB_TRACK_DAYS * 86400
@@ -929,6 +1012,17 @@ class Sync:
                                  "emag-link-" + oid)
                 continue
             self._apply_link(o, now)
+        # orders saved before Atelier kept the delivery fee and vouchers: a few per run
+        for oid in no_charges[:CHARGES_BUDGET]:
+            try:
+                o = self._read_order(oid)
+            except EmagError as e:
+                log("could not read order %s for its delivery fee: %s" % (oid, e))
+                break
+            if o:
+                self._charges_once(o)
+            else:
+                self.state.setdefault("charges", {})[oid] = True
 
     def _apply_link(self, o, now):
         oid = str(o["id"])
@@ -947,6 +1041,7 @@ class Sync:
             if r not in rec["awb"]:
                 rec["awb"].append(r)
         self.store.mutate(lambda d: self._set_order_status(d, oid, TO_ATELIER.get(status), status))
+        self._charges_once(o)
         self._check_cod(o, oid, rec)
 
     def import_one(self, order_id):

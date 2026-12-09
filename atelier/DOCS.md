@@ -196,14 +196,26 @@ A statement for a longer period (for example a whole year, without the payout fi
 
 The **Taxes** page counts an order's income on its payout date once it is imported, otherwise on the order date, and says how many orders use each.
 
+## Delivery fees, vouchers and invoices
+
+Every order keeps what the customer paid on top of the products: the **delivery fee** and any
+**voucher** (a discount). eMAG orders get both from eMAG automatically; orders imported before
+Atelier 1.22.0 are filled in over the next hours, a few at each sync. For other orders type them
+in the order editor (**Delivery fee charged**, **Voucher / discount**). Orders shows them under the
+price, with the invoice number when the order has an invoice (🧾).
+
+Income (Dashboard, the Orders total, Taxes) is the **invoice amount** when the order has an
+invoice, otherwise products + delivery fee − voucher: the amount the customer paid.
+
 ## Taxes (D212)
 
 The **Taxes** page works out the figures for the yearly Declarația unică (D212) and prints them
 in the order of ANAF's web form (anaf.ro/declaratii/duf). Pick the income year at the top right.
 Filing stays manual: type the numbers into the form, generate its PDF and upload it in SPV by 25 May.
 
-- **PFA (sistem real):** gross income defaults to the year's orders counted as income (by order
-  date) and deductible expenses to the year's expenses with **Deductible for tax** ticked (by
+- **PFA (sistem real):** gross income defaults to the year's orders counted as income, each on
+  its payout date when imported (else its order date) and at its invoice amount when it has one
+  (else products + delivery fee − vouchers, see below), and deductible expenses to the year's expenses with **Deductible for tax** ticked (by
   date). Type your own totals when they differ, for example money actually received in the year.
   Add losses carried forward from earlier declarations. Atelier then works out:
   - CAS (25%, due from 12 minimum wages);
