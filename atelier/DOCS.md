@@ -207,6 +207,10 @@ notification for a new request includes the reason. The **Returns** filter at th
 open return requests, or every order with one. Requests the customer has not finished filling in
 are left out until they are sent.
 
+eMAG's API sends the return reason only as a code. Atelier shows the text for the codes it knows
+(the reasons customers have used so far); a new code shows as "reason code N" (its text is on the
+request in the eMAG portal) and the add-on log lists it so it can be added.
+
 ## Paid or not
 
 In Orders, a dot before each order's buttons shows whether the money came in: **green** paid

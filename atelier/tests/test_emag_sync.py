@@ -370,6 +370,15 @@ class SyncTests(unittest.TestCase):
 
     def test_reason_shapes(self):
         self.assertEqual(emag_sync.rma_reasons({"return_reason": 3}), ["reason code 3"])
+        self.assertEqual(emag_sync.rma_reasons({"products": [{"return_reason": 121}]}),
+                         ["Am gasit produsul la un pret mai bun, la un alt magazin"])
+        self.assertEqual(emag_sync.rma_reasons({"products": [{"return_reason": "43"}]}),
+                         ["Am primit alt produs decat cel comandat"])
+        self.assertEqual(emag_sync.rma_reason_path({"products": [{"return_reason": 121}]}),
+                         "Vreau sa returnez un produs functional › Am gasit produsul la un pret mai bun › La un alt magazin")
+        self.assertEqual(emag_sync.rma_awb({"awbs": [{"reservation_id": 7, "awb": [{"awb_number": "1ONBLR000000001"}]}]}),
+                         "1ONBLR000000001")
+        self.assertEqual(emag_sync.rma_kept({"products": [{"retained_amount": "5.5"}, {"retained_amount": None}]}), 5.5)
         self.assertEqual(emag_sync.rma_reasons({"return_reason": "Defect"}), ["Defect"])
         self.assertEqual(emag_sync.rma_reasons({"products": [{"return_reason": "Defect"}, {"return_reason": "Defect"}]}),
                          ["Defect"])

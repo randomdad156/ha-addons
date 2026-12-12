@@ -224,10 +224,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.23.0';
+const APP_VERSION='1.23.1';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.23.1',date:'2026-12-12',notes:'Returns: the reason now shows as text (the eMAG API only sends a code; Atelier knows the codes seen so far, e.g. \'Am gasit produsul la un pret mai bun, la un alt magazin\'), with the full reason path in the details. The return AWB is found where eMAG puts it, and the details show what eMAG keeps from the refund.'},
   {v:'1.23.0',date:'2026-12-12',notes:"Returns: eMAG return requests now show on their order, under the status (type, status and the customer's reason; orange while open). Click for the details: reason, customer note, refund, return AWB and a link to the request in the eMAG portal. A new Returns filter lists the open return requests, and the new-return notification includes the reason."},
   {v:'1.22.2',date:'2026-12-09',notes:'Orders: the paid dots sit in one straight column, whatever buttons an order has.'},
   {v:'1.22.1',date:'2026-12-09',notes:'Orders: whether an order is paid is now a dot before its buttons (green paid, red still waiting for the eMAG payout, grey refunded; click it for the date and payout) instead of the line under the status, and a new Paid / Not paid filter lists only those orders.'},
@@ -431,8 +432,8 @@ function returnDialog(id){const o=state.orders.find(x=>x.id===id);if(!o||!o.rma)
     <div class="tablewrap"><table><tbody>
       ${row('Type',escapeHtml(r.typeText||''))}${row('Status',escapeHtml(r.statusText||'')+(returnOpen(o)?' (still open)':''))}
       ${row('Requested',r.date?escapeHtml(roDate(r.date)):'')}${row('Products',escapeHtml(r.products||''))}
-      ${row('Reason',r.reason?'<b>'+escapeHtml(r.reason)+'</b>':'<span class="note">eMAG gave no reason</span>')}
-      ${row('Customer note',escapeHtml(r.note||''))}${row('Refund',+r.refund?money(r.refund):'')}${row('Return AWB',escapeHtml(r.awb||''))}
+      ${row('Reason',r.reason?'<b>'+escapeHtml(r.reason)+'</b>'+(r.reasonPath?'<div class="note">'+escapeHtml(r.reasonPath)+'</div>':'')+(/^reason code/.test(r.reason)?'<div class="note">eMAG only sends a code for this reason; its text is in the eMAG portal.</div>':''):'<span class="note">eMAG gave no reason</span>')}
+      ${row('Customer note',escapeHtml(r.note||''))}${row('Refund',+r.refund?money(r.refund):'')}${row('Kept from the refund',+r.kept?money(r.kept):'')}${row('Return AWB',escapeHtml(r.awb||''))}
     </tbody></table></div>
     <div class="actions"><a class="btn ghost" href="https://${host}/order/rma/vendor_details_global/${encodeURIComponent(String(r.id||''))}" target="_blank" rel="noopener">Open in the eMAG portal</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
 function labelTables(root){(root||document).querySelectorAll('.content table').forEach(t=>{const head=t.tHead;if(!head||!head.rows.length)return;t.classList.add('rtable');const names=[...head.rows[0].cells].map(c=>c.textContent.trim());[...t.tBodies].forEach(b=>[...b.rows].forEach(r=>{if(r.cells.length===1)return;[...r.cells].forEach((c,i)=>{if(!c.hasAttribute('data-label'))c.setAttribute('data-label',names[i]||'');});}));});}

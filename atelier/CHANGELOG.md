@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.23.1 (2026-12-12)
+
+- Returns: the reason now shows as text (the eMAG API only sends a code; Atelier knows the codes seen so far, e.g. 'Am gasit produsul la un pret mai bun, la un alt magazin'), with the full reason path in the details. The return AWB is found where eMAG puts it, and the details show what eMAG keeps from the refund.
+
 ## 1.23.0 (2026-12-12)
 
 - Returns: eMAG return requests now show on their order, under the status (type, status and the customer's reason; orange while open). Click for the details: reason, customer note, refund, return AWB and a link to the request in the eMAG portal. A new Returns filter lists the open return requests, and the new-return notification includes the reason.

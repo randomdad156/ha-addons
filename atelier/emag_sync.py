@@ -483,6 +483,16 @@ def awb_refs(order):
     return out
 
 
+# eMAG sends the return reason as a code; the text comes from the seller portal (Retururi > a return).
+# Each code is the last step of the customer's choice: (primary, secondary[, tertiary]).
+RMA_REASONS = {
+    43: ("Vreau sa returnez un produs sigilat", "Am primit alt produs decat cel comandat"),
+    45: ("Vreau sa returnez un produs sigilat", "Alt motiv"),
+    51: ("Vreau sa returnez un produs functional", "Am comandat produsul gresit"),
+    111: ("Vreau sa returnez un produs functional", "Nu sunt multumit de produs",
+          "Produsul nu corespunde asteptarilor mele"),
+    121: ("Vreau sa returnez un produs functional", "Am gasit produsul la un pret mai bun", "La un alt magazin"),
+}
 RMA_OPEN = (2, 3, 6)     # new, acknowledged, received: the return is still going on
 REASON_KEYS = ("return_reason", "reason", "return_reason_text", "reason_text", "reason_name")
 TEXT_KEYS = ("name", "label", "text", "description", "value", "title")
@@ -501,6 +511,9 @@ def _reason_text(v):
     if v in (None, "", 0, "0"):
         return ""
     if isinstance(v, (int, float)) or str(v).strip().isdigit():
+        steps = RMA_REASONS.get(int(v))
+        if steps:
+            return ", ".join([steps[1]] + [x[0].lower() + x[1:] for x in steps[2:]]) if len(steps) > 1 else steps[0]
         return "reason code %s" % str(v).strip()
     return str(v).strip()
 
@@ -516,6 +529,19 @@ def rma_reasons(r):
     return out
 
 
+def rma_reason_path(r):
+    """The full reason as the customer chose it (primary > secondary > tertiary), for the details window."""
+    for src in [r] + [p for p in (r.get("products") or []) if isinstance(p, dict)]:
+        v = src.get("return_reason")
+        try:
+            steps = RMA_REASONS.get(int(v))
+        except (TypeError, ValueError):
+            steps = None
+        if steps:
+            return " › ".join(steps)
+    return ""
+
+
 def rma_notes(r):
     out = []
     for src in [r] + [p for p in (r.get("products") or []) if isinstance(p, dict)]:
@@ -526,8 +552,35 @@ def rma_notes(r):
     return out
 
 
+AWB_KEYS = ("awb_number", "awb_barcode", "barcode", "number", "awb")
+
+
+def _find_awb(v, depth=0):
+    if depth > 4:
+        return ""
+    if isinstance(v, list):
+        for x in v:
+            got = _find_awb(x, depth + 1)
+            if got:
+                return got
+    if isinstance(v, dict):
+        for k in AWB_KEYS:
+            x = v.get(k)
+            if isinstance(x, (str, int)) and not isinstance(x, bool) and len(str(x).strip()) >= 8:
+                return str(x).strip()
+        for x in v.values():
+            if isinstance(x, (dict, list)):
+                got = _find_awb(x, depth + 1)
+                if got:
+                    return got
+    return ""
+
+
 def rma_awb(r):
     """The return parcel's AWB number, if eMAG sends one."""
+    got = _find_awb(r.get("awbs"))
+    if got:
+        return got
     for key in ("awbs", "awb", "return_awbs"):
         val = r.get(key)
         if isinstance(val, dict):
@@ -561,6 +614,17 @@ def rma_refund(r):
     return round(total, 2)
 
 
+def rma_kept(r):
+    """What eMAG keeps from the refund for the seller (Valoare retinuta), plus the return fee."""
+    total = 0.0
+    for p in r.get("products") or []:
+        try:
+            total += float(p.get("retained_amount") or 0)
+        except (TypeError, ValueError, AttributeError):
+            pass
+    return round(total, 2)
+
+
 def rma_record(r):
     """What Atelier keeps on the order about an eMAG return request (no customer details)."""
     try:
@@ -574,11 +638,12 @@ def rma_record(r):
     rec = {"id": r.get("emag_id") or r.get("id"), "status": status,
            "statusText": RMA_STATUS.get(status, "status %s" % status),
            "type": rtype, "typeText": RMA_TYPE.get(rtype, "return"),
-           "reason": "; ".join(rma_reasons(r)), "note": " | ".join(rma_notes(r)),
+           "reason": "; ".join(rma_reasons(r)), "reasonPath": rma_reason_path(r), "note": " | ".join(rma_notes(r)),
+           "kept": rma_kept(r),
            "refund": rma_refund(r), "date": str(r.get("date") or "")[:10], "awb": rma_awb(r),
            "products": ", ".join("%sx %s" % (p.get("quantity") or 1, p.get("product_name") or "?")
                                  for p in (r.get("products") or []) if isinstance(p, dict))}
-    return {k: v for k, v in rec.items() if v not in ("", None)}
+    return {k: v for k, v in rec.items() if v not in ("", None) and not (k == "kept" and not v)}
 
 
 def is_cashed(v):
@@ -1197,14 +1262,22 @@ class Sync:
     def _sync_rmas(self, now, first):
         rmas = self.client.read_all("/rma/read", {"date_start": fmt_ts(now - RMA_LOOKBACK_S)})
         recs = self.state["rmas"]
-        if rmas and not self.state.get("logged_rma_fields"):
+        if rmas and self.state.get("logged_rma_fields") != 2:
             prods = rmas[0].get("products") or [{}]
             log("return fields seen: %s; product fields: %s; reasons: %s" % (
                 sorted(rmas[0].keys()), sorted((prods[0] if prods and isinstance(prods[0], dict) else {}).keys()),
                 [(k, x.get(k)) for r in rmas[:3] for x in [r] + [p for p in (r.get("products") or [])
                                                                  if isinstance(p, dict)]
                  for k in REASON_KEYS if x.get(k) not in (None, "")]))
-            self.state["logged_rma_fields"] = True
+            aw = next((r.get("awbs") for r in rmas if r.get("awbs")), None)
+            log("return awbs look like: %s" % json.dumps(aw)[:300] if aw else "returns carry no awbs yet")
+            self.state["logged_rma_fields"] = 2
+        unknown = sorted({str(x.get("return_reason")) for r in rmas for x in [r] + list(r.get("products") or [])
+                          if isinstance(x, dict) and str(x.get("return_reason") or "").isdigit()
+                          and int(x["return_reason"]) not in RMA_REASONS})
+        if unknown and unknown != self.state.get("unknown_reasons"):
+            log("return reason codes without text (add them to RMA_REASONS): %s" % ", ".join(unknown))
+            self.state["unknown_reasons"] = unknown
         shown = [r for r in rmas if str(r.get("request_status")) != "1" and r.get("order_id")]
         if shown:
             self.store.mutate(lambda d: self._attach_rmas(d, shown))
