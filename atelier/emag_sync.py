@@ -59,6 +59,7 @@ REFUSED_RE = re.compile(r"refuz|refused|returnat|returned|retur", re.I)
 ORDER_OVERLAP_S = 3 * 3600      # re-read a 3 h window so time-zone drift never loses changes
 FIRST_RUN_LOOKBACK_S = 3 * 86400
 RMA_LOOKBACK_S = 60 * 86400
+RETURN_AWB_BUDGET = 5        # AWB reads per sync for return parcels
 AWB_TRACK_DAYS = 30
 PHONE_BACKFILL_MAX = 30         # open orders imported before phones were kept: read at most this many per pass
 KEEP_ORDERS_DAYS = 120
@@ -578,6 +579,8 @@ def _find_awb(v, depth=0):
 
 def rma_awb(r):
     """The return parcel's AWB number, if eMAG sends one."""
+    if r.get("_awb"):
+        return r["_awb"]
     got = _find_awb(r.get("awbs"))
     if got:
         return got
@@ -1279,6 +1282,7 @@ class Sync:
             log("return reason codes without text (add them to RMA_REASONS): %s" % ", ".join(unknown))
             self.state["unknown_reasons"] = unknown
         shown = [r for r in rmas if str(r.get("request_status")) != "1" and r.get("order_id")]
+        self._return_awbs(shown)
         if shown:
             self.store.mutate(lambda d: self._attach_rmas(d, shown))
         for r in rmas:
@@ -1304,6 +1308,27 @@ class Sync:
                 self._notify_new_rma(r, status)
                 continue
             self._notify_rma_change(r, status)
+
+    def _return_awbs(self, rmas, budget=RETURN_AWB_BUDGET):
+        """/rma/read gives the return parcel only as {"reservation_id": …}: read its AWB number once
+        (kept in the sync state) so the order can show it."""
+        cache = self.state.setdefault("return_awbs", {})
+        for r in rmas:
+            if _find_awb(r.get("awbs")):
+                continue
+            for a in r.get("awbs") or []:
+                rid = str(a.get("reservation_id") or "") if isinstance(a, dict) else ""
+                if not rid:
+                    continue
+                if rid not in cache and budget > 0:
+                    budget -= 1
+                    try:
+                        cache[rid] = _find_awb(self.client.call("/awb/read", {"reservation_id": int(rid)}) or [])
+                    except (EmagError, ValueError):
+                        continue
+                if cache.get(rid):
+                    r["_awb"] = cache[rid]
+                    break
 
     def _attach_rmas(self, d, rmas):
         """Keep each return request on its Atelier order (order.rma), the newest when there are several."""

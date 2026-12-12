@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.23.2 (2026-12-12)
+
+- Returns: the return parcel AWB number now shows in the return details (eMAG gives only a courier reservation, so Atelier reads its AWB once).
+
 ## 1.23.1 (2026-12-12)
 
 - Returns: the reason now shows as text (the eMAG API only sends a code; Atelier knows the codes seen so far, e.g. 'Am gasit produsul la un pret mai bun, la un alt magazin'), with the full reason path in the details. The return AWB is found where eMAG puts it, and the details show what eMAG keeps from the refund.

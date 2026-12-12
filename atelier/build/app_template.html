@@ -215,10 +215,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.23.1';
+const APP_VERSION='1.23.2';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.23.2',date:'2026-12-12',notes:'Returns: the return parcel AWB number now shows in the return details (eMAG gives only a courier reservation, so Atelier reads its AWB once).'},
   {v:'1.23.1',date:'2026-12-12',notes:'Returns: the reason now shows as text (the eMAG API only sends a code; Atelier knows the codes seen so far, e.g. \'Am gasit produsul la un pret mai bun, la un alt magazin\'), with the full reason path in the details. The return AWB is found where eMAG puts it, and the details show what eMAG keeps from the refund.'},
   {v:'1.23.0',date:'2026-12-12',notes:"Returns: eMAG return requests now show on their order, under the status (type, status and the customer's reason; orange while open). Click for the details: reason, customer note, refund, return AWB and a link to the request in the eMAG portal. A new Returns filter lists the open return requests, and the new-return notification includes the reason."},
   {v:'1.22.2',date:'2026-12-09',notes:'Orders: the paid dots sit in one straight column, whatever buttons an order has.'},

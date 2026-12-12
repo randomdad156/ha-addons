@@ -368,6 +368,21 @@ class SyncTests(unittest.TestCase):
         self.run_cycle(s)
         self.assertEqual(self.store.data["orders"][0]["rma"]["statusText"], "Received")
 
+    def test_return_awb_read_from_its_reservation(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(520)]
+        self.run_cycle(s)
+        self.client.awbs[json.dumps({"reservation_id": 501}, sort_keys=True)] = [{"reservation_id": 501, "awb": [{"awb_number": "1ONBLR000000002"}]}]
+        self.client.rmas = [{"emag_id": 9000002, "order_id": 520, "request_status": 3, "return_type": 3,
+                             "awbs": [{"reservation_id": 501}], "products": [{"return_reason": 121}]}]
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["rma"]["awb"], "1ONBLR000000002")
+        n = len([c for c in self.client.calls if c[0] == "/awb/read"])
+        self.run_cycle(s)
+        self.assertEqual(len([c for c in self.client.calls if c[0] == "/awb/read" and c[1] == {"reservation_id": 501}]), 1)
+        self.assertEqual(self.store.data["orders"][0]["rma"]["awb"], "1ONBLR000000002")
+
     def test_reason_shapes(self):
         self.assertEqual(emag_sync.rma_reasons({"return_reason": 3}), ["reason code 3"])
         self.assertEqual(emag_sync.rma_reasons({"products": [{"return_reason": 121}]}),
