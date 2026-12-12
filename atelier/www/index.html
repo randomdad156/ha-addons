@@ -69,6 +69,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 td.wrap{white-space:normal;min-width:150px}
 .trk{font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;white-space:normal;min-width:240px;max-width:460px;line-height:1.35}
 .trk.bad{color:var(--danger)}
+.rmaline{font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;white-space:normal;max-width:460px;line-height:1.35}
+.rmaline.open{color:var(--warn)}
+.rmaline:hover{color:var(--text)}
 .trk:hover{color:var(--text)}
 td.acts{position:sticky;right:0;background:var(--panel);text-align:right}
 tbody tr:hover td.acts{background:var(--panel2)}
@@ -221,10 +224,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.22.2';
+const APP_VERSION='1.23.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.23.0',date:'2026-12-12',notes:"Returns: eMAG return requests now show on their order, under the status (type, status and the customer's reason; orange while open). Click for the details: reason, customer note, refund, return AWB and a link to the request in the eMAG portal. A new Returns filter lists the open return requests, and the new-return notification includes the reason."},
   {v:'1.22.2',date:'2026-12-09',notes:'Orders: the paid dots sit in one straight column, whatever buttons an order has.'},
   {v:'1.22.1',date:'2026-12-09',notes:'Orders: whether an order is paid is now a dot before its buttons (green paid, red still waiting for the eMAG payout, grey refunded; click it for the date and payout) instead of the line under the status, and a new Paid / Not paid filter lists only those orders.'},
   {v:'1.22.0',date:'2026-12-09',notes:'Orders keep what the customer paid on top of the products: the delivery fee and vouchers. eMAG orders get them automatically (older eMAG orders are filled in over the next hours, a few at each sync); for other orders type them in the order editor (Delivery fee charged, Voucher / discount). An order can also hold its invoice. Income on the Dashboard, the Orders total and the Taxes page now count the invoice amount when the order has one, else products + delivery fee - vouchers, so they match your invoices.'},
@@ -419,6 +423,18 @@ function trackDialog(id){const o=state.orders.find(x=>x.id===id);if(!o)return;co
     ${t.error?`<div class="banner"><div>⚠️ ${escapeHtml(t.error)} Check the number in the order editor.</div></div>`:''}
     ${hist?`<div class="tablewrap" style="max-height:50vh;overflow:auto"><table><tbody>${hist}</tbody></table></div>`:(t.error||t.archived?'':'<div class="note">Not checked yet - it takes up to a few minutes.</div>')}
     <div class="actions"><a class="btn ghost" href="${escapeHtml(t.url||('https://sameday.ro/#awb='+encodeURIComponent(awb)))}" target="_blank" rel="noopener">Open on ${escapeHtml((t.courier||'Sameday'))} website</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
+function returnDialog(id){const o=state.orders.find(x=>x.id===id);if(!o||!o.rma)return;const r=o.rma;
+  const host={ro:'marketplace.emag.ro',bg:'marketplace.emag.bg',hu:'marketplace.emag.hu'}[emCountry(o.emag)]||'marketplace.emag.ro';
+  const row=(k,v)=>v||v===0?`<tr><td style="color:var(--muted);white-space:nowrap;vertical-align:top">${k}</td><td>${v}</td></tr>`:'';
+  openModal(`<h3>Return request #${escapeHtml(String(r.id||''))}</h3>
+    <div class="note" style="margin-bottom:8px">${escapeHtml(o.pointOfContact||'')}${o.emag&&o.emag.id?' &middot; '+emLabel(o.emag)+' order #'+o.emag.id:''}</div>
+    <div class="tablewrap"><table><tbody>
+      ${row('Type',escapeHtml(r.typeText||''))}${row('Status',escapeHtml(r.statusText||'')+(returnOpen(o)?' (still open)':''))}
+      ${row('Requested',r.date?escapeHtml(roDate(r.date)):'')}${row('Products',escapeHtml(r.products||''))}
+      ${row('Reason',r.reason?'<b>'+escapeHtml(r.reason)+'</b>':'<span class="note">eMAG gave no reason</span>')}
+      ${row('Customer note',escapeHtml(r.note||''))}${row('Refund',+r.refund?money(r.refund):'')}${row('Return AWB',escapeHtml(r.awb||''))}
+    </tbody></table></div>
+    <div class="actions"><a class="btn ghost" href="https://${host}/order/rma/vendor_details_global/${encodeURIComponent(String(r.id||''))}" target="_blank" rel="noopener">Open in the eMAG portal</a><button class="btn" onclick="closeModal()">Close</button></div>`);}
 function labelTables(root){(root||document).querySelectorAll('.content table').forEach(t=>{const head=t.tHead;if(!head||!head.rows.length)return;t.classList.add('rtable');const names=[...head.rows[0].cells].map(c=>c.textContent.trim());[...t.tBodies].forEach(b=>[...b.rows].forEach(r=>{if(r.cells.length===1)return;[...r.cells].forEach((c,i)=>{if(!c.hasAttribute('data-label'))c.setAttribute('data-label',names[i]||'');});}));});}
 function shipSettings(){if(!state.settings.shipping)state.settings.shipping={defaultWeight:0.5,parcels:1,dropoffLocker:false};return state.settings.shipping;}
 function boxWeightDefault(){return +((state.settings.shipping||{}).boxWeight)||200;}
@@ -930,6 +946,11 @@ function payState(o){const p=o.paid;if(p&&p.date)return p.refund?'refunded':'pai
 function payDot(o){const st=payState(o);if(!st)return '';const p=o.paid||{};
   const t=st==='unpaid'?'Not paid yet':(st==='refunded'?'Paid '+roDate(p.date)+', refunded'+(p.refund&&p.refund.date?' '+roDate(p.refund.date):''):'Paid '+roDate(p.date))+(p.payout?' · eMAG payout '+p.payout:'');
   return `<span class="paydot ${st}" role="img" tabindex="0" title="${escapeHtml(t)}" aria-label="${escapeHtml(t)}" data-pay="${escapeHtml(t)}"></span>`;}
+/* eMAG return requests (order.rma, kept by the eMAG sync). Open: new, acknowledged, received. */
+function returnOpen(o){const r=o.rma;return !!(r&&[2,3,6].includes(+r.status));}
+function returnLine(o){const r=o.rma;if(!r)return '';const open=returnOpen(o);
+  const what=r.type===3?'Refund':(r.type===1||r.type===2?'Replacement':(r.typeText?r.typeText.charAt(0).toUpperCase()+r.typeText.slice(1):'Return'));
+  return `<div class="rmaline${open?' open':''}" data-rma="${escapeHtml(o.id)}" title="${escapeHtml(r.reason||'')}">↩️ ${escapeHtml(what)} · ${escapeHtml(r.statusText||'')}${r.reason?' · '+escapeHtml(r.reason):''}</div>`;}
 /* ==== end order income ==== */
 function countsAsIncome(o){return state.settings.incomeCountsStatuses.includes(o.status);}
 // When the money arrived: the eMAG payout date once a statement was imported, else the order date.
@@ -1108,7 +1129,7 @@ function barChart(inc,exp){
 }
 
 /* ---- Orders ---- */
-let orderFilters={q:'',status:'',platform:'',month:'',pay:'',sort:'orderDate',dir:-1};
+let orderFilters={q:'',status:'',platform:'',month:'',pay:'',ret:'',sort:'orderDate',dir:-1};
 function renderOrders(){document.getElementById('topActions').innerHTML='';
   topBtn('+ New order',()=>orderModal());
   if(HA_BUILD)topBtn('Import eMAG payout',()=>payoutPick());
@@ -1121,6 +1142,8 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   if(f.month!=='')rows=rows.filter(o=>monthOf(o.orderDate)==+f.month);
   if(f.pay==='paid')rows=rows.filter(o=>['paid','refunded'].includes(payState(o)));
   if(f.pay==='unpaid')rows=rows.filter(o=>payState(o)==='unpaid');
+  if(f.ret==='open')rows=rows.filter(returnOpen);
+  if(f.ret==='any')rows=rows.filter(o=>!!o.rma);
   rows.sort((a,b)=>{let x=a[f.sort],y=b[f.sort];if(f.sort==='itemSellPrice'){x=orderTotal(a);y=orderTotal(b);}else if(f.sort==='quantity'){x=orderQty(a);y=orderQty(b);}else if(f.sort==='product'){x=orderLabel(a).toLowerCase();y=orderLabel(b).toLowerCase();}if(x<y)return -1*f.dir;if(x>y)return 1*f.dir;return (b.createdAt||0)-(a.createdAt||0);});
   const sumTotal=rows.reduce((s,o)=>s+orderIncome(o),0);
   content.innerHTML=`
@@ -1130,6 +1153,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
     <select id="oplat"><option value="">All platforms</option>${state.platforms.map(p=>`<option ${f.platform===p.name?'selected':''}>${escapeHtml(p.name)}</option>`).join('')}</select>
     <select id="omonth"><option value="">All months</option>${MONTHS.map((m,i)=>`<option value="${i}" ${String(f.month)===String(i)?'selected':''}>${m}</option>`).join('')}</select>
     <select id="opay" title="Paid: eMAG paid it out (or a payment was recorded). Not paid: eMAG orders still waiting for their payout."><option value="">Paid & not paid</option><option value="paid" ${f.pay==='paid'?'selected':''}>Paid</option><option value="unpaid" ${f.pay==='unpaid'?'selected':''}>Not paid</option></select>
+    <select id="oret" title="eMAG return requests (refunds, replacements)"><option value="">Returns: all orders</option><option value="open" ${f.ret==='open'?'selected':''}>Open return requests</option><option value="any" ${f.ret==='any'?'selected':''}>Any return request</option></select>
     <span class="pill">${rows.length} orders · ${money(sumTotal)}</span>
   </div>
   <div class="panel" style="padding:0">
@@ -1142,7 +1166,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td class="wrap">${orderItems(o).map(i=>`<div>${(+i.quantity||0)>1?i.quantity+'\u00d7 ':''}${escapeHtml(i.product)}</div>`).join('')}${o.notes?`<div class="ordnote">${escapeHtml(o.notes)}</div>`:''}</td>
       <td class="num">${orderQty(o)}</td>
       <td>${escapeHtml(o.platform)}</td>
-      <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}</td>
+      <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}${returnLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}${chargesLine(o)}</td>
       <td class="wrap">${contactCell(o)}</td>
       <td class="acts"><div class="actrow"><span class="payslot">${payDot(o)}</span>${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD&&STARTCO_ON&&o.emag&&(o.emag.awb||o.emag.invoice)?`<button class="iconbtn" data-inv="${o.id}" title="${o.emag.invoice&&o.emag.invoice.id?'Invoice '+escapeHtml(o.emag.invoice.series+' '+o.emag.invoice.number):'Issue the invoice'}" style="${o.emag.invoice&&o.emag.invoice.id?'':'opacity:.45'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></div></td>
@@ -1153,6 +1177,8 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   document.getElementById('oplat').onchange=e=>{f.platform=e.target.value;renderOrders();};
   document.getElementById('omonth').onchange=e=>{f.month=e.target.value;renderOrders();};
   document.getElementById('opay').onchange=e=>{f.pay=e.target.value;renderOrders();};
+  document.getElementById('oret').onchange=e=>{f.ret=e.target.value;renderOrders();};
+  content.querySelectorAll('[data-rma]').forEach(d=>d.onclick=()=>returnDialog(d.dataset.rma));
   content.querySelectorAll('[data-pay]').forEach(d=>d.onclick=()=>toast(d.dataset.pay));
   content.querySelectorAll('th[data-s]').forEach(th=>th.onclick=()=>{const s=th.dataset.s;if(f.sort===s)f.dir*=-1;else{f.sort=s;f.dir=1;}renderOrders();});
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>orderModal(b.dataset.edit));

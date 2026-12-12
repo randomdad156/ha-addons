@@ -333,6 +333,49 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.store.data["orders"][0]["status"], "Returned")
         self.assertEqual(self.notes.titles().count("New eMAG return request"), 1)
 
+    def test_return_is_kept_on_the_order(self):
+        s = self.make()
+        self.run_cycle(s)
+        self.client.orders = [emag_order(510)]
+        self.run_cycle(s)
+        rma = {"emag_id": 9000001, "order_id": 510, "request_status": 1, "return_type": 3, "date": "2026-12-11 10:00:00",
+               "customer_name": "Someone", "customer_phone": "0700000000",
+               "products": [{"quantity": 1, "product_name": "Lampa luna", "refund_value": "32.94",
+                             "return_reason": {"id": 4, "name": "Produsul nu corespunde descrierii"},
+                             "observations": "Nu se aprinde"}],
+               "awbs": [{"awb_number": "4EMGRT123"}]}
+        self.client.rmas = [rma]
+        self.run_cycle(s)
+        self.assertNotIn("rma", self.store.data["orders"][0])       # still incomplete on the customer's side
+        rma["request_status"] = 2
+        self.run_cycle(s)
+        rec = self.store.data["orders"][0]["rma"]
+        self.assertEqual(rec["id"], 9000001)
+        self.assertEqual(rec["statusText"], "New")
+        self.assertEqual(rec["typeText"], "refund")
+        self.assertEqual(rec["reason"], "Produsul nu corespunde descrierii")
+        self.assertEqual(rec["note"], "Nu se aprinde")
+        self.assertEqual(rec["refund"], 32.94)
+        self.assertEqual(rec["awb"], "4EMGRT123")
+        self.assertEqual(rec["date"], "2026-12-11")
+        self.assertNotIn("Someone", json.dumps(rec))                 # no customer details copied
+        msg = [m for t, m, _ in self.notes.sent if t == "New eMAG return request"][0]
+        self.assertIn("Reason: Produsul nu corespunde descrierii", msg)
+        writes = self.store.writes
+        self.run_cycle(s)
+        self.assertEqual(self.store.writes, writes)                  # nothing changed: nothing written
+        rma["request_status"] = 6
+        self.run_cycle(s)
+        self.assertEqual(self.store.data["orders"][0]["rma"]["statusText"], "Received")
+
+    def test_reason_shapes(self):
+        self.assertEqual(emag_sync.rma_reasons({"return_reason": 3}), ["reason code 3"])
+        self.assertEqual(emag_sync.rma_reasons({"return_reason": "Defect"}), ["Defect"])
+        self.assertEqual(emag_sync.rma_reasons({"products": [{"return_reason": "Defect"}, {"return_reason": "Defect"}]}),
+                         ["Defect"])
+        self.assertEqual(emag_sync.rma_reasons({"return_reason": 0}), [])
+        self.assertEqual(emag_sync.rma_awb({"awbs": [{"reservation_id": 5}]}), "")
+
     def test_errors_notify_once_and_recover(self):
         s = self.make()
         self.client.fail = "eMAG refused the login (HTTP 401)."

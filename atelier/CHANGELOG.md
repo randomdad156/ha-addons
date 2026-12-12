@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.23.0 (2026-12-12)
+
+- Returns: eMAG return requests now show on their order, under the status (type, status and the customer's reason; orange while open). Click for the details: reason, customer note, refund, return AWB and a link to the request in the eMAG portal. A new Returns filter lists the open return requests, and the new-return notification includes the reason.
+
 ## 1.22.2 (2026-12-09)
 
 - Orders: the paid dots sit in one straight column, whatever buttons an order has.

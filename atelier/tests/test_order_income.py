@@ -21,7 +21,7 @@ def run(expr):
         s = f.read()
     i = s.index(START)
     js = STUBS + s[i:s.index(END, i)] + "\nprocess.stdout.write(JSON.stringify(" + expr + "));\n"
-    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
     if out.returncode:
         raise AssertionError(out.stderr)
     return json.loads(out.stdout)
@@ -90,3 +90,21 @@ class PaidDotTests(unittest.TestCase):
         self.assertIn("P1", dot)
         self.assertIn("Not paid yet", run("payDot({emag:{id:1},status:'Delivered'})"))
         self.assertEqual(run("payDot({platform:'OLX',status:'Delivered'})"), "")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class ReturnLineTests(unittest.TestCase):
+    def test_open_and_closed(self):
+        self.assertTrue(run("returnOpen({rma:{status:2}})"))
+        self.assertTrue(run("returnOpen({rma:{status:6}})"))
+        self.assertFalse(run("returnOpen({rma:{status:7}})"))
+        self.assertFalse(run("returnOpen({})"))
+
+    def test_line_shows_type_status_and_reason(self):
+        line = run("returnLine({id:'a',rma:{id:5,status:2,statusText:'New',type:3,typeText:'refund',"
+                   "reason:'Produsul nu corespunde descrierii'}})")
+        self.assertIn("Refund", line)
+        self.assertIn("New", line)
+        self.assertIn("Produsul nu corespunde descrierii", line)
+        self.assertIn("rmaline open", line)
+        self.assertEqual(run("returnLine({id:'b'})"), "")

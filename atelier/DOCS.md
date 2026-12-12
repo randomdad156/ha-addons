@@ -196,6 +196,17 @@ A statement for a longer period (for example a whole year, without the payout fi
 
 The **Taxes** page counts an order's income on its payout date once it is imported, otherwise on the order date, and says how many orders use each.
 
+## Returns
+
+When a customer asks eMAG for a return (refund or replacement), Atelier keeps it on the order: under
+the status you see **↩️ Refund · New · reason** (orange while the return is still open). Click it
+for the details: type, status, request date, products, the **reason**, the customer's note, the
+refund amount and the return AWB, plus a link to the request in the eMAG portal. It follows the
+request through every step (New, Acknowledged, Received, Finalized, Refused, Canceled) and the
+notification for a new request includes the reason. The **Returns** filter at the top shows only
+open return requests, or every order with one. Requests the customer has not finished filling in
+are left out until they are sent.
+
 ## Paid or not
 
 In Orders, a dot before each order's buttons shows whether the money came in: **green** paid

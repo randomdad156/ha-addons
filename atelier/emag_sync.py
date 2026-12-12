@@ -483,6 +483,104 @@ def awb_refs(order):
     return out
 
 
+RMA_OPEN = (2, 3, 6)     # new, acknowledged, received: the return is still going on
+REASON_KEYS = ("return_reason", "reason", "return_reason_text", "reason_text", "reason_name")
+TEXT_KEYS = ("name", "label", "text", "description", "value", "title")
+
+
+def _reason_text(v):
+    """eMAG may send a return reason as text, a numeric code or an {id, name} object."""
+    if isinstance(v, dict):
+        for k in TEXT_KEYS:
+            if v.get(k) not in (None, ""):
+                return str(v[k]).strip()
+        for k in ("id", "code"):
+            if v.get(k) not in (None, ""):
+                return "reason code %s" % v[k]
+        return ""
+    if v in (None, "", 0, "0"):
+        return ""
+    if isinstance(v, (int, float)) or str(v).strip().isdigit():
+        return "reason code %s" % str(v).strip()
+    return str(v).strip()
+
+
+def rma_reasons(r):
+    """The return reason(s): the request's own, then each product's, without repeats."""
+    out = []
+    for src in [r] + [p for p in (r.get("products") or []) if isinstance(p, dict)]:
+        for k in REASON_KEYS:
+            t = _reason_text(src.get(k))
+            if t and t not in out:
+                out.append(t)
+    return out
+
+
+def rma_notes(r):
+    out = []
+    for src in [r] + [p for p in (r.get("products") or []) if isinstance(p, dict)]:
+        for k in ("observations", "customer_observations", "comments"):
+            t = str(src.get(k) or "").strip()
+            if t and t not in out:
+                out.append(t)
+    return out
+
+
+def rma_awb(r):
+    """The return parcel's AWB number, if eMAG sends one."""
+    for key in ("awbs", "awb", "return_awbs"):
+        val = r.get(key)
+        if isinstance(val, dict):
+            val = [val]
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        if not isinstance(val, list):
+            continue
+        for a in val:
+            if isinstance(a, str) and a.strip():
+                return a.strip()
+            if isinstance(a, dict):
+                for k in ("awb_number", "awb", "number", "awb_barcode"):
+                    if a.get(k):
+                        return str(a[k]).strip()
+    return ""
+
+
+def rma_refund(r):
+    total = 0.0
+    for p in r.get("products") or []:
+        try:
+            total += float(p.get("refund_value") or 0)
+        except (TypeError, ValueError, AttributeError):
+            pass
+    if not total:
+        try:
+            total = float(r.get("refund_value") or 0)
+        except (TypeError, ValueError):
+            total = 0.0
+    return round(total, 2)
+
+
+def rma_record(r):
+    """What Atelier keeps on the order about an eMAG return request (no customer details)."""
+    try:
+        status = int(r.get("request_status"))
+    except (TypeError, ValueError):
+        status = 0
+    try:
+        rtype = int(r.get("return_type"))
+    except (TypeError, ValueError):
+        rtype = 0
+    rec = {"id": r.get("emag_id") or r.get("id"), "status": status,
+           "statusText": RMA_STATUS.get(status, "status %s" % status),
+           "type": rtype, "typeText": RMA_TYPE.get(rtype, "return"),
+           "reason": "; ".join(rma_reasons(r)), "note": " | ".join(rma_notes(r)),
+           "refund": rma_refund(r), "date": str(r.get("date") or "")[:10], "awb": rma_awb(r),
+           "products": ", ".join("%sx %s" % (p.get("quantity") or 1, p.get("product_name") or "?")
+                                 for p in (r.get("products") or []) if isinstance(p, dict))}
+    return {k: v for k, v in rec.items() if v not in ("", None)}
+
+
 def is_cashed(v):
     """eMAG's cashed_cod: has the courier collected the cash-on-delivery amount?
     Accepts numbers, numeric strings, booleans and dates; zero/empty/0000-00-00 mean no."""
@@ -1099,6 +1197,17 @@ class Sync:
     def _sync_rmas(self, now, first):
         rmas = self.client.read_all("/rma/read", {"date_start": fmt_ts(now - RMA_LOOKBACK_S)})
         recs = self.state["rmas"]
+        if rmas and not self.state.get("logged_rma_fields"):
+            prods = rmas[0].get("products") or [{}]
+            log("return fields seen: %s; product fields: %s; reasons: %s" % (
+                sorted(rmas[0].keys()), sorted((prods[0] if prods and isinstance(prods[0], dict) else {}).keys()),
+                [(k, x.get(k)) for r in rmas[:3] for x in [r] + [p for p in (r.get("products") or [])
+                                                                 if isinstance(p, dict)]
+                 for k in REASON_KEYS if x.get(k) not in (None, "")]))
+            self.state["logged_rma_fields"] = True
+        shown = [r for r in rmas if str(r.get("request_status")) != "1" and r.get("order_id")]
+        if shown:
+            self.store.mutate(lambda d: self._attach_rmas(d, shown))
         for r in rmas:
             key = str(r.get("emag_id") or r.get("id") or "")
             if not key:
@@ -1123,6 +1232,29 @@ class Sync:
                 continue
             self._notify_rma_change(r, status)
 
+    def _attach_rmas(self, d, rmas):
+        """Keep each return request on its Atelier order (order.rma), the newest when there are several."""
+        by_order = {}
+        for r in rmas:
+            oid = str(r.get("order_id"))
+            cur = by_order.get(oid)
+            if cur is None or int(r.get("emag_id") or r.get("id") or 0) >= int(cur.get("emag_id") or cur.get("id") or 0):
+                by_order[oid] = r
+        changed = False
+        for x in d.get("orders") or []:
+            em = x.get("emag") or {}
+            r = by_order.get(str(em.get("id")))
+            if r is None or not self._mine(em):
+                continue
+            rec = rma_record(r)
+            old = x.get("rma") or {}
+            if old.get("id") and rec.get("id") and int(old["id"]) > int(rec["id"]):
+                continue
+            if old != rec:
+                x["rma"] = rec
+                changed = True
+        return changed
+
     def _rma_summary(self, r):
         prods = r.get("products") or []
         names = ", ".join("%sx %s" % (p.get("quantity") or 1, p.get("product_name") or "?") for p in prods)
@@ -1146,8 +1278,12 @@ class Sync:
     def _notify_new_rma(self, r, status):
         names, rtype = self._rma_summary(r)
         msg = "Order #%s: %s\nType: %s" % (r.get("order_id"), names or "products", rtype)
-        if r.get("observations"):
-            msg += "\nCustomer note: %s" % r.get("observations")
+        reasons = rma_reasons(r)
+        if reasons:
+            msg += "\nReason: %s" % "; ".join(reasons)
+        notes = rma_notes(r)
+        if notes:
+            msg += "\nCustomer note: %s" % " | ".join(notes)
         self._notify("New eMAG return request", msg, "emag-rma-%s" % (r.get("emag_id") or r.get("id")))
 
     def _notify_rma_change(self, r, status):
