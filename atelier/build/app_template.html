@@ -218,10 +218,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.26.0';
+const APP_VERSION='1.26.1';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.26.1',date:'2026-12-13',notes:'Taxes: a rental contract that ends on its monthly payment day (for example 15.02 to 15.04) no longer counts an extra month of rent on the end date.'},
   {v:'1.26.0',date:'2026-12-13',notes:'Taxes: only declared expenses count (in StartCo, so from e-Factura or added there by you). Atelier links expenses to StartCo by document number every hour (read only), marks the rest not declared, and the Taxes page compares declared income with declared expenses and lists what was left out.'},
   {v:'1.25.2',date:'2026-12-13',notes:'Stock: a separate Out of stock notification when a product reaches 0 on eMAG, even when it was already low.'},
   {v:'1.25.1',date:'2026-12-13',notes:'Tracking: FAN Courier parcels (13-digit AWB numbers) no longer show AWB not found. They follow the AWB status eMAG reports, move to Shipped and Delivered by themselves, and link to the FAN Courier tracking page.'},
@@ -1035,7 +1036,8 @@ function d212RentPeriods(start,end,year){
     const y0=s.getUTCFullYear(),m0=s.getUTCMonth()+k;
     const dim=new Date(Date.UTC(y0,m0+1,0)).getUTCDate();
     const d=new Date(Date.UTC(y0,m0,Math.min(s.getUTCDate(),dim)));
-    if(d.getUTCFullYear()>year)break;if(e&&!isNaN(e.getTime())&&d>e)break;if(d.getUTCFullYear()===year)n++;
+    if(d.getUTCFullYear()>year)break;if(e&&!isNaN(e.getTime())&&d>=e)break;  // no new rent month starts on the end date
+    if(d.getUTCFullYear()===year)n++;
   }
   return n;
 }

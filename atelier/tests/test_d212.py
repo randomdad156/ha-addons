@@ -91,6 +91,10 @@ class D212Tests(unittest.TestCase):
         self.assertEqual(run("d212RentPeriods('2026-03-31','',2026)"), 10)  # 31st -> last day of short months
         self.assertEqual(run("d212RentPeriods('2027-01-01','',2026)"), 0)
         self.assertEqual(run("d212RentPeriods('','',2026)"), 0)
+        # A rent month that would start on the end date is not due: 15.02-15.04 is two months.
+        self.assertEqual(run("d212RentPeriods('2026-02-15','2026-04-15',2026)"), 2)
+        self.assertEqual(run("d212RentPeriods('2025-02-15','2026-04-15',2026)"), 3)
+        self.assertEqual(run("d212RentPeriods('2026-06-01','2026-11-30',2026)"), 6)
 
     def test_minimum_wage_table(self):
         self.assertEqual(run("[d212MinWage(2024),d212MinWage(2025),d212MinWage(2026),d212MinWage(2027)]"),

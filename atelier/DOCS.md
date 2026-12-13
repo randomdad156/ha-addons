@@ -292,8 +292,8 @@ Filing stays manual: type the numbers into the form, generate its PDF and upload
   profit can be offset).
 - **Rental income:** add each property with your ownership share and each rental contract
   (tenant, contract and C168 numbers, start/end dates, monthly rent in RON or EUR). The year's
-  gross rent is the rent due under the contract (counted on the start day of each month), or a
-  total you type. Each owner declares their share: 20% flat expenses, 10% tax. A contract can
+  gross rent is the rent due under the contract (counted on the start day of each month, and
+  not on the end date itself: 15.02 to 15.04 is two months), or a total you type. Each owner declares their share: 20% flat expenses, 10% tax. A contract can
   override the property share (100 or 0 when one owner declares a whole contract).
 - **CASS on rent and other income** (interest, dividends, crypto): due on a fixed base once the
   total reaches 6 minimum wages, even with a salary.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.1 (2026-12-13)
+
+- Taxes: a rental contract that ends on its monthly payment day (for example 15.02 to 15.04) no longer counts an extra month of rent on the end date.
+
 ## 1.26.0 (2026-12-13)
 
 - Taxes: only declared expenses count (in StartCo, so from e-Factura or added there by you). Atelier links expenses to StartCo by document number every hour (read only), marks the rest not declared, and the Taxes page compares declared income with declared expenses and lists what was left out.
