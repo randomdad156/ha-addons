@@ -156,6 +156,8 @@ it there. Atelier never counts stock itself, so the two can never disagree:
 - **Low stock**: at **Settings > Low stock for products on eMAG** (default 3) or fewer, the
   product gets an orange badge, the Dashboard lists it, and you get one notification (again
   only after the stock went back above the limit).
+- **Out of stock**: at 0 you get a separate **Out of stock** notification, even when the
+  product was already low (again only after it was restocked and ran out once more).
 - **Cancelled orders**: an eMAG order cancelled *before it was shipped* puts its pieces back on
   eMAG (eMAG does not do that by itself), once, with a notification. An order cancelled after
   shipping is left alone: the parcel is still on its way back. Returns are not added back either;

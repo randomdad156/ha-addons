@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.25.2 (2026-12-13)
+
+- Stock: a separate Out of stock notification when a product reaches 0 on eMAG, even when it was already low.
+
 ## 1.25.1 (2026-12-13)
 
 - Tracking: FAN Courier parcels (13-digit AWB numbers) no longer show AWB not found. They follow the AWB status eMAG reports, move to Shipped and Delivered by themselves, and link to the FAN Courier tracking page.

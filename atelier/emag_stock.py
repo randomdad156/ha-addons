@@ -10,7 +10,7 @@ so Atelier never counts anything itself (no second number to drift). Atelier:
   (eMAG does not do that by itself); an order cancelled after shipping is left alone, the
   parcel is still on its way back;
 - warns once (notification) when a product drops to the low-stock limit
-  (Settings > Low stock for products, default 3).
+  (Settings > Low stock for products, default 3), and again, separately, when it is out of stock.
 
 Orders from other channels (Local, OLX, ...) do not touch the eMAG stock.
 While vacation mode is on nothing is sent (the listings are held at 0).
@@ -67,7 +67,8 @@ class Stock:
                 st = json.load(f)
         except (OSError, ValueError):
             st = {}
-        st.setdefault("low", [])          # products already warned about
+        st.setdefault("low", [])          # products already warned about (low stock)
+        st.setdefault("out", [])          # products already warned about (out of stock)
         st.setdefault("restocked", [])    # cancelled orders already put back
         return st
 
@@ -125,27 +126,41 @@ class Stock:
             return seen
 
     def _warn_low(self, seen):
+        """Low stock: one notification when a product drops to the limit. Out of stock: its own
+        notification when it reaches 0, even if it was already low. Each warns again only after the
+        stock went back up (above the limit / above 0)."""
         limit = low_limit(self.store.read())
-        low = self.state["low"]
-        changed, fresh = False, []
+        low, out = self.state["low"], self.state.setdefault("out", [])
+        changed, new_low, new_out = False, [], []
         for name, value in seen.items():
+            if value <= 0 and name not in out:
+                out.append(name)
+                new_out.append(name)
+                changed = True
+            elif value > 0 and name in out:
+                out.remove(name)
+                changed = True
             if value <= limit and name not in low:
                 low.append(name)
-                fresh.append((name, value))
+                if value > 0:
+                    new_low.append((name, value))
                 changed = True
             elif value > limit and name in low:
                 low.remove(name)
                 changed = True
-        if len(fresh) == 1:
-            name, value = fresh[0]
-            self._notify("Low stock: %s" % name,
-                         "%s left on eMAG%s." % (value, " - the listing shows as out of stock" if not value
-                                                 else " (low-stock limit %s)" % limit), "stock-low-" + name)
-        elif fresh:     # several at once (e.g. the first read): one notification
-            self._notify("Low stock: %d products" % len(fresh),
-                         "On eMAG: %s (low-stock limit %s)." % (
-                             ", ".join("%s %s" % (n, v if v else "out of stock") for n, v in fresh), limit),
-                         "stock-low")
+        if len(new_out) == 1:
+            self._notify("Out of stock: %s" % new_out[0], "%s has 0 pieces on eMAG: nobody can order it until "
+                         "you add stock." % new_out[0], "stock-out-" + new_out[0])
+        elif new_out:   # several at once (e.g. the first read): one notification
+            self._notify("Out of stock: %d products" % len(new_out), "0 pieces on eMAG: %s. Nobody can order "
+                         "them until you add stock." % ", ".join(new_out), "stock-out")
+        if len(new_low) == 1:
+            name, value = new_low[0]
+            self._notify("Low stock: %s" % name, "%s left on eMAG (low-stock limit %s)." % (value, limit),
+                         "stock-low-" + name)
+        elif new_low:
+            self._notify("Low stock: %d products" % len(new_low), "On eMAG: %s (low-stock limit %s)." % (
+                ", ".join("%s %s" % nv for nv in new_low), limit), "stock-low")
         if changed:
             self._save()
 

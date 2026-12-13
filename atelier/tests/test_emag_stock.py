@@ -82,10 +82,28 @@ class StockTests(unittest.TestCase):
         self.assertEqual(len(self.notes.sent), 1)
         self.client.offers[1]["stock"][0]["value"] = 5      # restocked: warns again next time it drops
         self.stock.refresh()
+        self.client.offers[1]["stock"][0]["value"] = 3
+        self.stock.refresh()
+        self.assertEqual(self.notes.titles(), ["Low stock: Candle", "Low stock: Candle"])
+
+    def test_out_of_stock_has_its_own_notification(self):
+        self.stock.refresh()                                  # Candle 2: low
+        self.client.offers[1]["stock"][0]["value"] = 0        # already low, now out
+        self.stock.refresh()
+        self.assertEqual(self.notes.titles(), ["Low stock: Candle", "Out of stock: Candle"])
+        self.stock.refresh()
+        self.assertEqual(len(self.notes.sent), 2)             # once
+        self.client.offers[1]["stock"][0]["value"] = 1        # one back: still low, no new low warning
+        self.stock.refresh()
+        self.client.offers[1]["stock"][0]["value"] = 0        # out again: warns again
+        self.stock.refresh()
+        self.assertEqual(self.notes.titles()[2:], ["Out of stock: Candle"])
+
+    def test_straight_to_zero_sends_only_out_of_stock(self):
+        self.client.offers[0]["stock"][0]["value"] = 0
         self.client.offers[1]["stock"][0]["value"] = 0
         self.stock.refresh()
-        self.assertEqual(len(self.notes.sent), 2)
-        self.assertIn("out of stock", self.notes.sent[-1][1])
+        self.assertEqual(self.notes.titles(), ["Out of stock: 2 products"])
 
     def test_low_stock_limit_from_settings(self):
         self.store.data["settings"]["productLowStock"] = 8
