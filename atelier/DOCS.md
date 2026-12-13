@@ -143,6 +143,26 @@ shows the product each one goes to; pick a product and press **Link** for the on
 not match. Orders for an unmatched listing are still imported, but without a product (no
 inventory change) and they are listed under "eMAG products not linked to Atelier".
 
+## Product stock
+
+eMAG keeps the stock: your listings in RO, BG and HU share one stock, and every eMAG order lowers
+it there. Atelier never counts stock itself, so the two can never disagree:
+
+- After every sync Atelier reads the stock of the eMAG listing linked to each product (its
+  **eMAG part number**, or its product code) and shows it on **Products** (*7 in stock*,
+  *⚠️ 2 in stock*, *Out of stock on eMAG*). **Read eMAG stock** reads it at once.
+- **Stock on eMAG** (in the product's details) changes the stock: the number is sent to eMAG
+  and read back. A product linked to several listings is changed in the eMAG portal.
+- **Low stock**: at **Settings > Low stock for products on eMAG** (default 3) or fewer, the
+  product gets an orange badge, the Dashboard lists it, and you get one notification (again
+  only after the stock went back above the limit).
+- **Cancelled orders**: an eMAG order cancelled *before it was shipped* puts its pieces back on
+  eMAG (eMAG does not do that by itself), once, with a notification. An order cancelled after
+  shipping is left alone: the parcel is still on its way back. Returns are not added back either;
+  change the stock by hand when the item is back and checked.
+- Orders from other channels (Local, OLX, Vinted...) do not change the eMAG stock.
+- During vacation mode the listings are held at 0 and stock changes are refused.
+
 ## Parcel tracking
 
 Type the AWB number in the order editor (**AWB number**; labels created in Atelier fill it

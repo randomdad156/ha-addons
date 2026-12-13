@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.25.0 (2026-12-13)
+
+- Product stock: Atelier shows the eMAG stock of each linked product (RO, BG and HU share it), lets you change it and sends it to eMAG, warns when it is at 3 or fewer (Settings), and puts the pieces back on eMAG when an order is cancelled before it was shipped.
+
 ## 1.24.0 (2026-12-13)
 
 - Labels: the label window has a per-order choice between dropping the parcel off at a locker yourself and courier pickup. When eMAG does not allow locker drop-off for an order, automatic labels now make it with courier pickup at once (instead of leaving it to you), and such orders show a Courier pickup line and a note.

@@ -116,3 +116,18 @@ class PickupLineTests(unittest.TestCase):
         self.assertIn("Courier pickup · have it ready", run("pickupLine({status:'In Progress',emag:{awb:{pickup:true}}})"))
         self.assertNotIn("have it ready", run("pickupLine({status:'Delivered',emag:{awb:{pickup:true}}})"))
         self.assertEqual(run("pickupLine({status:'In Progress',emag:{awb:{number:'X'}}})"), "")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class StockBadgeTests(unittest.TestCase):
+    def test_limit_defaults_to_3(self):
+        self.assertEqual(run("stockLimit({})"), 3)
+        self.assertEqual(run("stockLimit({productLowStock:0})"), 0)
+
+    def test_badges(self):
+        self.assertEqual(run("stockState({emagStock:{value:0}},3)"), "out")
+        self.assertEqual(run("stockState({emagStock:{value:3}},3)"), "low")
+        self.assertEqual(run("stockState({emagStock:{value:4}},3)"), "ok")
+        self.assertEqual(run("stockBadge({name:'x'},3)"), "")
+        self.assertIn("Out of stock", run("stockBadge({emagStock:{value:0}},3)"))
+        self.assertIn("5 in stock", run("stockBadge({emagStock:{value:5}},3)"))

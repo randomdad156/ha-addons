@@ -70,6 +70,8 @@ td.wrap{white-space:normal;min-width:150px}
 .trk{font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;white-space:normal;min-width:240px;max-width:460px;line-height:1.35}
 .trk.bad{color:var(--danger)}
 .rmaline{font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;white-space:normal;max-width:460px;line-height:1.35}
+.stockpill{display:inline-block;margin-top:4px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--line);color:var(--muted)}
+.stockpill.low{color:var(--warn);border-color:var(--warn)}.stockpill.out{color:var(--danger);border-color:var(--danger)}
 .rmaline.open{color:var(--warn)}
 .rmaline:hover{color:var(--text)}
 .trk:hover{color:var(--text)}
@@ -215,10 +217,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.24.0';
+const APP_VERSION='1.25.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.25.0',date:'2026-12-13',notes:'Product stock: Atelier shows the eMAG stock of each linked product (RO, BG and HU share it), lets you change it and sends it to eMAG, warns when it is at 3 or fewer (Settings), and puts the pieces back on eMAG when an order is cancelled before it was shipped.'},
   {v:'1.24.0',date:'2026-12-13',notes:'Labels: the label window has a per-order choice between dropping the parcel off at a locker yourself and courier pickup. When eMAG does not allow locker drop-off for an order, automatic labels now make it with courier pickup at once (instead of leaving it to you), and such orders show a Courier pickup line and a note.'},
   {v:'1.23.2',date:'2026-12-12',notes:'Returns: the return parcel AWB number now shows in the return details (eMAG gives only a courier reservation, so Atelier reads its AWB once).'},
   {v:'1.23.1',date:'2026-12-12',notes:'Returns: the reason now shows as text (the eMAG API only sends a code; Atelier knows the codes seen so far, e.g. \'Am gasit produsul la un pret mai bun, la un alt magazin\'), with the full reason path in the details. The return AWB is found where eMAG puts it, and the details show what eMAG keeps from the refund.'},
@@ -979,6 +982,12 @@ function returnLine(o){const r=o.rma;if(!r)return '';const open=returnOpen(o);
 /* labels made with courier pickup (the courier collects the parcel) instead of the usual locker drop-off */
 function pickupLine(o){const a=o.emag&&o.emag.awb;if(!a||!a.pickup)return '';const waiting=!['Shipped','Delivered','Returned','Cancelled'].includes(o.status);
   return `<div class="rmaline${waiting?' open':''}" title="The courier collects this parcel from your pickup address">🚚 Courier pickup${waiting?' · have it ready':''}</div>`;}
+/* product stock, kept by eMAG (RO, BG and HU share it) and read onto the product as emagStock */
+function stockLimit(settings){const v=settings&&settings.productLowStock;return (v===undefined||v===null||v==='')?3:Math.max(0,+v||0);}
+function stockState(p,limit){const st=p&&p.emagStock;if(!st||typeof st.value!=='number')return '';return st.value<=0?'out':st.value<=limit?'low':'ok';}
+function stockBadge(p,limit){const k=stockState(p,limit);if(!k)return '';const n=p.emagStock.value;
+  const txt=k==='out'?'Out of stock on eMAG':(k==='low'?'⚠️ ':'')+n+' in stock';
+  return `<span class="stockpill ${k}" title="Stock on eMAG (low-stock limit ${limit})">${txt}</span>`;}
 /* ==== end order income ==== */
 function countsAsIncome(o){return state.settings.incomeCountsStatuses.includes(o.status);}
 // When the money arrived: the eMAG payout date once a statement was imported, else the order date.
@@ -1098,6 +1107,7 @@ function renderDashboard(){
   const totalOrders=yr.length;
   const returnRate=totalOrders?(returned/totalOrders*100):0;
   const low=state.inventory.filter(i=>i.qty<=state.settings.lowStockThreshold);
+  const pLimit=stockLimit(state.settings);const lowProd=state.products.filter(p=>stockState(p,pLimit)==='low'||stockState(p,pLimit)==='out');
   // revenue by product (selected year)
   const byProd={};
   yr.filter(countsAsIncome).forEach(o=>{orderItems(o).forEach(i=>{byProd[i.product]=(byProd[i.product]||0)+(+i.itemSellPrice||0)*(+i.quantity||0);});});
@@ -1113,6 +1123,7 @@ function renderDashboard(){
     <div class="kpi"><div class="label">Return rate</div><div class="val">${fmt(returnRate)}%</div><div class="sub">of ${yearLabel()} orders</div></div>
   </div>
   ${HA_BUILD&&state.settings.vacation?`<div class="banner"><div>🏖️ <b>Vacation mode is on</b>: your eMAG listings have stock 0.</div><button class="btn sm ghost x" onclick="setView('settings')">Settings</button></div>`:''}
+  ${lowProd.length?`<div class="banner"><div>📦 <b>${lowProd.length}</b> product(s) low on eMAG stock (${pLimit} or fewer): ${lowProd.map(p=>escapeHtml(p.name)+' ('+p.emagStock.value+')').join(', ')}</div><button class="btn sm ghost x" onclick="setView('products')">Products</button></div>`:''}
   ${low.length?`<div class="banner"><div>⚠️ <b>${low.length}</b> inventory item(s) at or below the reorder threshold (${state.settings.lowStockThreshold}): ${low.map(i=>escapeHtml(i.name)+' ('+i.qty+')').join(', ')}</div><button class="btn sm ghost x" onclick="setView('inventory')">View</button></div>`:''}
   <div class="panel">
     <h2>Monthly income vs expenses <span class="hint">${yearLabel()}</span></h2>
@@ -1300,6 +1311,8 @@ let expandedProducts=new Set();
 function renderProducts(){document.getElementById('topActions').innerHTML='';
   topBtn('+ New product',()=>productModal());
   topBtn('+ New pack',()=>packModal());
+  if(HA_BUILD)topBtn('Read eMAG stock',async()=>{toast('Reading the stock from eMAG…');let j;try{j=await haPost('emag/stock/refresh',{});}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}
+    if(!j.ok){toast(j.error||'Could not read the stock.');return;}await haPoll();toast('Stock read for '+Object.keys(j.stock||{}).length+' product(s)');});
   content.innerHTML=`<div class="note" style="margin-bottom:14px">Final price = (material + additional + packaging + desired profit + Emag Genius tax) ÷ (1 − platform cut% − PFA tax%). Desired profit defaults to ${money(state.settings.profitPerHour)}/hour × build time. PFA tax is <b>${state.settings.pfaTaxRate}%</b> (editable in Settings).</div>
   <div id="prodList"></div>`;
   const list=document.getElementById('prodList');
@@ -1319,6 +1332,7 @@ function renderProducts(){document.getElementById('topActions').innerHTML='';
         <div style="text-align:right">
           <div style="font-size:11px;color:var(--muted)">${escapeHtml(primaryPlatform(p))} price</div>
           <div style="font-size:22px;font-weight:700;color:var(--accent2)">${money(c.final)}</div>
+          ${stockBadge(p,stockLimit(state.settings))}
         </div>
       </div>
       <div class="proddetail" style="display:${open?'block':'none'}">
@@ -1333,10 +1347,11 @@ function renderProducts(){document.getElementById('topActions').innerHTML='';
         ${buildChannels(p).map(g=>`<tr><td>${escapeHtml(g.names.join(' / '))}</td><td class="num">${fmt(g.c.cut*100)}%</td><td class="num">${fmt(g.c.fee)}</td><td class="num">${fmt(g.c.pfaAmt)}</td><td class="num" style="font-weight:600">${money(g.c.final)}</td></tr>`).join('')}
         </tbody></table></div>
       </div>
-      <div class="row" style="margin-top:12px"><button class="btn sm ghost" data-edit="${p.code}">Edit</button><button class="btn sm danger" data-del="${p.code}">Delete</button></div>
+      <div class="row" style="margin-top:12px">${HA_BUILD&&p.emagStock?`<button class="btn sm ghost" data-stock="${escapeHtml(p.code)}">Stock on eMAG</button>`:''}<button class="btn sm ghost" data-edit="${p.code}">Edit</button><button class="btn sm danger" data-del="${p.code}">Delete</button></div>
       </div>
     </div>`;
   }).join('');
+  list.querySelectorAll('[data-stock]').forEach(b=>b.onclick=e=>{e.stopPropagation();stockDialog(b.dataset.stock);});
   list.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{const pr=state.products.find(x=>x.code===b.dataset.edit);if(pr&&pr.isPack)packModal(pr.code);else productModal(b.dataset.edit);});
   list.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>confirmDel('product',b.dataset.del));
   list.querySelectorAll('[data-toggle]').forEach(h=>h.onclick=()=>{const code=h.dataset.toggle;if(expandedProducts.has(code))expandedProducts.delete(code);else expandedProducts.add(code);const card=h.closest('.prodcard');const det=card.querySelector('.proddetail');const chev=h.querySelector('.chev');const o=expandedProducts.has(code);det.style.display=o?'block':'none';if(chev)chev.style.transform='rotate('+(o?90:0)+'deg)';});
@@ -1348,7 +1363,7 @@ function productModal(code){
     <div class="grid2">
       <label class="fld">Product code<input id="p_code" value="${escapeHtml(p.code)}"></label>
       <label class="fld">Name<input id="p_name" value="${escapeHtml(p.name)}"></label>
-      <label class="fld" style="grid-column:1/3">eMAG part number <span style="font-weight:400;color:var(--muted)">(your product code on eMAG &ndash; links eMAG orders to this product)</span><input id="p_emag" value="${escapeHtml(p.emagPartNumber||'')}" placeholder="blank = match by product code; several: comma-separated"></label>
+      <label class="fld" style="grid-column:1/3">eMAG part number <span style="font-weight:400;color:var(--muted)">(your product code on eMAG &ndash; links eMAG orders and the eMAG stock to this product)</span><input id="p_emag" value="${escapeHtml(p.emagPartNumber||'')}" placeholder="blank = match by product code; several: comma-separated"></label>
       <label class="fld">Material weight (g)<input type="number" step="0.01" id="p_weight" value="${p.materialWeight}"></label>
       <label class="fld">Build time (h)<input type="number" step="0.1" id="p_build" value="${p.buildTime}"></label>
       <label class="fld" style="grid-column:1/3">Additional materials<input id="p_addmat" value="${escapeHtml(p.additionalMaterials||'')}"></label>
@@ -1391,6 +1406,24 @@ function productModal(code){
     if(code){if(c!==code&&state.products.some(x=>x.code===c)){toast('Code already exists');return;}Object.assign(state.products.find(x=>x.code===code),obj);if(c!==code)state.products.forEach(pp=>{(pp.components||[]).forEach(cm=>{if(cm.code===code)cm.code=c;});});}else{if(state.products.some(x=>x.code===c)){toast('Code exists');return;}state.products.push(obj);}
     closeModal();save();renderProducts();toast('Product saved');
   };
+}
+
+function stockDialog(code){
+  const p=state.products.find(x=>x.code===code);if(!p||!p.emagStock)return;const st=p.emagStock;const limit=stockLimit(state.settings);
+  const many=(st.offers||[]).length>1;
+  openModal(`<h3>Stock on eMAG &middot; ${escapeHtml(p.name)}</h3>
+    <div class="note" style="margin-bottom:10px">${(st.offers||[]).map(o=>escapeHtml(o.name||('listing '+o.id))+': <b>'+o.value+'</b>').join('<br>')}</div>
+    <div class="note" style="margin-bottom:10px">eMAG keeps one stock for RO, BG and HU, and every eMAG order lowers it there; Atelier reads it after each sync${st.at?' (last change seen '+escapeHtml(new Date(st.at*1000).toLocaleString())+')':''}. Low-stock warning at ${limit} or fewer.</div>
+    ${many?'<div class="banner"><div>⚠️ This product is linked to several eMAG listings: change their stock in the eMAG portal.</div></div>':`<label class="fld">Pieces in stock<input type="number" min="0" step="1" id="stkVal" value="${st.value}"></label>`}
+    <div class="note" id="stkOut" style="margin-top:8px"></div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Close</button>${many?'':'<button class="btn" id="stkSave">Send to eMAG</button>'}</div>`);
+  const b=document.getElementById('stkSave');if(!b)return;
+  b.onclick=async()=>{const out=document.getElementById('stkOut');const v=val('stkVal');
+    if(v===''||!/^\d+$/.test(String(v).trim())){out.textContent='Type a whole number (0 or more).';return;}
+    b.disabled=true;out.textContent='Sending to eMAG…';
+    let j;try{j=await haPost('emag/stock/set',{product:p.name,value:+v});}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}
+    if(!j.ok){out.textContent=j.error||'eMAG refused the change.';b.disabled=false;return;}
+    closeModal();await haPoll();renderProducts();toast(p.name+': stock '+j.old+' → '+j.value+' on eMAG');};
 }
 
 /* ---- Inventory ---- */
@@ -1788,6 +1821,7 @@ function renderSettings(){
       <label class="fld">Desired profit per hour<input type="number" step="0.01" id="s_pph" value="${s.profitPerHour}"></label>
       <label class="fld">PFA tax rate (%)<input type="number" step="0.01" id="s_pfa" value="${s.pfaTaxRate}"></label>
       <label class="fld">Low-stock reorder threshold<input type="number" id="s_low" value="${s.lowStockThreshold}"></label>
+      <label class="fld">Low stock for products on eMAG<input type="number" min="0" step="1" id="s_plow" value="${stockLimit(s)}"></label>
       <label class="fld">Trendyol price threshold (${cur()})<input type="number" step="0.01" id="s_thr" value="${s.shippingThreshold!=null?s.shippingThreshold:125}"></label>
       <label class="fld">Trendyol max weight (kg)<input type="number" step="0.01" id="s_maxkg" value="${s.shippingMaxKg!=null?s.shippingMaxKg:10}"></label>
     </div>
@@ -1894,7 +1928,7 @@ function renderSettings(){
   </div>`;
   {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
   document.getElementById('s_save').onclick=()=>{
-    s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;
+    s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.productLowStock=val('s_plow')===''?3:Math.max(0,+val('s_plow')||0);s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;
     s.incomeCountsStatuses=[...document.querySelectorAll('.s_inc:checked')].map(c=>c.value);
     save();toast('Settings saved');render();
   };

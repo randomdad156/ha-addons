@@ -21,6 +21,7 @@ Routes (any ingress prefix):
   POST .../tracking/check                    check courier tracking now (after typing an AWB number)
   POST .../emag/products                     which Atelier product each eMAG offer matches ({country})
   POST .../emag/import                       add one existing eMAG order ({order_id, country})
+  POST .../emag/stock/set|refresh            product stock on eMAG ({product, value}) / read it now
   POST .../emag/couriers|addresses           eMAG courier accounts / pickup addresses ({country})
 """
 import json, os, sys, time, threading
@@ -67,6 +68,7 @@ import print_queue  # noqa: E402
 import auto_labels  # noqa: E402
 import startco  # noqa: E402
 import payouts  # noqa: E402
+import emag_stock  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -172,6 +174,7 @@ AUTO = None         # automatic labels for new orders
 STARTCO = None      # startco.Client (invoices)
 INVOICES = None     # startco.Invoices
 QUEUE = None        # labels waiting for the printer / working hours
+STOCK = None        # emag_stock.Stock (product stock kept by eMAG)
 
 
 def require_open(what, body):
@@ -224,6 +227,12 @@ def need_sync(country):
     if not SYNC:
         raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
     return SYNC.get(country)
+
+
+def need_stock():
+    if STOCK is None:
+        raise emag_sync.EmagError("eMAG is not set up.")
+    return STOCK
 
 
 def need_sync_all():
@@ -282,6 +291,8 @@ ACTIONS = {
                                                          bool(b.get("force"))),
     "/emag/calls": lambda b: {"ok": True, "calls": emag_sync.recent_calls()},
     "/emag/vacation": lambda b: need_sync_all().vacation(bool(b.get("on"))),
+    "/emag/stock/set": lambda b: need_stock().set(b.get("product"), b.get("value")),
+    "/emag/stock/refresh": lambda b: {"ok": True, "stock": need_stock().refresh()},
     "/hours/status": lambda b: hours_status(),
     "/startco/status": lambda b: startco_status(),
     "/startco/series": lambda b: {"ok": True, "series": STARTCO.series() if STARTCO else []},
@@ -397,6 +408,14 @@ if __name__ == "__main__":
                                    GATE, NOTIFIER)
     threading.Thread(target=QUEUE.loop, name="print-queue", daemon=True).start()
     SYNC = emag_sync.start(STORE, DATA_DIR, NOTIFIER, GATE)
+    if SYNC:
+        # one stock for RO, BG and HU (eMAG shares it): read and written through the first country (RO)
+        main = next(iter(SYNC.syncs.values()))
+        STOCK = emag_stock.Stock(main, STORE, NOTIFIER, os.path.join(DATA_DIR, "stock.json"))
+        SYNC.stock = STOCK
+        for s in SYNC.syncs.values():
+            s.on_cancel = STOCK.restock
+            s.after_run = (lambda changed, first=(s is main): STOCK.refresh() if first or changed else None)
     LABELS = make_labels(SYNC)
     if LABELS:
         LABELS.gate = GATE

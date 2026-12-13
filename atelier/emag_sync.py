@@ -693,6 +693,9 @@ class Sync:
         self.running = False
         self.gate = None        # hours.Gate: outside working hours new orders are not acknowledged yet
         self.on_new_order = None    # fn(order_id, country): automatic labels (auto_labels.AutoLabels)
+        self.on_cancel = None       # fn(order, order_id, country): stock put back (emag_stock.Stock)
+        self.after_run = None       # fn(changed): after each sync run (emag_stock.Stock re-reads the stock)
+        self._changed = False       # new orders or status changes in this run
 
     # ---------- state ----------
     def _load_state(self):
@@ -807,6 +810,7 @@ class Sync:
                 rec["awb"] = refs
             if first or status == 0:
                 return
+            self._changed = True
             result = {}
             self.store.mutate(lambda d: self._import_order(d, o, result))
             rec["linked"] = bool(result.get("imported"))
@@ -838,6 +842,7 @@ class Sync:
             old = rec.get("status")
             if old != status:
                 rec["status"] = status
+                self._changed = True
                 self._on_status_change(o, oid, old, status)
             self._check_cod(o, oid, rec)
         if (status == 1 and self.opts.get("auto_acknowledge") and not rec.get("ack_tried")
@@ -850,8 +855,17 @@ class Sync:
             except EmagError as e:
                 self._notify("eMAG order #%s not acknowledged" % oid, str(e), "emag-ack-" + oid)
 
+    def _sent(self, oid):
+        """Has the parcel left (Atelier status Shipped or later)? None when the order is not in Atelier."""
+        for x in (self.store.read() or {}).get("orders") or []:
+            em = x.get("emag") or {}
+            if str(em.get("id")) == str(oid) and self._mine(em):
+                return x.get("status") in ("Shipped", "Delivered", "Returned")
+        return None
+
     def _on_status_change(self, o, oid, old, status):
         new_atelier = TO_ATELIER.get(status)
+        sent = self._sent(oid) if status == 0 and self.on_cancel else None
         self.store.mutate(lambda d: self._set_order_status(d, oid, new_atelier, status))
         if status == 0:
             reason = CANCEL_REASON.get(o.get("reason_cancellation"))
@@ -859,6 +873,13 @@ class Sync:
             if o.get("payment_mode_id") == 3:
                 msg += " It was paid by card, so eMAG refunds the customer."
             self._notify("eMAG order cancelled", msg, "emag-order-" + oid)
+            # cancelled before it was shipped: its pieces go back into the eMAG stock. After shipping
+            # the parcel is still on its way back, so the stock is left alone.
+            if self.on_cancel and old in (1, 2, 3) and sent is False:
+                try:
+                    self.on_cancel(o, oid, self.country)
+                except Exception as e:      # never let it stop the sync
+                    log("stock put back for cancelled order %s failed: %r" % (oid, e))
         elif status == 5:
             self._notify("eMAG order returned", "Order #%s is marked as returned on eMAG." % oid,
                          "emag-order-" + oid)
@@ -1530,7 +1551,13 @@ class Sync:
         self.running = True
         time.sleep(random.uniform(5, 20))
         while True:
-            self.run_once()
+            self._changed = False
+            ok = self.run_once()
+            if ok and self.after_run:
+                try:
+                    self.after_run(self._changed)
+                except Exception as e:      # never let it stop the sync
+                    log("%s after-sync step failed: %r" % (self.label, e))
             self._wake.clear()
             self._wake.wait(self.poll_minutes() * 60 + random.uniform(0, 30))
 
@@ -1540,6 +1567,7 @@ class MultiSync:
 
     def __init__(self, syncs):
         self.syncs = syncs  # country -> Sync, in display order
+        self.stock = None   # emag_stock.Stock (product stock, read from the RO listings)
 
     def get(self, country):
         country = (country or "ro").lower()
@@ -1594,6 +1622,11 @@ class MultiSync:
                 results.append(s.vacation_on() if on else s.vacation_off())
             except EmagError as e:
                 errors.append("%s: %s" % (s.label, e))
+        if self.stock is not None:
+            try:
+                self.stock.refresh()
+            except EmagError as e:
+                log("stock not read after vacation mode: %s" % e)
         return {"ok": not errors, "on": on, "results": results,
                 "error": " / ".join(errors) or None}
 
