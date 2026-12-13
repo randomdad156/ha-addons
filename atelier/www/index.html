@@ -70,6 +70,7 @@ td.wrap{white-space:normal;min-width:150px}
 .trk{font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;white-space:normal;min-width:240px;max-width:460px;line-height:1.35}
 .trk.bad{color:var(--danger)}
 .rmaline{font-size:11px;color:var(--muted);margin-top:3px;cursor:pointer;white-space:normal;max-width:460px;line-height:1.35}
+.ln.total.neg span{color:var(--danger)}
 .stockpill{display:inline-block;margin-top:4px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--line);color:var(--muted)}
 .stockpill.low{color:var(--warn);border-color:var(--warn)}.stockpill.out{color:var(--danger);border-color:var(--danger)}
 .rmaline.open{color:var(--warn)}
@@ -226,10 +227,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.25.2';
+const APP_VERSION='1.26.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.26.0',date:'2026-12-13',notes:'Taxes: only declared expenses count (in StartCo, so from e-Factura or added there by you). Atelier links expenses to StartCo by document number every hour (read only), marks the rest not declared, and the Taxes page compares declared income with declared expenses and lists what was left out.'},
   {v:'1.25.2',date:'2026-12-13',notes:'Stock: a separate Out of stock notification when a product reaches 0 on eMAG, even when it was already low.'},
   {v:'1.25.1',date:'2026-12-13',notes:'Tracking: FAN Courier parcels (13-digit AWB numbers) no longer show AWB not found. They follow the AWB status eMAG reports, move to Shipped and Delivered by themselves, and link to the FAN Courier tracking page.'},
   {v:'1.25.0',date:'2026-12-13',notes:'Product stock: Atelier shows the eMAG stock of each linked product (RO, BG and HU share it), lets you change it and sends it to eMAG, warns when it is at 3 or fewer (Settings), and puts the pieces back on eMAG when an order is cancelled before it was shipped.'},
@@ -970,6 +972,10 @@ function stockState(p,limit){const st=p&&p.emagStock;if(!st||typeof st.value!=='
 function stockBadge(p,limit){const k=stockState(p,limit);if(!k)return '';const n=p.emagStock.value;
   const txt=k==='out'?'Out of stock on eMAG':(k==='low'?'⚠️ ':'')+n+' in stock';
   return `<span class="stockpill ${k}" title="Stock on eMAG (low-stock limit ${limit})">${txt}</span>`;}
+/* declared expenses: only what ANAF sees counts on the Taxes page (linked to a StartCo / e-Factura document) */
+function expenseDeclared(e){return !!(e&&(e.startcoDoc||e.efactura)&&!e.startcoMissing);}
+function expenseCounted(e){return expenseDeclared(e)&&!e.nonDeductible;}
+function expenseWhy(e){if(expenseCounted(e))return '';if(e.startcoMissing)return 'no longer in StartCo';if(!expenseDeclared(e))return 'not declared (not in StartCo / e-Factura)';return 'marked not deductible';}
 /* ==== end order income ==== */
 function countsAsIncome(o){return state.settings.incomeCountsStatuses.includes(o.status);}
 // When the money arrived: the eMAG payout date once a statement was imported, else the order date.
@@ -1505,14 +1511,19 @@ function inventoryModal(i){
 /* ---- Expenses ---- */
 function renderExpenses(){document.getElementById('topActions').innerHTML='';
   topBtn('+ New expense',()=>expenseModal());
+  if(HA_BUILD&&STARTCO_ON)topBtn('Check in StartCo',async()=>{toast('Checking the expenses in StartCo…');let j;try{j=await haPost('startco/expenses',{});}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}
+    if(!j.ok){toast(j.error||'StartCo could not be read.');return;}await haPoll();renderExpenses();
+    toast(j.documents+' StartCo documents · '+j.linked.length+' newly linked'+(j.missing.length?' · '+j.missing.length+' no longer in StartCo':''));});
   const rows=expensesForYear().sort((a,b)=>(a.date<b.date?1:-1));
-  const total=rows.reduce((s,e)=>s+(+e.cost||0),0);
+  const total=rows.reduce((s,e)=>s+(+e.cost||0),0);const counted=rows.filter(expenseCounted).reduce((s,e)=>s+(+e.cost||0),0);const nOut=rows.filter(e=>!expenseCounted(e)).length;
   const byCat={};rows.forEach(e=>byCat[e.category]=(byCat[e.category]||0)+(+e.cost||0));
   content.innerHTML=`
   <div class="cards">${Object.entries(byCat).map(([c,v])=>`<div class="kpi"><div class="label">${escapeHtml(c||'Uncategorized')}</div><div class="val" style="font-size:20px">${money(v)}</div></div>`).join('')||''}
-    <div class="kpi"><div class="label">Total expenses</div><div class="val" style="font-size:20px">${money(total)}</div></div></div>
+    <div class="kpi"><div class="label">Total expenses</div><div class="val" style="font-size:20px">${money(total)}</div></div>
+    <div class="kpi"><div class="label">Declared (counted for tax)</div><div class="val" style="font-size:20px">${money(counted)}</div><div class="sub">${nOut?nOut+' left out':'all declared'}</div></div></div>
+  <div class="note" style="margin-bottom:10px">Only declared expenses count on the Taxes page: those in StartCo (from e-Factura, or a purchase you added there, e.g. from abroad). Atelier links them by document number every hour.</div>
   <div class="panel" style="padding:0"><div class="tablewrap"><table><thead><tr><th>Date</th><th>Item</th><th>Category</th><th class="num">Cost</th><th>Notes</th><th></th></tr></thead><tbody>
-  ${rows.length?rows.map(e=>`<tr><td>${e.date||''}</td><td>${escapeHtml(e.item)}</td><td>${escapeHtml(e.category||'')}${e.nonDeductible?' <span class="badge b-Cancelled" title="Not counted on the Taxes page">not deductible</span>':''}</td><td class="num">${money(e.cost)}</td><td style="white-space:normal;max-width:280px;color:var(--muted)">${escapeHtml(e.notes||'')}</td>
+  ${rows.length?rows.map(e=>`<tr><td>${e.date||''}</td><td>${escapeHtml(e.item)}</td><td>${escapeHtml(e.category||'')}${expenseCounted(e)?'':' <span class="badge b-Cancelled" title="Not counted on the Taxes page">'+escapeHtml(expenseWhy(e))+'</span>'}</td><td class="num">${money(e.cost)}</td><td style="white-space:normal;max-width:280px;color:var(--muted)">${escapeHtml(e.notes||'')}</td>
     <td style="text-align:right"><button class="iconbtn" data-edit="${e._i=state.expenses.indexOf(e)}">✎</button> <button class="iconbtn" data-del="${state.expenses.indexOf(e)}">🗑</button></td></tr>`).join(''):'<tr><td colspan="6" class="empty">No expenses</td></tr>'}
   </tbody></table></div></div>`;
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>expenseModal(+b.dataset.edit));
@@ -1526,11 +1537,13 @@ function expenseModal(i){
       <label class="fld">Category<input id="e_cat" value="${escapeHtml(e.category||'')}" list="catlist"><datalist id="catlist">${[...new Set([...state.expenses.map(x=>x.category).filter(Boolean),'Materials','Printer','Packaging','Accessories','Shipping','Services','Tools','Other'])].sort((a,b)=>String(a).localeCompare(String(b))).map(c=>`<option>${escapeHtml(c)}</option>`).join('')}</datalist></label>
       <label class="fld">Item<input id="e_item" value="${escapeHtml(e.item)}"></label>
       <label class="fld">Cost (${cur()})<input type="number" step="0.01" id="e_cost" value="${e.cost}"></label>
+      <label class="fld" style="grid-column:1/3">Document number <span style="font-weight:400;color:var(--muted)">(invoice / receipt number, as in StartCo or e-Factura)</span><input id="e_doc" value="${escapeHtml(e.emagInvoice||e.docNumber||e.startcoDoc||'')}" ${e.emagInvoice?'disabled':''} placeholder="e.g. FCT 12345"></label>
       <label class="fld" style="grid-column:1/3">Notes<textarea id="e_notes" rows="2">${escapeHtml(e.notes||'')}</textarea></label>
-      <label class="pill" style="grid-column:1/3;justify-self:start"><input type="checkbox" id="e_ded" ${e.nonDeductible?'':'checked'}> Deductible for tax (counted on the Taxes page)</label>
+      <div class="note" style="grid-column:1/3">${expenseDeclared(e)?'✅ Declared: in StartCo as <b>'+escapeHtml(e.startcoDoc||e.efactura)+'</b>.':e.startcoMissing?'⚠️ Was in StartCo as '+escapeHtml(e.startcoDoc)+' but StartCo no longer has it: not counted.':'⚠️ Not declared yet: it counts for tax only once it is in StartCo (add the document there; Atelier links it by its number).'}</div>
+      <label class="pill" style="grid-column:1/3;justify-self:start"><input type="checkbox" id="e_ded" ${e.nonDeductible?'':'checked'}> Deductible for tax (counted on the Taxes page when declared)</label>
     </div>
     <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="e_save">Save</button></div>`);
-  document.getElementById('e_save').onclick=()=>{const obj={date:val('e_date'),item:val('e_item'),category:val('e_cat'),cost:+val('e_cost')||0,notes:val('e_notes')};const _nd=!document.getElementById('e_ded').checked;if(_nd)obj.nonDeductible=true;if(i!=null){Object.assign(state.expenses[i],obj);if(!_nd)delete state.expenses[i].nonDeductible;}else state.expenses.push(obj);closeModal();save();renderExpenses();toast('Saved');};
+  document.getElementById('e_save').onclick=()=>{const obj={date:val('e_date'),item:val('e_item'),category:val('e_cat'),cost:+val('e_cost')||0,notes:val('e_notes')};if(!(e.emagInvoice))obj.docNumber=val('e_doc').trim();const _nd=!document.getElementById('e_ded').checked;if(_nd)obj.nonDeductible=true;if(i!=null){Object.assign(state.expenses[i],obj);if(!_nd)delete state.expenses[i].nonDeductible;}else state.expenses.push(obj);closeModal();save();renderExpenses();toast('Saved');};
 }
 
 /* ---- Platforms ---- */
@@ -1560,7 +1573,9 @@ function taxYSet(y,patch){const k=String(y);state.tax.years[k]=Object.assign({},
 function taxAtelierGross(y){return state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o)).reduce((a,o)=>a+orderIncome(o),0);}
 // Year y's income orders: how many have an eMAG payout date and how many still go by the order date.
 function taxPaidCounts(y){const r=state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o));const paid=r.filter(o=>o.paid&&o.paid.date).length;const inv=r.filter(o=>orderInvoice(o)).length;return {paid,unpaid:r.length-paid,invoiced:inv,noInvoice:r.length-inv};}
-function taxAtelierExpenses(y){return state.expenses.filter(e=>yearOf(e.date)===y&&!e.nonDeductible).reduce((a,e)=>a+(+e.cost||0),0);}
+function taxAtelierExpenses(y){return state.expenses.filter(e=>yearOf(e.date)===y&&expenseCounted(e)).reduce((a,e)=>a+(+e.cost||0),0);}
+function taxLeftOut(y){return state.expenses.filter(e=>yearOf(e.date)===y&&!expenseCounted(e));}
+function taxDeclaredIncome(y){return state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o)&&orderInvoice(o)).reduce((a,o)=>a+orderIncome(o),0);}
 function taxProp(id){return state.tax.properties.find(p=>p.id===id);}
 function taxCoName(){return (state.tax.coOwner||'').trim()||'Co-owner';}
 function taxHasCo(){return state.tax.properties.some(p=>(+p.myShare)<100)||state.tax.contracts.some(c=>c.myShare!==''&&c.myShare!=null&&(+c.myShare)<100);}
@@ -1603,7 +1618,7 @@ function renderTaxes(){
     <h2>PFA · sistem real <span class="hint">income of ${y}</span></h2>
     <div class="grid2">
       <label class="fld">Gross income (lei)<input type="number" step="1" id="t_gross" value="${escapeHtml(ty.gross)}" placeholder="${fmt(m.atG)}"><span class="note">Empty = Atelier's ${fmt(m.atG)} lei (orders counted as income${(function(){const c=taxPaidCounts(y);return ': '+c.paid+' by eMAG payout date, '+c.unpaid+' by order date; '+c.invoiced+' at their invoice amount, '+c.noInvoice+' at products + delivery fee - vouchers';})()}). The D212 counts money actually received in ${y}: import eMAG's payout statements on the Orders page (Import eMAG payout) so each order counts on the day you were paid.</span></label>
-      <label class="fld">Deductible expenses (lei)<input type="number" step="1" id="t_exp" value="${escapeHtml(ty.expenses)}" placeholder="${fmt(m.atE)}"><span class="note">Empty = Atelier's ${fmt(m.atE)} lei (expenses of ${y} marked deductible, by date paid). Equipment above the fixed-asset limit is depreciated over years, not deducted at once.</span></label>
+      <label class="fld">Deductible expenses (lei)<input type="number" step="1" id="t_exp" value="${escapeHtml(ty.expenses)}" placeholder="${fmt(m.atE)}"><span class="note">Empty = Atelier's ${fmt(m.atE)} lei (declared expenses of ${y}: in StartCo / e-Factura and deductible, by date paid; ${taxLeftOut(y).length} left out, listed below). Equipment above the fixed-asset limit is depreciated over years, not deducted at once.</span></label>
       <label class="fld">Losses carried forward (lei)<input type="number" step="1" min="0" id="t_loss" value="${escapeHtml(ty.lossCarried)}" placeholder="0"><span class="note">PFA losses of the last 5 years not used yet (row 5 of earlier declarations).</span></label>
       <label class="fld">Minimum gross wage on 1 January ${y} (lei)<input type="number" step="1" id="t_w" value="${escapeHtml(ty.minWage)}"><span class="note">The thresholds below are counted in this wage: 6 × = ${fmt(6*m.W)}, 12 × = ${fmt(12*m.W)}, 24 × = ${fmt(24*m.W)} lei.</span></label>
     </div>
@@ -1619,6 +1634,12 @@ function renderTaxes(){
       ${p.lossLeft?taxLn('Loss to carry into '+(y+1),p.lossLeft):''}
     </div>
   </div>
+
+  ${(function(){const inc=taxDeclaredIncome(y),exp=m.atE,out=taxLeftOut(y),diff=inc-exp,allInc=m.atG;
+    return `<div class="panel"><h2>Declared income vs declared expenses <span class="hint">what ANAF sees for ${y}</span></h2>
+    <div class="breakdown">${taxLn('Declared income (orders with an invoice)',inc)}${allInc-inc>0.005?taxLn('Income without an invoice yet (not declared)',allInc-inc):''}${taxLn('Declared expenses (in StartCo / e-Factura)',exp)}
+    ${taxLn(diff>=0?'Declared income is higher by':'⚠️ Declared expenses are higher by',Math.abs(diff),diff>=0?'total':'total neg')}</div>
+    ${out.length?`<details style="margin-top:10px"><summary class="note" style="cursor:pointer">${out.length} expense(s) of ${y} left out (${fmt(out.reduce((a,e)=>a+(+e.cost||0),0))} lei)</summary><div class="tablewrap" style="margin-top:6px"><table><thead><tr><th>Date</th><th>Item</th><th class="num">Cost</th><th>Why</th></tr></thead><tbody>${out.sort((a,b)=>a.date<b.date?-1:1).map(e=>`<tr><td>${escapeHtml(e.date||'')}</td><td>${escapeHtml(e.item||'')}</td><td class="num">${fmt(+e.cost||0)}</td><td>${escapeHtml(expenseWhy(e))}</td></tr>`).join('')}</tbody></table></div></details>`:'<div class="note" style="margin-top:8px">Every expense of '+y+' is declared.</div>'}</div>`;})()}
 
   <div class="panel">
     <h2>Rental income <span class="hint">cedarea folosinței bunurilor · ${y}</span></h2>

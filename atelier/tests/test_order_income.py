@@ -131,3 +131,20 @@ class StockBadgeTests(unittest.TestCase):
         self.assertEqual(run("stockBadge({name:'x'},3)"), "")
         self.assertIn("Out of stock", run("stockBadge({emagStock:{value:0}},3)"))
         self.assertIn("5 in stock", run("stockBadge({emagStock:{value:5}},3)"))
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class DeclaredExpenseTests(unittest.TestCase):
+    def test_only_declared_and_deductible_count(self):
+        self.assertTrue(run("expenseCounted({startcoDoc:'C-MKTP-1'})"))
+        self.assertFalse(run("expenseCounted({emagInvoice:'C-MKTP-1'})"))           # paid by offset, not in StartCo
+        self.assertFalse(run("expenseCounted({docNumber:'FCT 1'})"))                 # typed, not linked yet
+        self.assertFalse(run("expenseCounted({startcoDoc:'X',startcoMissing:true})"))
+        self.assertFalse(run("expenseCounted({startcoDoc:'X',nonDeductible:true})"))
+        self.assertTrue(run("expenseCounted({efactura:'123'})"))
+
+    def test_reason(self):
+        self.assertEqual(run("expenseWhy({startcoDoc:'X'})"), "")
+        self.assertIn("not declared", run("expenseWhy({})"))
+        self.assertIn("no longer", run("expenseWhy({startcoDoc:'X',startcoMissing:true})"))
+        self.assertIn("not deductible", run("expenseWhy({startcoDoc:'X',nonDeductible:true})"))

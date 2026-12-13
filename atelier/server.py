@@ -173,6 +173,7 @@ PRESENCE = None     # is the computer with the print relay on (relay printing on
 AUTO = None         # automatic labels for new orders
 STARTCO = None      # startco.Client (invoices)
 INVOICES = None     # startco.Invoices
+EXPENSES = None     # startco.Expenses (which expenses are declared)
 QUEUE = None        # labels waiting for the printer / working hours
 STOCK = None        # emag_stock.Stock (product stock kept by eMAG)
 
@@ -227,6 +228,13 @@ def need_sync(country):
     if not SYNC:
         raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
     return SYNC.get(country)
+
+
+def need_expenses():
+    if EXPENSES is None:
+        raise startco.StartcoError("StartCo is not set up: add the API key in the add-on Configuration.",
+                                   answered=True)
+    return EXPENSES
 
 
 def need_stock():
@@ -295,6 +303,7 @@ ACTIONS = {
     "/emag/stock/refresh": lambda b: {"ok": True, "stock": need_stock().refresh()},
     "/hours/status": lambda b: hours_status(),
     "/startco/status": lambda b: startco_status(),
+    "/startco/expenses": lambda b: need_expenses().link(bool(b.get("dry"))),
     "/startco/series": lambda b: {"ok": True, "series": STARTCO.series() if STARTCO else []},
     "/startco/issue": lambda b: need_invoices().issue(int(b["order_id"]), b.get("country"), None,
                                                       bool(b.get("force"))),
@@ -426,6 +435,8 @@ if __name__ == "__main__":
     STARTCO = startco.Client(_opts.get("startco_api_key"))
     if STARTCO.configured():
         threading.Thread(target=STARTCO.loop, name="startco-ping", daemon=True).start()
+        EXPENSES = startco.Expenses(STARTCO, STORE)
+        threading.Thread(target=EXPENSES.loop, name="startco-expenses", daemon=True).start()
         if LABELS:
             INVOICES = startco.Invoices(STARTCO, STORE, LABELS, NOTIFIER,
                                         today=lambda: time.strftime("%Y-%m-%d", hours.local()))

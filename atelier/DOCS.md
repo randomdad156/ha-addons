@@ -255,6 +255,25 @@ price, with the invoice number when the order has an invoice (🧾).
 Income (Dashboard, the Orders total, Taxes) is the **invoice amount** when the order has an
 invoice, otherwise products + delivery fee − voucher: the amount the customer paid.
 
+## Declared expenses
+
+For the D212 only what ANAF sees counts. An expense is **declared** when it is in StartCo
+(today: invoices received through e-Factura, and purchases you add there yourself, e.g. from
+abroad). Only declared expenses count on the Taxes page; any other is shown as *not declared*
+and left out, whatever its category.
+
+- Atelier links expenses to StartCo by **document number** every hour (and with **Check in
+  StartCo** on Expenses): eMAG invoices by their number (C-MKTP-..., E-MKTP-...), other
+  expenses by the **Document number** you type in the expense. It only reads StartCo.
+- eMAG invoices marked *Paid by offset* are eMAG's own invoices to you (commission, fees,
+  promotion) that eMAG took out of a payout instead of you paying them. They are declared like
+  any other invoice once StartCo has them from e-Factura.
+- An expense that was in StartCo but no longer is (you removed it there) is marked *no longer
+  in StartCo* and left out. While StartCo still has documents not read by the accountant (no
+  number yet), links are kept.
+- The Taxes page shows **Declared income vs declared expenses** (income = orders with an
+  invoice) and lists every expense left out, with the reason.
+
 ## Taxes (D212)
 
 The **Taxes** page works out the figures for the yearly Declarația unică (D212) and prints them
@@ -263,8 +282,8 @@ Filing stays manual: type the numbers into the form, generate its PDF and upload
 
 - **PFA (sistem real):** gross income defaults to the year's orders counted as income, each on
   its payout date when imported (else its order date) and at its invoice amount when it has one
-  (else products + delivery fee − vouchers, see below), and deductible expenses to the year's expenses with **Deductible for tax** ticked (by
-  date). Type your own totals when they differ, for example money actually received in the year.
+  (else products + delivery fee − vouchers, see below), and deductible expenses to the year's
+  **declared** expenses (see *Declared expenses*) with **Deductible for tax** ticked (by date). Type your own totals when they differ, for example money actually received in the year.
   Add losses carried forward from earlier declarations. Atelier then works out:
   - CAS (25%, due from 12 minimum wages);
   - CASS (10% of the profit, topped up to 6 minimum wages unless your salary covers it);

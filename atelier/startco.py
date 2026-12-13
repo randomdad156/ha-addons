@@ -7,6 +7,7 @@ eMAG currency (RON / EUR / HUF); one invoice per order, never two: an attempt th
 is never repeated by itself.
 """
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -318,3 +319,106 @@ class Invoices:
         elif res.get("uploaded"):
             text += ", attached to eMAG"
         return {"ok": True, "text": text, "invoice": inv}
+
+
+# ---------- expenses: which ones are declared (in StartCo) ----------
+
+def doc_key(v):
+    return re.sub(r"[\s]+", "", str(v or "")).upper()
+
+
+def expense_number(e):
+    """The document number an Atelier expense is known by: eMAG's invoice number or the one typed in."""
+    return doc_key(e.get("emagInvoice") or e.get("docNumber"))
+
+
+class Expenses:
+    """Links Atelier expenses to the documents in StartCo (GET /developer/expense, read only).
+
+    An expense counts as declared (and on the Taxes page) only when it is linked (expense.startcoDoc).
+    - an expense with a document number (eMAG invoice number, or typed in) is linked when StartCo has
+      a document with that number;
+    - a linked expense whose number StartCo no longer lists is marked startcoMissing (not counted),
+      but only when every StartCo document of that year has its number (an unread document has none
+      yet, so it might be that one).
+    Nothing is ever sent to StartCo.
+    """
+    YEARS_BACK = 1
+
+    def __init__(self, client, store, clock=time.time):
+        self.client = client
+        self.store = store
+        self.clock = clock
+        self.last = None
+        self._lock = threading.Lock()
+
+    def _docs(self, year):
+        res = self.client.call("GET", "/developer/expense?fromDate=%d-01-01&toDate=%d-12-31" % (year, year)) or []
+        return [r for r in res if isinstance(r, dict)]
+
+    def link(self, dry=False):
+        with self._lock:
+            this = int(time.strftime("%Y", time.localtime(self.clock())))
+            years = list(range(this - self.YEARS_BACK, this + 1))
+            known, complete = {}, {}
+            for y in years:
+                docs = self._docs(y)
+                complete[y] = all(doc_key(r.get("number")) for r in docs)
+                for r in docs:
+                    k = doc_key(r.get("number"))
+                    if k:
+                        known[k] = r
+            out = {"linked": [], "missing": [], "back": [], "years": years,
+                   "unread": [y for y in years if not complete[y]]}
+
+            def fn(d):
+                changed = False
+                for e in d.get("expenses") or []:
+                    try:
+                        y = int(str(e.get("date") or "")[:4])
+                    except ValueError:
+                        continue
+                    if y not in years:
+                        continue
+                    num = expense_number(e) or doc_key(e.get("startcoDoc"))
+                    label = "%s %s (%s)" % (e.get("date") or "", e.get("item") or "", num or "no number")
+                    if num and num in known:
+                        if doc_key(e.get("startcoDoc")) != num:
+                            out["linked"].append(label)
+                            if not dry:
+                                e["startcoDoc"] = known[num].get("number")
+                                changed = True
+                        if e.get("startcoMissing"):
+                            out["back"].append(label)
+                            if not dry:
+                                e.pop("startcoMissing", None)
+                                changed = True
+                    elif e.get("startcoDoc") and complete[y] and not e.get("startcoMissing"):
+                        out["missing"].append(label)
+                        if not dry:
+                            e["startcoMissing"] = True
+                            changed = True
+                return changed
+
+            if dry:
+                fn(json.loads(json.dumps(self.store.read() or {})))
+            else:
+                self.store.mutate(fn)
+            out.update(ok=True, dry=dry, documents=len(known), at=int(self.clock()))
+            if not dry:
+                self.last = out
+                if out["linked"] or out["missing"] or out["back"]:
+                    log("expenses: %d linked to StartCo, %d no longer in StartCo, %d back" % (
+                        len(out["linked"]), len(out["missing"]), len(out["back"])))
+            return out
+
+    def loop(self, first_wait=600, every=3600):
+        time.sleep(first_wait)
+        while True:
+            try:
+                self.link()
+            except StartcoError as e:
+                log("expenses not checked in StartCo: %s" % e)
+            except Exception as e:     # keep the thread alive
+                log("expenses check failed: %r" % e)
+            time.sleep(every)

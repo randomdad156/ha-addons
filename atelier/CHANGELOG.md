@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.0 (2026-12-13)
+
+- Taxes: only declared expenses count (in StartCo, so from e-Factura or added there by you). Atelier links expenses to StartCo by document number every hour (read only), marks the rest not declared, and the Taxes page compares declared income with declared expenses and lists what was left out.
+
 ## 1.25.2 (2026-12-13)
 
 - Stock: a separate Out of stock notification when a product reaches 0 on eMAG, even when it was already low.
