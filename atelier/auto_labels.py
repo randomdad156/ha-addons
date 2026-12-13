@@ -12,6 +12,8 @@ Atelier leaves it to you and says why (notification), and the 📦 button works 
 - the weight comes from the products: every product needs its weights, else it is left to you;
 - cash on delivery only with "Also for cash on delivery" on (amount = products + shipping -
   vouchers, as the label dialog suggests);
+- if eMAG does not allow locker drop-off for the order, the label is made at once with courier
+  pickup from your pickup address instead (and the notification says so);
 - one attempt per order. If Atelier stopped in the middle of one, it does not try again (the
   courier may be booked) and asks you to check the order instead. Only "eMAG not reachable"
   answers are retried, up to 3 times.
@@ -23,7 +25,7 @@ import os
 import threading
 import time
 
-from emag_awb import estimate_cod, parcel_weight, preview
+from emag_awb import estimate_cod, no_locker_dropoff, parcel_weight, preview
 from emag_sync import LABEL, EmagError, awb_refs, log
 
 RETRIES = 3
@@ -153,8 +155,20 @@ class AutoLabels:
             item["started"] = True
             self.pending["%s:%s" % (country, oid)] = item
             self._save()
+        pickup = False
         try:
-            res = self.labels.create(int(oid), plan["weight"], 1, plan["cod"], True, country, False)
+            try:
+                res = self.labels.create(int(oid), plan["weight"], 1, plan["cod"], True, country, False)
+            except EmagError as e:
+                if not no_locker_dropoff(e):
+                    raise
+                # eMAG refused the AWB (nothing booked): this order cannot be dropped off at a locker,
+                # so have the courier pick it up from the pickup address
+                log("auto label: %s order %s cannot be dropped off at a locker, asking for courier pickup" % (
+                    LABEL.get(country, country), oid))
+                res = self.labels.create(int(oid), plan["weight"], 1, plan["cod"], True, country, False,
+                                         dropoff=False)
+                pickup = True
         except EmagError as e:
             with self._lock:
                 item.pop("started", None)
@@ -167,6 +181,10 @@ class AutoLabels:
                    "not printed: %s - use Reprint" % (res.get("print_error") or "unknown problem"))
         if (res.get("invoice") or {}).get("text"):
             printed += "; " + res["invoice"]["text"]
+        if pickup:
+            printed += ". eMAG does not allow locker drop-off for this order, so the courier picks it up " \
+                       "from your pickup address"
+
         log("auto label: %s order %s -> AWB %s, %s" % (LABEL.get(country, country), oid, awb, printed))
         self._notify("Label made for #%s" % oid, "%s order #%s: AWB %s, %s kg%s, %s." % (
             LABEL.get(country, "eMAG"), oid, awb, plan["weight"],

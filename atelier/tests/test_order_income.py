@@ -108,3 +108,11 @@ class ReturnLineTests(unittest.TestCase):
         self.assertIn("Produsul nu corespunde descrierii", line)
         self.assertIn("rmaline open", line)
         self.assertEqual(run("returnLine({id:'b'})"), "")
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class PickupLineTests(unittest.TestCase):
+    def test_pickup_line(self):
+        self.assertIn("Courier pickup · have it ready", run("pickupLine({status:'In Progress',emag:{awb:{pickup:true}}})"))
+        self.assertNotIn("have it ready", run("pickupLine({status:'Delivered',emag:{awb:{pickup:true}}})"))
+        self.assertEqual(run("pickupLine({status:'In Progress',emag:{awb:{number:'X'}}})"), "")

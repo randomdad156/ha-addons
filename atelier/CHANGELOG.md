@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.24.0 (2026-12-13)
+
+- Labels: the label window has a per-order choice between dropping the parcel off at a locker yourself and courier pickup. When eMAG does not allow locker drop-off for an order, automatic labels now make it with courier pickup at once (instead of leaving it to you), and such orders show a Courier pickup line and a note.
+
 ## 1.23.2 (2026-12-12)
 
 - Returns: the return parcel AWB number now shows in the return details (eMAG gives only a courier reservation, so Atelier reads its AWB once).

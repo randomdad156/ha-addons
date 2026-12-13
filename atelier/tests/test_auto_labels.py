@@ -164,6 +164,35 @@ class AutoLabelTests(unittest.TestCase):
         self.assertIn("weight is required", self.notes.sent[-1][1])
         self.assertNotIn("started", str(self.auto._load()))
 
+    def test_no_locker_dropoff_falls_back_to_courier_pickup(self):
+        self.store.data["settings"]["shipping"]["dropoffLocker"] = True
+        def refuse_locker(path, payload=None, method="POST"):
+            if path == "/awb/save" and "dropoff_locker" in str(payload):
+                self.client.calls.append((path, payload))
+                raise emag_sync.EmagError("eMAG error on /awb/save: ERROR: The drop-off in locker option is not "
+                                          "available for this order.")
+            return FakeClient.call(self.client, path, payload, method)
+        self.client.call = refuse_locker
+        self.auto.new_order(777)
+        self.assertEqual(self.auto.run_once(), 1)
+        saves = self.saves()
+        self.assertEqual(len(saves), 2)
+        self.assertIn("dropoff_locker", str(saves[0]))
+        self.assertNotIn("dropoff_locker", str(saves[1]))
+        o = self.store.data["orders"][0]
+        self.assertTrue(o["emag"]["awb"]["pickup"])
+        self.assertIn("Courier pickup", o["notes"])
+        self.assertIn("courier picks it up", self.notes.sent[-1][1])
+        self.assertEqual(self.auto.summary(), [])
+
+    def test_locker_dropoff_label_has_no_pickup_note(self):
+        self.store.data["settings"]["shipping"]["dropoffLocker"] = True
+        self.auto.new_order(777)
+        self.assertEqual(self.auto.run_once(), 1)
+        o = self.store.data["orders"][0]
+        self.assertNotIn("pickup", o["emag"]["awb"])
+        self.assertNotIn("Courier pickup", o.get("notes") or "")
+
     def test_switching_off_forgets_waiting_orders(self):
         self.gate.is_open = False
         self.auto.new_order(777)

@@ -329,6 +329,15 @@ Shipping updates for these AWBs are followed automatically. The 📦 button is h
 orders that already have an AWB number and refuses orders that eMAG already shows as
 finalized, since they already have a label.
 
+### Locker drop-off or courier pickup
+
+The label window (📦) has **I drop this parcel off at a locker myself**, ticked from your
+setting (Settings > Shipping labels). Untick it for one order to have the courier pick that
+parcel up from your pickup address instead; your setting stays as it is. If eMAG refuses locker
+drop-off for an order, the window unticks it for you: click Create again. Orders with courier
+pickup show **🚚 Courier pickup** under the status (orange until the parcel is shipped) and a line
+in their notes.
+
 ### Automatic labels
 
 **Settings > Shipping labels > Make labels automatically for new eMAG orders** (off by
@@ -345,6 +354,11 @@ pressed **Create AWB & print** with the suggested weight. This books the courier
   already has a label (made in Atelier or in the eMAG portal) is skipped quietly.
 - Cash on delivery orders only with **Also for cash on delivery** ticked; the amount is the
   one the label dialog suggests (products + shipping - vouchers).
+- If you drop parcels off at a locker yourself but eMAG does not allow that for an order
+  ("The drop-off in locker option is not available for this order"), the label is made at once
+  with **courier pickup** instead: the courier collects the parcel from your pickup address.
+  The notification says so, and the order shows **🚚 Courier pickup · have it ready** under its
+  status plus a line in its notes.
 - One attempt per order; only "eMAG not reachable" is retried (3 times). If Atelier stops in
   the middle of making a label, it does not try again (the courier may be booked) and asks you
   to check the order.

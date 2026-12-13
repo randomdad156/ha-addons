@@ -224,10 +224,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.23.2';
+const APP_VERSION='1.24.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.24.0',date:'2026-12-13',notes:'Labels: the label window has a per-order choice between dropping the parcel off at a locker yourself and courier pickup. When eMAG does not allow locker drop-off for an order, automatic labels now make it with courier pickup at once (instead of leaving it to you), and such orders show a Courier pickup line and a note.'},
   {v:'1.23.2',date:'2026-12-12',notes:'Returns: the return parcel AWB number now shows in the return details (eMAG gives only a courier reservation, so Atelier reads its AWB once).'},
   {v:'1.23.1',date:'2026-12-12',notes:'Returns: the reason now shows as text (the eMAG API only sends a code; Atelier knows the codes seen so far, e.g. \'Am gasit produsul la un pret mai bun, la un alt magazin\'), with the full reason path in the details. The return AWB is found where eMAG puts it, and the details show what eMAG keeps from the refund.'},
   {v:'1.23.0',date:'2026-12-12',notes:"Returns: eMAG return requests now show on their order, under the status (type, status and the customer's reason; orange while open). Click for the details: reason, customer note, refund, return AWB and a link to the request in the eMAG portal. A new Returns filter lists the open return requests, and the new-return notification includes the reason."},
@@ -481,7 +482,8 @@ async function awbDialog(id){
       <label class="fld" style="grid-column:1/3">Cash on delivery (${escapeHtml(pv.currency||cur())}) ${isCod?'<span style="font-weight:400;color:var(--muted)">'+pv.cod_parts.map(p=>escapeHtml(p[0])+' '+fmt(p[1])).join(' + ')+'</span>':''}<input type="number" min="0" step="0.01" id="awbCod" value="${pv.cod}" ${isCod?'':'disabled'}></label>
     </div>
     ${isCod?'<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="awbCodOk"> I checked the cash-on-delivery amount against the order on '+emLabel(em)+'</label>':''}
-    <div class="note" style="margin-top:8px">Creating the label books the courier on eMAG${sh.dropoffLocker?' (you drop the parcel off yourself)':' (they come to your pickup address)'}. It then prints on the label printer.</div>
+    <label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="awbDrop" ${sh.dropoffLocker?'checked':''}> I drop this parcel off at a locker myself (untick: the courier picks it up from my pickup address)</label>
+    <div class="note" style="margin-top:8px">Creating the label books the courier on eMAG. It then prints on the label printer.</div>
     <div class="note" id="awbOut" style="margin-top:10px"></div>
     <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="awbCreate" ${pv.problems.length?'disabled':''}>Create AWB &amp; print</button></div>`;
   const btn=document.getElementById('awbCreate');let awbForce=false;
@@ -490,8 +492,9 @@ async function awbDialog(id){
     if(isCod&&!document.getElementById('awbCodOk').checked){out.textContent='Tick the box after checking the cash-on-delivery amount.';return;}
     btn.disabled=true;out.textContent='Creating the AWB on eMAG…';
     try{
-      const j=await haPost('emag/awb/create',{order_id:em.id,country:emCountry(em),parcels:+val('awbParcels')||1,weight:+val('awbWeight')||0.5,cod:isCod?(+val('awbCod')||0):0,print:true,force:awbForce});
+      const j=await haPost('emag/awb/create',{order_id:em.id,country:emCountry(em),parcels:+val('awbParcels')||1,weight:+val('awbWeight')||0.5,cod:isCod?(+val('awbCod')||0):0,print:true,force:awbForce,dropoff:document.getElementById('awbDrop').checked});
       if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;awbForce=true;btn.textContent='Make it anyway (outside working hours)';btn.disabled=false;return;}
+      if(!j.ok&&/drop-off in locker option is not available/i.test(j.error||'')){document.getElementById('awbDrop').checked=false;out.textContent='eMAG does not allow locker drop-off for this order. The courier pickup option is now selected: click Create again to have the courier collect it from your pickup address.';btn.disabled=false;return;}
       if(!j.ok){out.textContent=j.error||'eMAG refused the AWB.';btn.disabled=false;return;}
       const cur0=state.orders.find(x=>x.id===id);if(cur0&&cur0.emag){cur0.emag.awb=j.awb;if(j.invoice&&j.invoice.invoice)cur0.emag.invoice=j.invoice.invoice;save();}
       out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':j.queued?'Label waiting: '+escapeHtml(j.reason||'')+'. It prints by itself as soon as it can.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).')+(j.invoice?'<br>'+(j.invoice.ok?'🧾 ':'⚠️ ')+escapeHtml(j.invoice.text.charAt(0).toUpperCase()+j.invoice.text.slice(1))+'.':'');
@@ -953,6 +956,9 @@ function returnOpen(o){const r=o.rma;return !!(r&&[2,3,6].includes(+r.status));}
 function returnLine(o){const r=o.rma;if(!r)return '';const open=returnOpen(o);
   const what=r.type===3?'Refund':(r.type===1||r.type===2?'Replacement':(r.typeText?r.typeText.charAt(0).toUpperCase()+r.typeText.slice(1):'Return'));
   return `<div class="rmaline${open?' open':''}" data-rma="${escapeHtml(o.id)}" title="${escapeHtml(r.reason||'')}">↩️ ${escapeHtml(what)} · ${escapeHtml(r.statusText||'')}${r.reason?' · '+escapeHtml(r.reason):''}</div>`;}
+/* labels made with courier pickup (the courier collects the parcel) instead of the usual locker drop-off */
+function pickupLine(o){const a=o.emag&&o.emag.awb;if(!a||!a.pickup)return '';const waiting=!['Shipped','Delivered','Returned','Cancelled'].includes(o.status);
+  return `<div class="rmaline${waiting?' open':''}" title="The courier collects this parcel from your pickup address">🚚 Courier pickup${waiting?' · have it ready':''}</div>`;}
 /* ==== end order income ==== */
 function countsAsIncome(o){return state.settings.incomeCountsStatuses.includes(o.status);}
 // When the money arrived: the eMAG payout date once a statement was imported, else the order date.
@@ -1168,7 +1174,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td class="wrap">${orderItems(o).map(i=>`<div>${(+i.quantity||0)>1?i.quantity+'\u00d7 ':''}${escapeHtml(i.product)}</div>`).join('')}${o.notes?`<div class="ordnote">${escapeHtml(o.notes)}</div>`:''}</td>
       <td class="num">${orderQty(o)}</td>
       <td>${escapeHtml(o.platform)}</td>
-      <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}${returnLine(o)}</td>
+      <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}${pickupLine(o)}${returnLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}${chargesLine(o)}</td>
       <td class="wrap">${contactCell(o)}</td>
       <td class="acts"><div class="actrow"><span class="payslot">${payDot(o)}</span>${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD&&STARTCO_ON&&o.emag&&(o.emag.awb||o.emag.invoice)?`<button class="iconbtn" data-inv="${o.id}" title="${o.emag.invoice&&o.emag.invoice.id?'Invoice '+escapeHtml(o.emag.invoice.series+' '+o.emag.invoice.number):'Issue the invoice'}" style="${o.emag.invoice&&o.emag.invoice.id?'':'opacity:.45'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></div></td>

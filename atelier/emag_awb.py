@@ -239,6 +239,14 @@ def preview(order, shipping, country="ro"):
     }
 
 
+PICKUP_NOTE = "🚚 Courier pickup: the courier collects this parcel from your pickup address (no locker drop-off)."
+
+
+def no_locker_dropoff(err):
+    """eMAG's answer when the seller may not drop this parcel off at a locker (the courier must pick it up)."""
+    return "drop-off in locker option is not available" in str(err).lower()
+
+
 def build_payload(order, shipping, weight, parcels, cod, currency="RON"):
     details = order.get("details") or {}
     payload = {
@@ -354,7 +362,7 @@ class Labels:
             except PermissionError as e:
                 raise EmagError(str(e))
 
-    def create(self, order_id, weight, parcels, cod, do_print=True, country="ro", force=False):
+    def create(self, order_id, weight, parcels, cod, do_print=True, country="ro", force=False, dropoff=None):
         country = (country or "ro").lower()
         self._require_open("No AWB is made (it books the courier)", force)
         existing = self._existing(order_id, country)
@@ -364,6 +372,9 @@ class Labels:
         client = self.client(country)
         order = self.read_order(order_id, country)
         shipping = self._shipping(country)
+        usual_dropoff = bool(shipping.get("dropoffLocker"))
+        if dropoff is not None:           # this label only: drop it off yourself, or courier pickup
+            shipping = dict(shipping, dropoffLocker=bool(dropoff))
         try:
             shipping = with_pickup_address(shipping, client.call("/addresses/read"))
         except EmagError as e:
@@ -394,8 +405,10 @@ class Labels:
                             "portal before trying again.")
         awb = {"emag_id": ids["emag_id"], "number": ids.get("awb_number") or "",
                "reservation_id": ids.get("reservation_id"), "created": int(time.time())}
+        if not shipping.get("dropoffLocker"):
+            awb["pickup"] = True            # the courier comes to the pickup address for this one
         log("AWB created for %s order %s: %s" % (LABEL.get(country, country), order_id, awb))
-        self._remember(order_id, awb, country)
+        self._remember(order_id, awb, country, PICKUP_NOTE if awb.get("pickup") and usual_dropoff else "")
         out = {"ok": True, "awb": awb, "printed": False}
         if do_print:
             out.update(self._print(awb, country, force))
@@ -439,12 +452,14 @@ class Labels:
             return True
         self.store.mutate(fn)
 
-    def _remember(self, order_id, awb, country="ro"):
+    def _remember(self, order_id, awb, country="ro", note=""):
         def fn(d):
             o = self._find(d, order_id, country)
             if o is None:
                 return False
             o["emag"]["awb"] = awb
+            if note and note not in (o.get("notes") or ""):
+                o["notes"] = ((o.get("notes") or "").rstrip() + "\n" + note).strip()
             o["status"] = advance_status(o.get("status"), "In Progress")   # label made = being prepared
             return True
         self.store.mutate(fn)
