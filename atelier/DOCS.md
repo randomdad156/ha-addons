@@ -175,6 +175,9 @@ delivered (for up to 45 days):
   never for cancelled or returned orders);
 - you get a notification when a parcel is delivered, when a delivery attempt fails, when
   it waits in a locker / pickup point, and when it is coming back.
+- **FAN Courier** parcels (13-digit AWB numbers, e.g. FANbox lockers): FAN Courier has no
+  open tracking service, so Atelier follows the AWB status eMAG reports for the label (read
+  with each sync) instead; the history is shorter, and the link opens FAN Courier's page.
 
 It works with eMAG Courier / EasyBox AWBs ("4EMG..."), which Sameday carries, with
 Sameday AWBs, and with Packeta parcels (eMAG Hungary "Pactic Packeta" labels: 10-digit

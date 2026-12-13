@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.25.1 (2026-12-13)
+
+- Tracking: FAN Courier parcels (13-digit AWB numbers) no longer show AWB not found. They follow the AWB status eMAG reports, move to Shipped and Delivered by themselves, and link to the FAN Courier tracking page.
+
 ## 1.25.0 (2026-12-13)
 
 - Product stock: Atelier shows the eMAG stock of each linked product (RO, BG and HU share it), lets you change it and sends it to eMAG, warns when it is at 3 or fewer (Settings), and puts the pieces back on eMAG when an order is cancelled before it was shipped.

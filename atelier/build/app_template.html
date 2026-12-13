@@ -217,10 +217,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.25.0';
+const APP_VERSION='1.25.1';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.25.1',date:'2026-12-13',notes:'Tracking: FAN Courier parcels (13-digit AWB numbers) no longer show AWB not found. They follow the AWB status eMAG reports, move to Shipped and Delivered by themselves, and link to the FAN Courier tracking page.'},
   {v:'1.25.0',date:'2026-12-13',notes:'Product stock: Atelier shows the eMAG stock of each linked product (RO, BG and HU share it), lets you change it and sends it to eMAG, warns when it is at 3 or fewer (Settings), and puts the pieces back on eMAG when an order is cancelled before it was shipped.'},
   {v:'1.24.0',date:'2026-12-13',notes:'Labels: the label window has a per-order choice between dropping the parcel off at a locker yourself and courier pickup. When eMAG does not allow locker drop-off for an order, automatic labels now make it with courier pickup at once (instead of leaving it to you), and such orders show a Courier pickup line and a note.'},
   {v:'1.23.2',date:'2026-12-12',notes:'Returns: the return parcel AWB number now shows in the return details (eMAG gives only a courier reservation, so Atelier reads its AWB once).'},
@@ -417,7 +418,7 @@ function trackLine(o){const t=o.tracking;if(!HA_BUILD||!orderAwb(o))return '';
 function trackDialog(id){const o=state.orders.find(x=>x.id===id);if(!o)return;const t=o.tracking||{};const awb=orderAwb(o);
   const hist=(t.history||[]).map(e=>`<tr><td style="white-space:nowrap;vertical-align:top">${escapeHtml(trkWhen(e.date))}</td><td><b>${escapeHtml(e.state)}</b>${e.text&&e.text!==e.state?'<div class="note">'+escapeHtml(e.text)+'</div>':''}${e.reason?'<div class="note">'+escapeHtml(e.reason)+'</div>':''}</td><td style="vertical-align:top">${escapeHtml(e.place||'')}</td></tr>`).join('');
   openModal(`<h3>Parcel &middot; AWB ${escapeHtml(awb)}</h3>
-    <div class="note" style="margin-bottom:8px">${escapeHtml(o.pointOfContact||'')}${o.emag&&o.emag.id?' &middot; '+emLabel(o.emag)+' #'+o.emag.id:''} &middot; ${escapeHtml(t.courier||'Sameday')}${t.checked?' &middot; checked '+escapeHtml(new Date(t.checked*1000).toLocaleString()):''}</div>
+    <div class="note" style="margin-bottom:8px">${escapeHtml(o.pointOfContact||'')}${o.emag&&o.emag.id?' &middot; '+emLabel(o.emag)+' #'+o.emag.id:''} &middot; ${escapeHtml(t.courier||'Sameday')}${t.via==='eMAG'?' (status reported by eMAG)':''}${t.checked?' &middot; checked '+escapeHtml(new Date(t.checked*1000).toLocaleString()):''}</div>
     ${t.archived?`<div class="note" style="margin-bottom:8px">🗄️ ${escapeHtml(t.state||'')}. Couriers keep the tracking history for a few months only; this order is already finished, so nothing is missing.</div>`:''}
     ${t.error?`<div class="banner"><div>⚠️ ${escapeHtml(t.error)} Check the number in the order editor.</div></div>`:''}
     ${hist?`<div class="tablewrap" style="max-height:50vh;overflow:auto"><table><tbody>${hist}</tbody></table></div>`:(t.error||t.archived?'':'<div class="note">Not checked yet - it takes up to a few minutes.</div>')}

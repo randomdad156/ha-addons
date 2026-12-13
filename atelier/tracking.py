@@ -7,6 +7,9 @@ behind eMAG labels answer publicly by number:
 - Sameday ("4EMG..." eMAG Courier / EasyBox labels, RO and BG): JSON tracking API;
 - Packeta (Pactic Packeta labels for Hungary, 10-digit numbers or "Z" + 10 digits): its
   tracking page carries the parcel data as embedded JSON.
+- FAN Courier (13-digit numbers, e.g. FANbox lockers): its site has no open tracking API, so
+  these parcels follow the AWB status eMAG reports (kept on the order by the eMAG sync as
+  emag.awbHistory); nothing is sent to FAN Courier.
 
 Every few minutes this looks at the Atelier orders that have an AWB number and are not
 finished yet (at most every 30 minutes per parcel), stores the latest courier status and
@@ -27,6 +30,8 @@ import urllib.request
 SAMEDAY_URL = "https://api.sameday.ro/api/public/awb/%s/awb-history"
 SAMEDAY_PAGE = "https://sameday.ro/#awb=%s"
 PACKETA_PAGE = "https://tracking.packeta.com/en/Z%s"
+FAN_PAGE = "https://www.fancourier.ro/awb-tracking/?tracking=%s"
+COURIER_NAME = {"sameday": "Sameday", "packeta": "Packeta", "fan": "FAN Courier"}
 
 CHECK_EVERY_S = 30 * 60
 GIVE_UP_S = 45 * 86400
@@ -53,8 +58,40 @@ def clean_awb(v):
 
 
 def courier_for(awb):
-    """Packeta barcodes are 10 digits (shown as Z + 10 digits); everything else goes to Sameday."""
+    """FAN Courier AWBs are 13 digits; Packeta barcodes are 10 digits (shown as Z + 10 digits);
+    everything else goes to Sameday."""
+    if re.fullmatch(r"\d{13}", awb or ""):
+        return "fan"
     return "packeta" if re.fullmatch(r"Z?\d{10}", awb or "") else "sameday"
+
+
+EMAG_DELIVERED = re.compile(r"(?<!ne)(?<!un)\b(livrat|delivered)", re.I)
+EMAG_RETURN = re.compile(r"refuz|refused|returnat|returned|retur", re.I)
+EMAG_CREATED = re.compile(r"\b(new|nou|creat|created|generat|inregistrat)\b", re.I)
+EMAG_PICKUP = re.compile(r"(locker|easybox|fanbox|punct|pickup|ridicare).*(depus|disponibil|available|ready|asteapta)|"
+                         r"(depus|disponibil|available|ready).*(locker|easybox|fanbox|punct|pickup)", re.I)
+
+
+def emag_summary(o):
+    """Tracking summary for a parcel eMAG follows (FAN Courier): from the AWB statuses eMAG reported."""
+    hist = [h for h in ((o.get("emag") or {}).get("awbHistory") or []) if isinstance(h, dict) and h.get("text")]
+    events = [{"date": str(h.get("date") or ""), "stateId": None, "state": h["text"], "text": h["text"],
+               "place": "", "reason": ""} for h in hist]
+    events.sort(key=lambda x: x["date"], reverse=True)
+    last = events[0] if events else {}
+    text = last.get("text") or ""
+    is_return = bool(EMAG_RETURN.search(text))
+    if not events or (EMAG_CREATED.search(text) and len(events) == 1):
+        kind = "created"
+    elif EMAG_DELIVERED.search(text) and not is_return:
+        kind = "delivered"
+    elif EMAG_PICKUP.search(text):
+        kind = "pickup"
+    else:
+        kind = "transit"
+    return {"courier": "FAN Courier", "via": "eMAG", "stateId": None, "kind": kind,
+            "state": text or "AWB created, waiting for the courier", "text": text, "date": last.get("date") or "",
+            "isReturn": is_return, "history": events[:MAX_HISTORY], "events": len(hist)}
 
 
 def order_awb(o):
@@ -175,6 +212,8 @@ def parse_packeta(payload):
 
 
 def page_url(courier, awb):
+    if courier == "fan":
+        return FAN_PAGE % awb
     if courier == "packeta":
         return PACKETA_PAGE % awb.lstrip("Z")
     return SAMEDAY_PAGE % awb
@@ -235,6 +274,9 @@ class Tracker:
         t = o.get("tracking") or {}
         if clean_awb(t.get("number")) != awb or not t.get("checked"):
             return True       # new or changed number: check now, even for finished orders
+        if courier_for(awb) == "fan":   # followed through eMAG: look again whenever eMAG reported more
+            n = len((o.get("emag") or {}).get("awbHistory") or [])
+            return bool(t.get("error")) or (n != t.get("events") and not t.get("archived"))
         if t.get("error") and not t.get("archived") and o.get("status") in DONE_STATUSES:
             return True       # an "unknown AWB" error from before: settle it as an old AWB
         if t.get("final") or o.get("status") in FINAL_STATUSES:
@@ -252,9 +294,15 @@ class Tracker:
             fresh = lambda o: clean_awb((o.get("tracking") or {}).get("number")) != order_awb(o) or \
                 not (o.get("tracking") or {}).get("checked")
             due.sort(key=lambda o: 0 if fresh(o) else 1)      # stable: new numbers first, then re-checks
-            todo = [(o.get("id"), order_awb(o)) for o in due[:MAX_PER_RUN]]
+            todo = [(o.get("id"), order_awb(o), o) for o in due[:MAX_PER_RUN]]
             self.backlog = sum(1 for o in due[MAX_PER_RUN:] if fresh(o))
-            for n, (oid, awb) in enumerate(todo):
+            for n, (oid, awb, o) in enumerate(todo):
+                if courier_for(awb) == "fan":
+                    info = emag_summary(o)      # no request to FAN Courier
+                    info["url"] = page_url("fan", awb)
+                    notes = []
+                    self.store.mutate(lambda dd, i=oid, a=awb, r=info: self._apply(dd, i, a, r, now, notes))
+                    continue
                 if n and self.gap:
                     time.sleep(self.gap)
                 try:
@@ -279,7 +327,7 @@ class Tracker:
         old = o.get("tracking") or {}
         same = clean_awb(old.get("number")) == awb
         t = {"number": awb, "first": old.get("first") if same and old.get("first") else now, "checked": now}
-        name = "Packeta" if courier_for(awb) == "packeta" else "Sameday"
+        name = COURIER_NAME.get(courier_for(awb), "Sameday")
         if o.get("status") in DONE_STATUSES and (info is None or not info["history"]):
             # couriers forget parcels after a few months; the order is finished anyway
             t.update({"courier": name, "archived": True, "final": True, "url": page_url(courier_for(awb), awb),

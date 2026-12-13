@@ -211,6 +211,51 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(tracking.clean_awb(" 4emg-24 200 "), "4EMG24200")
 
 
+class FanCourierTests(unittest.TestCase):
+    """FAN Courier parcels follow the AWB statuses eMAG reported; nothing is asked from FAN Courier."""
+    def setUp(self):
+        self.store = MemStore({"orders": [
+            {"id": "f", "status": "In Progress", "items": [],
+             "emag": {"id": 601, "status": 4, "awb": {"number": "7000123456789", "pickup": True},
+                      "awbHistory": [{"date": "2026-12-13T10:00:00Z", "text": "New - Awb created"}]}}]})
+        self.courier = FakeCourier()
+        self.t = tracking.Tracker(self.store, FakeNotifier(), urlopen=self.courier, clock=lambda: NOW)
+        self.t.gap = 0
+
+    def o(self):
+        return self.store.data["orders"][0]
+
+    def test_follows_emag_statuses_without_asking_the_courier(self):
+        self.t.run_once()
+        t = self.o()["tracking"]
+        self.assertEqual(self.courier.calls, [])
+        self.assertEqual((t["courier"], t["kind"], t.get("error")), ("FAN Courier", "created", None))
+        self.assertIn("fancourier.ro", t["url"])
+        self.assertEqual(self.o()["status"], "In Progress")
+        self.assertEqual(self.t.run_once(), 0)                    # nothing new from eMAG: not looked at
+        self.o()["emag"]["awbHistory"].append({"date": "2026-12-14T09:00:00Z", "text": "In tranzit"})
+        self.t.run_once()
+        self.assertEqual(self.o()["status"], "Shipped")
+        self.o()["emag"]["awbHistory"].append({"date": "2026-12-15T09:00:00Z", "text": "Livrat"})
+        self.t.run_once()
+        self.assertEqual((self.o()["status"], self.o()["tracking"]["kind"]), ("Delivered", "delivered"))
+
+    def test_earlier_sameday_error_is_cleared(self):
+        self.o()["tracking"] = {"number": "7000123456789", "checked": NOW - 60, "error": "not found", "misses": 3,
+                                "final": True}
+        self.t.run_once()
+        self.assertNotIn("error", self.o()["tracking"])
+        self.assertEqual(self.o()["tracking"]["courier"], "FAN Courier")
+
+    def test_summary_kinds(self):
+        k = lambda *texts: tracking.emag_summary({"emag": {"awbHistory": [
+            {"date": "2026-12-1%dT00:00:00Z" % i, "text": x} for i, x in enumerate(texts)]}})
+        self.assertEqual(k()["kind"], "created")
+        self.assertEqual(k("New - Awb created", "Colet depus in FANbox, disponibil pentru ridicare")["kind"], "pickup")
+        self.assertEqual(k("New - Awb created", "Refuzat - retur")["isReturn"], True)
+        self.assertEqual(k("New - Awb created", "Nelivrat")["kind"], "transit")
+
+
 class PacketaTests(unittest.TestCase):
     def setUp(self):
         self.store = MemStore({"orders": [{"id": "h", "status": "In Progress", "pointOfContact": "Client H", "items": [],
@@ -234,6 +279,7 @@ class PacketaTests(unittest.TestCase):
         self.assertEqual(tracking.courier_for("Z1234567890"), "packeta")
         self.assertEqual(tracking.courier_for("4EMGXX000000001"), "sameday")
         self.assertEqual(tracking.courier_for("123456789"), "sameday")
+        self.assertEqual(tracking.courier_for("7000123456789"), "fan")
 
     def test_packeta_journey(self):
         created = [("2026-12-02 21:10:17", "We are aware of your parcel and are waiting for the sender.")]
@@ -330,3 +376,16 @@ class OldAwbTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmagAwbHistoryTests(unittest.TestCase):
+    def test_new_statuses_are_kept_on_the_order_once(self):
+        import emag_sync
+        s = emag_sync.Sync.__new__(emag_sync.Sync)
+        s._mine = lambda em: True
+        d = {"orders": [{"id": "f", "emag": {"id": 601}}]}
+        self.assertTrue(s._awb_history(d, "601", "New - Awb created", "eMAG Courier Locker FANBox", NOW))
+        self.assertFalse(s._awb_history(d, "601", "New - Awb created", "", NOW + 60))
+        self.assertTrue(s._awb_history(d, "601", "In tranzit", "", NOW + 120))
+        self.assertEqual([h["text"] for h in d["orders"][0]["emag"]["awbHistory"]], ["New - Awb created", "In tranzit"])
+        self.assertFalse(s._awb_history(d, "999", "x", "", NOW))

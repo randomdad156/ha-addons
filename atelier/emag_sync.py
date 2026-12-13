@@ -1265,13 +1265,17 @@ class Sync:
                     results = [results]
                 for res in results:
                     text = awb_status_text(res)
-                    if not text or text == rec.get("awb_status"):
+                    if not text:
                         continue
-                    rec["awb_status"] = text
                     courier = res.get("courier")
                     if isinstance(courier, list) and courier:
                         courier = courier[0]
                     cname = courier.get("courier_name") if isinstance(courier, dict) else ""
+                    # kept on the order: parcels without open courier tracking (FAN Courier) follow it
+                    self.store.mutate(lambda d, o=oid, t=text, c=cname: self._awb_history(d, o, t, c, now))
+                    if text == rec.get("awb_status"):
+                        continue
+                    rec["awb_status"] = text
                     if DELIVERED_RE.search(text):
                         rec["delivered"] = True
                         self.store.mutate(lambda d, o=oid: self._set_order_status(d, o, "Delivered"))
@@ -1281,6 +1285,20 @@ class Sync:
                         title = "eMAG parcel refused or returning" if REFUSED_RE.search(text) else "eMAG shipping update"
                         self._notify(title, "Order #%s: %s%s" % (oid, text, " (%s)" % cname if cname else ""),
                                      "emag-awb-" + oid)
+
+    def _awb_history(self, d, oid, text, courier, now):
+        """Add eMAG's AWB status to the order's emag.awbHistory when it is new."""
+        for x in d.get("orders") or []:
+            em = x.get("emag") or {}
+            if str(em.get("id")) == str(oid) and self._mine(em):
+                hist = em.setdefault("awbHistory", [])
+                if hist and hist[-1].get("text") == text:
+                    return False
+                hist.append({"date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "text": text,
+                             "courier": courier or ""})
+                del hist[:-20]
+                return True
+        return False
 
     # ---------- returns (RMA) ----------
     def _sync_rmas(self, now, first):
