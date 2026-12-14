@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.33.0 (2026-12-14)
+
+- PFA registers on the Taxes page, for the year shown: Registrul-jurnal de încasări și plăți (every collection and payment by date, cash or bank, with month and year totals), Registrul de evidență fiscală (gross income, deductible expenses by category, net income, the same figures as the D212) and Jurnal de vânzări (invoices issued). Each one prints (Save as PDF) or downloads as CSV for Excel. Expenses get a Supplier and Paid by (bank or cash) field, and PFA details a Name of the PFA for the register headers.
+- Every expense gets a type for tax (art. 68 Codul fiscal) and counts only as far as the law allows: stocks, services and the like in full, a car at 50% (or a business share you set), protocol up to 2% of the base, pension, health insurance and sport up to their EUR caps, fixed assets from 5000 lei amortised over their useful life, sponsorship and taxes not at all. The Taxes page shows the deductible amount by type and the fiscal register splits fully and limited deductible expenses. From 2027 every approved expense with a document number counts for tax (Atelier keeps the books).
+
 ## 1.32.0 (2026-12-14)
 
 - Notifications page (bell in the sidebar, with a red count): every phone notification from Atelier is kept there as a message, unread until you read it, and work that needs you stays as a to-do until it is done, then closes by itself. To-dos: bills to approve (eMAG invoices added by a payout import now wait for your approval and count on the Taxes page only once approved; Reject keeps them as not deductible), the collection to record after each eMAG payout (one click marks its invoices collected on the payout date), and a reminder to import the eMAG payout when none came for 16 days while delivered orders wait.

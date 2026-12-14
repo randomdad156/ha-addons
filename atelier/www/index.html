@@ -244,10 +244,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.32.0';
+const APP_VERSION='1.33.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.33.0',date:'2026-12-14',notes:'Every expense gets a type for tax (art. 68 Codul fiscal) and counts only as far as the law allows: stocks, services and the like in full, a car at 50% (or a business share you set), protocol up to 2% of the base, pension, health insurance and sport up to their EUR caps, fixed assets from 5000 lei amortised over their useful life, sponsorship and taxes not at all. The Taxes page shows the deductible amount by type and the fiscal register splits fully and limited deductible expenses. From 2027 every approved expense with a document number counts for tax (Atelier keeps the books). PFA registers on the Taxes page, for the year shown: Registrul-jurnal de încasări și plăți (every collection and payment by date, cash or bank, with month and year totals), Registrul de evidență fiscală (gross income, deductible expenses by category, net income, the same figures as the D212) and Jurnal de vânzări (invoices issued). Each one prints (Save as PDF) or downloads as CSV for Excel. Expenses get a Supplier and Paid by (bank or cash) field, and PFA details a Name of the PFA for the register headers.'},
   {v:'1.32.0',date:'2026-12-14',notes:'Notifications page (bell in the sidebar, with a red count): every phone notification from Atelier is kept there as a message, unread until you read it, and work that needs you stays as a to-do until it is done, then closes by itself. To-dos: bills to approve (eMAG invoices added by a payout import now wait for your approval and count on the Taxes page only once approved; Reject keeps them as not deductible), the collection to record after each eMAG payout (one click marks its invoices collected on the payout date), and a reminder to import the eMAG payout when none came for 16 days while delivered orders wait.'},
   {v:'1.31.0',date:'2026-12-14',notes:'StartCo connection removed (its API needs a paid plan): no StartCo API key option, StartCo light, StartCo invoice settings, invoice button in Orders or Check in StartCo on Expenses any more. Your data stays as it is: invoices and expense links copied from StartCo still count on the Taxes page. Atelier will issue invoices itself with e-Factura.'},
   {v:'1.30.0',date:'2026-12-14',notes:'ANAF light in the sidebar, next to Home Assistant, eMAG and StartCo: green when connected, amber while not connected or when the connection ends within 30 days, red when a renewal or the check failed. Click it to open Settings, Invoices and taxes. Connect to ANAF can now come back to your Home Assistant address and finish by itself (no copying), and an ANAF refusal (access_denied) is explained.'},
@@ -965,11 +966,140 @@ function stockState(p,limit){const st=p&&p.emagStock;if(!st||typeof st.value!=='
 function stockBadge(p,limit){const k=stockState(p,limit);if(!k)return '';const n=p.emagStock.value;
   const txt=k==='out'?'Out of stock on eMAG':(k==='low'?'⚠️ ':'')+n+' in stock';
   return `<span class="stockpill ${k}" title="Stock on eMAG (low-stock limit ${limit})">${txt}</span>`;}
-/* declared expenses: only what ANAF sees counts on the Taxes page (linked to a StartCo / e-Factura document) */
-function expenseDeclared(e){return !!(e&&(e.startcoDoc||e.efactura)&&!e.startcoMissing);}
+/* declared expenses: until 2026 only what was in StartCo / e-Factura counts on the Taxes page; from 2027
+   Atelier keeps the books, so any expense with a document number counts */
+const ATELIER_BOOKS_FROM='2027-01-01';
+function expenseDeclared(e){return !!(e&&!e.startcoMissing&&(e.startcoDoc||e.efactura||(String(e.date||'')>=ATELIER_BOOKS_FROM&&(e.docNumber||e.emagInvoice))));}
 function expenseCounted(e){return expenseDeclared(e)&&!e.nonDeductible&&!e.review;}
-function expenseWhy(e){if(expenseCounted(e))return '';if(e.review)return 'waiting for approval';if(e.startcoMissing)return 'no longer in StartCo';if(!expenseDeclared(e))return 'not declared (not in StartCo / e-Factura)';return 'marked not deductible';}
+function expenseWhy(e){if(expenseCounted(e))return '';if(e.review)return 'waiting for approval';if(e.startcoMissing)return 'no longer in StartCo';if(!expenseDeclared(e))return String(e.date||'')>=ATELIER_BOOKS_FROM?'no document number':'not declared (not in StartCo / e-Factura)';return 'marked not deductible';}
 /* ==== end order income ==== */
+/* ==== registers (tests/test_registers.py runs this block, after the order income one, in node) ====
+   PFA sistem real: Registrul-jurnal de încasări și plăți (OMFP 170/2015, cod 14-1-1/b), Registrul de
+   evidență fiscală (OMF 3254/2017) and the sales journal. Income is the invoice amount on the day the
+   money came (eMAG commissions are separate payments), so the totals match the Taxes page. */
+function expenseSupplier(e){if(e.supplier)return e.supplier;const m=/From StartCo: [^,]*, ([^.]+)\./.exec(e.notes||'');if(m)return m[1].trim();return e.emagInvoice?'eMAG':'';}
+function expenseDoc(e){return e.emagInvoice||e.docNumber||e.startcoDoc||'';}
+/* in the payments register: every declared business payment (deductible or not), not while waiting for approval */
+function expenseInCashbook(e){return expenseDeclared(e)&&!e.review&&!e.rejected&&+e.cost!==0;}
+function r2(x){return Math.round((+x||0)*100)/100;}
+function regReceipt(o){
+  const inv=orderInvoice(o),amt=r2(orderIncome(o)),p=o.paid||{};
+  const cur=o.invoice&&o.invoice.currency&&o.invoice.currency!=='RON'&&o.invoice.total!=null?' ('+o.invoice.total+' '+o.invoice.currency+')':'';
+  const who=o.pointOfContact?' – '+o.pointOfContact:'';
+  return {date:(p.date||o.orderDate||'').slice(0,10),
+    doc:p.payout?'Aviz plată eMAG '+p.payout:(inv?'Factura '+inv.number:'Comanda '+o.id),
+    text:'Încasare '+(inv?'factura '+inv.number:'comanda '+o.id+' (fără factură)')+who+cur+(p.offset?' – decontat în eMAG':''),
+    cash:o.payMethod==='cash'&&!o.emag,amount:amt,kind:'in'};
+}
+function regPayment(e){
+  const sup=expenseSupplier(e),off=/Paid by offset/.test(e.notes||'');
+  return {date:String(e.date||'').slice(0,10),doc:(expenseDoc(e)?(e.emagInvoice?'Factura ':'')+expenseDoc(e):'Bon / chitanță'),
+    text:'Plată '+(e.item||e.category||'cheltuială')+(sup?' – '+sup:'')+(off?' – compensat în plata eMAG':''),
+    cash:e.payMethod==='cash',amount:r2(e.cost),kind:'out'};
+}
+/* rows numbered by date (receipts before payments on a day), with month and year totals */
+function regCashbook(orders,expenses,y,counts){
+  const rows=[];
+  orders.forEach(o=>{if(counts(o)&&yearOf(orderIncomeDate(o))===y){const r=regReceipt(o);if(r.amount)rows.push(r);}});
+  expenses.forEach(e=>{if(yearOf(e.date)===y&&expenseInCashbook(e))rows.push(regPayment(e));});
+  rows.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:(a.kind===b.kind?0:a.kind==='in'?-1:1));
+  const z=()=>({inCash:0,inBank:0,outCash:0,outBank:0});
+  const add=(t,r)=>{const k=(r.kind==='in'?'in':'out')+(r.cash?'Cash':'Bank');t[k]=r2(t[k]+r.amount);};
+  const months={},year=z();
+  rows.forEach((r,i)=>{r.n=i+1;const m=r.date.slice(0,7);months[m]=months[m]||z();add(months[m],r);add(year,r);});
+  return {rows,months,year};
+}
+/* ---- expense types (art. 68 Codul fiscal): how much of what was paid is deductible ----
+   rule: pct = that share of the cost; share = business share, editable (default given); fixed = amortised;
+   eur = yearly cap per person in EUR (BNR yearly average); base = % of (gross − other deductibles);
+   gross = % of the gross income; none = not deductible */
+const EXPENSE_TYPES=[
+  ['stocks','Stocuri (materii prime, materiale, ambalaje, marfă)',{pct:100},'Fully deductible when paid.'],
+  ['services','Servicii (curierat, comisioane eMAG, marketing, contabilitate, telefonie)',{pct:100},'Fully deductible.'],
+  ['rent','Chirii (sediu sau punct de lucru)',{share:100},'Deductible for the business share (e.g. the office part of a home).'],
+  ['utilities','Utilități sediu / punct de lucru (curent, apă, gaz, internet)',{share:100},'Deductible for the business share (art. 68 (5) i).'],
+  ['office','Birotică și papetărie',{pct:100},'Fully deductible.'],
+  ['inventory','Obiecte de inventar (sub 5.000 lei: unelte, accesorii IT, mobilier)',{pct:100},'Fully deductible in the year paid.'],
+  ['fixed','Mijloace fixe (de la 5.000 lei): amortizare',{fixed:true},'Not deductible when bought: the cost is spread over its useful life, month by month from the month after purchase (art. 68 (4) d, (7) h).'],
+  ['car','Cheltuieli auto (combustibil, reparații, asigurare, rovinietă)',{share:50},'50% for a car not used only for the business (max 9 seats, 3.5 t), one car per person (art. 68 (7) k).'],
+  ['bank','Cheltuieli bancare (comisioane, dobânzi)',{pct:100},'Deductible; loan interest up to the BNR reference rate (art. 68 (5) n).'],
+  ['training','Cursuri și pregătire profesională',{pct:100},'Deductible when it is for the activity.'],
+  ['localtax','Taxe și impozite locale pe bunurile activității',{pct:100},'Deductible when the asset is used for the activity.'],
+  ['protocol','Protocol (mese, cafea, cadouri pentru parteneri)',{base:2},'Up to 2% of the base: gross income minus the other deductible expenses (art. 68 (5) b, (6)).'],
+  ['scholarship','Burse private',{base:5},'Up to 5% of the base (art. 68 (5) a).'],
+  ['pension','Pensie facultativă (pilonul III)',{eur:400},'Up to 400 EUR a year (art. 68 (5) g).'],
+  ['pensionOcc','Pensie ocupațională',{eur:400},'Up to 400 EUR a year (art. 68 (5) g1).'],
+  ['pepp','Produs paneuropean de pensii (PEPP)',{eur:400},'Up to 400 EUR a year (art. 68 (5) g2).'],
+  ['health','Asigurare voluntară de sănătate, abonament medical',{eur:400},'Up to 400 EUR a year (art. 68 (5) h).'],
+  ['sport','Abonament sportiv (CAEN 9311, 9312, 9313)',{eur:100},'Up to 100 EUR a year (art. 68 (5) r).'],
+  ['assoc','Cotizații la asociații profesionale',{eur:4000},'Up to 4,000 EUR a year (art. 68 (5) p).'],
+  ['profContrib','Contribuții profesionale obligatorii',{gross:5},'Up to 5% of the gross income (art. 68 (5) q).'],
+  ['invest','Investiții (acțiuni, obligațiuni, ETF prin intermediar autorizat)',{eur:400},'Up to 400 EUR a year (art. 68 (5) s, from 2026): check with your accountant.'],
+  ['sponsorship','Sponsorizare, mecenat, donații',{none:true},'Not deductible (art. 68 (7) e, k3).'],
+  ['state','Impozit pe venit, CAS, CASS, amenzi',{none:true},'Not deductible here (art. 68 (7) c, f): CAS and CASS are handled on the D212.'],
+  ['personal','Uz personal',{none:true},'Not deductible (art. 68 (7) a).'],
+  ['other','Alte cheltuieli ale activității',{pct:100},'Fully deductible when it is for the activity.'],
+];
+const EXPENSE_TYPE=Object.fromEntries(EXPENSE_TYPES.map(t=>[t[0],{key:t[0],label:t[1],rule:t[2],help:t[3]}]));
+/* the type set on the expense, else a guess from its category (only fully deductible types are guessed) */
+function expenseType(e){
+  if(e.taxType&&EXPENSE_TYPE[e.taxType])return e.taxType;
+  const c=String(e.category||'')+' '+(e.emagInvoice?'emag':'');
+  if(/emag|fee|shipping|courier|curier|servic|marketing|ads|account/i.test(c))return 'services';
+  if(/material|filament|packag|ambalaj|stoc|resin|marf/i.test(c))return 'stocks';
+  if(/bank|banc/i.test(c))return 'bank';
+  return 'other';
+}
+function expenseShare(e){const r=EXPENSE_TYPE[expenseType(e)].rule;return r.share==null?null:(e.businessShare!=null&&e.businessShare!==''?Math.max(0,Math.min(100,+e.businessShare)):r.share);}
+function expenseLife(e){return Math.max(1,Math.round(+e.lifeMonths||36));}
+/* amortisation of a fixed asset in year y: straight line, from the month after it was bought */
+function amortYear(e,y){
+  const d=String(e.date||'');if(!d)return 0;
+  const start=(+d.slice(0,4))*12+(+d.slice(5,7)-1)+1,life=expenseLife(e),end=start+life;  // months [start,end)
+  const a=Math.max(start,y*12),b=Math.min(end,y*12+12);
+  return b>a?r2((+e.cost||0)*(b-a)/life):0;
+}
+/* every counted expense of year y (and fixed assets still being amortised), with the deductible amount */
+function expenseDeductions(expenses,y,gross,eurRate){
+  const T={};EXPENSE_TYPES.forEach(t=>T[t[0]]={type:t[0],label:t[1],help:t[3],rule:t[2],paid:0,allowed:0,deductible:0,n:0});
+  expenses.forEach(e=>{if(!expenseCounted(e))return;const t=expenseType(e),r=T[t],paid=yearOf(e.date)===y?(+e.cost||0):0;
+    let allowed;
+    if(r.rule.fixed){allowed=amortYear(e,y);if(!paid&&!allowed)return;}
+    else{if(!paid)return;allowed=r.rule.none?0:r.rule.share!=null?paid*expenseShare(e)/100:r.rule.pct!=null?paid*r.rule.pct/100:paid;}
+    r.paid=r2(r.paid+paid);r.allowed=r2(r.allowed+allowed);r.n++;});
+  const rate=+eurRate||0;let needRate=false;
+  Object.values(T).forEach(r=>{const u=r.rule;
+    if(u.eur!=null){if(!r.allowed){r.deductible=0;return;}if(!rate){needRate=true;r.deductible=0;r.limit='set the EUR rate';return;}
+      const cap=r2(u.eur*rate);r.deductible=Math.min(r.allowed,cap);r.limit=u.eur+' EUR = '+cap+' lei';}
+    else if(u.gross!=null){const cap=r2(Math.max(0,+gross||0)*u.gross/100);r.deductible=Math.min(r.allowed,cap);r.limit=u.gross+'% of the gross = '+cap+' lei';}
+    else if(u.base==null)r.deductible=r.allowed;});
+  const others=Object.values(T).filter(r=>r.rule.base==null).reduce((a,r)=>a+r.deductible,0),base=r2(Math.max(0,(+gross||0)-others));
+  Object.values(T).forEach(r=>{if(r.rule.base!=null){const cap=r2(base*r.rule.base/100);r.deductible=Math.min(r.allowed,cap);r.limit=r.rule.base+'% of the base '+base+' = '+cap+' lei';}});
+  const rows=Object.values(T).filter(r=>r.n);rows.forEach(r=>{r.deductible=r2(r.deductible);r.full=r.rule.pct===100;});
+  return {rows,total:r2(rows.reduce((a,r)=>a+r.deductible,0)),paid:r2(rows.reduce((a,r)=>a+r.paid,0)),base,needRate};
+}
+/* Registrul de evidență fiscală: the D212 figures (Taxes page), deductible expenses split into fully and limited deductible, by type */
+function regFiscal(p,ded){
+  const part=f=>ded.rows.filter(r=>r.deductible&&f(r)).map(r=>({type:r.type,label:r.label,amount:r.deductible,paid:r.paid}));
+  return {gross:r2(p.gross),expenses:r2(p.expenses),net:p.gross>=p.expenses?r2(p.gross-p.expenses):0,loss:p.expenses>p.gross?r2(p.expenses-p.gross):0,
+    full:part(r=>r.full),limited:part(r=>!r.full),own:Math.abs(r2(p.expenses)-ded.total)<0.01};
+}
+/* Jurnal de vânzări: the invoices issued in the year (by invoice date), cancellations as their own rows */
+function regSales(orders,y){
+  const rows=[];
+  orders.forEach(o=>{const i=o.invoice;if(!i||!i.number)return;
+    const d=String(i.date||o.orderDate||'').slice(0,10);
+    if(yearOf(d)===y)rows.push({date:d,number:i.number,client:o.pointOfContact||'',ron:r2(i.ron),cur:i.currency&&i.currency!=='RON'?i.total+' '+i.currency:'',collected:i.collected?i.collected.date:((o.paid||{}).date||'')});
+    const st=i.storno;if(st&&st.number){const sd=String(st.date||d).slice(0,10);if(yearOf(sd)===y)rows.push({date:sd,number:st.number,client:(o.pointOfContact||'')+' (stornare '+i.number+')',ron:r2(st.ron!=null?st.ron:-(+i.ron||0)),cur:'',collected:''});}
+  });
+  rows.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:String(a.number).localeCompare(String(b.number),undefined,{numeric:true}));
+  rows.forEach((r,k)=>r.n=k+1);
+  return {rows,total:r2(rows.reduce((a,r)=>a+r.ron,0))};
+}
+/* CSV for Excel (semicolon, comma decimals, UTF-8 with BOM) */
+function regCsv(head,rows){const q=v=>{const t=typeof v==='number'?String(v.toFixed(2)).replace('.',','):String(v==null?'':v);return /[;"\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t;};
+  return '﻿'+[head].concat(rows).map(r=>r.map(q).join(';')).join('\r\n');}
+/* ==== end registers ==== */
 function countsAsIncome(o){return state.settings.incomeCountsStatuses.includes(o.status);}
 // When the money arrived: the eMAG payout date once a statement was imported, else the order date.
 function orderIncomeDate(o){return (o.paid&&o.paid.date)||o.orderDate;}
@@ -1615,9 +1745,9 @@ function renderExpenses(){document.getElementById('topActions').innerHTML='';
   <div class="cards">${Object.entries(byCat).map(([c,v])=>`<div class="kpi"><div class="label">${escapeHtml(c||'Uncategorized')}</div><div class="val" style="font-size:20px">${money(v)}</div></div>`).join('')||''}
     <div class="kpi"><div class="label">Total expenses</div><div class="val" style="font-size:20px">${money(total)}</div></div>
     <div class="kpi"><div class="label">Declared (counted for tax)</div><div class="val" style="font-size:20px">${money(counted)}</div><div class="sub">${nOut?nOut+' left out':'all declared'}</div></div></div>
-  <div class="note" style="margin-bottom:10px">Only declared expenses count on the Taxes page: those in StartCo (from e-Factura, or a purchase you added there, e.g. from abroad), linked by document number.</div>
+  <div class="note" style="margin-bottom:10px">Only declared expenses count on the Taxes page: until 2026 those in StartCo (linked by document number); from 2027 every approved expense with a document number. How much of each counts depends on its type (art. 68 limits: see the Taxes page).</div>
   <div class="panel" style="padding:0"><div class="tablewrap"><table><thead><tr><th>Date</th><th>Item</th><th>Category</th><th class="num">Cost</th><th>Notes</th><th></th></tr></thead><tbody>
-  ${rows.length?rows.map(e=>`<tr><td>${e.date||''}</td><td>${escapeHtml(e.item)}</td><td>${escapeHtml(e.category||'')}${expenseCounted(e)?'':' <span class="badge b-Cancelled" title="Not counted on the Taxes page">'+escapeHtml(expenseWhy(e))+'</span>'}</td><td class="num">${money(e.cost)}</td><td style="white-space:normal;max-width:280px;color:var(--muted)">${escapeHtml(e.notes||'')}</td>
+  ${rows.length?rows.map(e=>`<tr><td>${e.date||''}</td><td>${escapeHtml(e.item)}</td><td>${escapeHtml(e.category||'')}<div class="note" style="font-size:11px">${escapeHtml(EXPENSE_TYPE[expenseType(e)].label.split(' (')[0])}${e.taxType?'':' (guessed)'}</div>${expenseCounted(e)?'':' <span class="badge b-Cancelled" title="Not counted on the Taxes page">'+escapeHtml(expenseWhy(e))+'</span>'}</td><td class="num">${money(e.cost)}</td><td style="white-space:normal;max-width:280px;color:var(--muted)">${escapeHtml(e.notes||'')}</td>
     <td style="text-align:right"><button class="iconbtn" data-edit="${e._i=state.expenses.indexOf(e)}">✎</button> <button class="iconbtn" data-del="${state.expenses.indexOf(e)}">🗑</button></td></tr>`).join(''):'<tr><td colspan="6" class="empty">No expenses</td></tr>'}
   </tbody></table></div></div>`;
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>expenseModal(+b.dataset.edit));
@@ -1632,13 +1762,23 @@ function expenseModal(i){
       <label class="fld">Item<input id="e_item" value="${escapeHtml(e.item)}"></label>
       <label class="fld">Cost (${cur()})<input type="number" step="0.01" id="e_cost" value="${e.cost}"></label>
       <label class="fld" style="grid-column:1/3">Document number <span style="font-weight:400;color:var(--muted)">(invoice / receipt number, as in StartCo or e-Factura)</span><input id="e_doc" value="${escapeHtml(e.emagInvoice||e.docNumber||e.startcoDoc||'')}" ${e.emagInvoice?'disabled':''} placeholder="e.g. FCT 12345"></label>
+      <label class="fld" style="grid-column:1/3">Type, for tax <span style="font-weight:400;color:var(--muted)">(art. 68 Codul fiscal)</span><select id="e_type">${EXPENSE_TYPES.map(t=>`<option value="${t[0]}" ${expenseType(e)===t[0]?'selected':''}>${escapeHtml(t[1])}</option>`).join('')}</select><span class="note" id="e_typehelp"></span></label>
+      <label class="fld" id="e_sharef">Business share (%)<input type="number" min="0" max="100" step="1" id="e_share" value="${e.businessShare!=null?escapeHtml(e.businessShare):''}"></label>
+      <label class="fld" id="e_lifef">Useful life (months)<input type="number" min="1" step="1" id="e_life" value="${escapeHtml(e.lifeMonths||'')}" placeholder="36"><span class="note">From the catalogue (HG 2139/2004), e.g. computers 24–48, furniture 108–180.</span></label>
+      <label class="fld">Supplier<input id="e_sup" value="${escapeHtml(e.supplier||expenseSupplier(e))}" placeholder="who issued the invoice"></label>
+      <label class="fld">Paid by<select id="e_pay"><option value="bank" ${e.payMethod!=='cash'?'selected':''}>Bank (card, transfer, offset by eMAG)</option><option value="cash" ${e.payMethod==='cash'?'selected':''}>Cash</option></select></label>
       <label class="fld" style="grid-column:1/3">Notes<textarea id="e_notes" rows="2">${escapeHtml(e.notes||'')}</textarea></label>
-      <div class="note" style="grid-column:1/3">${expenseDeclared(e)?'✅ Declared: in StartCo as <b>'+escapeHtml(e.startcoDoc||e.efactura)+'</b>.':e.startcoMissing?'⚠️ Was in StartCo as '+escapeHtml(e.startcoDoc)+' but StartCo no longer has it: not counted.':'⚠️ Not declared yet: it counts for tax only once it is in StartCo or e-Factura (linked by its document number).'}</div>
+      <div class="note" style="grid-column:1/3">${expenseDeclared(e)?(e.startcoDoc||e.efactura?'✅ Declared: in StartCo as <b>'+escapeHtml(e.startcoDoc||e.efactura)+'</b>.':'✅ Counts for tax: document <b>'+escapeHtml(e.docNumber||e.emagInvoice)+'</b>.'):e.startcoMissing?'⚠️ Was in StartCo as '+escapeHtml(e.startcoDoc)+' but StartCo no longer has it: not counted.':String(e.date||'')>=ATELIER_BOOKS_FROM?'Counts for tax once it has a document number (invoice or receipt), from 2027 Atelier keeps the books.':'⚠️ Not declared yet: it counts for tax only once it is in StartCo or e-Factura (linked by its document number).'}</div>
       <label class="pill" style="grid-column:1/3;justify-self:start"><input type="checkbox" id="e_ded" ${e.nonDeductible?'':'checked'}> Deductible for tax (counted on the Taxes page when declared)</label>
       ${e.review?`<label class="pill" style="grid-column:1/3;justify-self:start"><input type="checkbox" id="e_appr"> <b>Approve this bill</b> (Atelier added it by itself; it counts only once approved)</label>`:''}
     </div>
     <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="e_save">Save</button></div>`);
-  document.getElementById('e_save').onclick=()=>{const obj={date:val('e_date'),item:val('e_item'),category:val('e_cat'),cost:+val('e_cost')||0,notes:val('e_notes')};if(!(e.emagInvoice))obj.docNumber=val('e_doc').trim();const _nd=!document.getElementById('e_ded').checked;if(_nd)obj.nonDeductible=true;if(i!=null){Object.assign(state.expenses[i],obj);if(!_nd)delete state.expenses[i].nonDeductible;const _ap=document.getElementById('e_appr');if(_ap&&_ap.checked){delete state.expenses[i].review;state.expenses[i].approved=Math.floor(Date.now()/1000);}}else state.expenses.push(obj);closeModal();save();renderExpenses();toast('Saved');};
+  const _ty=()=>{const t=EXPENSE_TYPE[val('e_type')],r=t.rule;document.getElementById('e_typehelp').textContent=t.help;
+    document.getElementById('e_sharef').style.display=r.share!=null?'':'none';document.getElementById('e_share').placeholder=r.share!=null?r.share:'';
+    document.getElementById('e_lifef').style.display=r.fixed?'':'none';};
+  document.getElementById('e_type').onchange=_ty;_ty();
+  document.getElementById('e_save').onclick=()=>{const obj={date:val('e_date'),item:val('e_item'),category:val('e_cat'),cost:+val('e_cost')||0,notes:val('e_notes'),supplier:val('e_sup').trim(),payMethod:val('e_pay')==='cash'?'cash':''};if(!obj.supplier)delete obj.supplier;if(!obj.payMethod)delete obj.payMethod;
+    {const t=val('e_type'),r=EXPENSE_TYPE[t].rule,sh=val('e_share').trim(),lf=val('e_life').trim();obj.taxType=t;obj.businessShare=r.share!=null&&sh!==''?Math.max(0,Math.min(100,+sh)):null;obj.lifeMonths=r.fixed&&lf!==''?Math.max(1,Math.round(+lf)):null;}if(!(e.emagInvoice))obj.docNumber=val('e_doc').trim();const _nd=!document.getElementById('e_ded').checked;if(_nd)obj.nonDeductible=true;if(i!=null){Object.assign(state.expenses[i],obj);if(!_nd)delete state.expenses[i].nonDeductible;if(!obj.supplier)delete state.expenses[i].supplier;if(!obj.payMethod)delete state.expenses[i].payMethod;['businessShare','lifeMonths'].forEach(k=>{if(state.expenses[i][k]==null)delete state.expenses[i][k];});const _ap=document.getElementById('e_appr');if(_ap&&_ap.checked){delete state.expenses[i].review;state.expenses[i].approved=Math.floor(Date.now()/1000);}}else{['businessShare','lifeMonths'].forEach(k=>{if(obj[k]==null)delete obj[k];});state.expenses.push(obj);}closeModal();save();renderExpenses();toast('Saved');};
 }
 
 /* ---- Platforms ---- */
@@ -1668,7 +1808,8 @@ function taxYSet(y,patch){const k=String(y);state.tax.years[k]=Object.assign({},
 function taxAtelierGross(y){return state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o)).reduce((a,o)=>a+orderIncome(o),0);}
 // Year y's income orders: how many have an eMAG payout date and how many still go by the order date.
 function taxPaidCounts(y){const r=state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o));const paid=r.filter(o=>o.paid&&o.paid.date).length;const inv=r.filter(o=>orderInvoice(o)).length;return {paid,unpaid:r.length-paid,invoiced:inv,noInvoice:r.length-inv};}
-function taxAtelierExpenses(y){return state.expenses.filter(e=>yearOf(e.date)===y&&expenseCounted(e)).reduce((a,e)=>a+(+e.cost||0),0);}
+function taxDeductions(y){const ty=taxY(y),g=ty.gross!==''?+ty.gross:taxAtelierGross(y);return expenseDeductions(state.expenses,y,g,ty.eurAvg);}
+function taxAtelierExpenses(y){return taxDeductions(y).total;}
 function taxLeftOut(y){return state.expenses.filter(e=>yearOf(e.date)===y&&!expenseCounted(e));}
 function taxDeclaredIncome(y){return state.orders.filter(o=>yearOf(orderIncomeDate(o))===y&&countsAsIncome(o)&&orderInvoice(o)).reduce((a,o)=>a+orderIncome(o),0);}
 function taxProp(id){return state.tax.properties.find(p=>p.id===id);}
@@ -1713,7 +1854,7 @@ function renderTaxes(){
     <h2>PFA · sistem real <span class="hint">income of ${y}</span></h2>
     <div class="grid2">
       <label class="fld">Gross income (lei)<input type="number" step="1" id="t_gross" value="${escapeHtml(ty.gross)}" placeholder="${fmt(m.atG)}"><span class="note">Empty = Atelier's ${fmt(m.atG)} lei (orders counted as income${(function(){const c=taxPaidCounts(y);return ': '+c.paid+' by eMAG payout date, '+c.unpaid+' by order date; '+c.invoiced+' at their invoice amount, '+c.noInvoice+' at products + delivery fee - vouchers';})()}). The D212 counts money actually received in ${y}: import eMAG's payout statements on the Orders page (Import eMAG payout) so each order counts on the day you were paid.</span></label>
-      <label class="fld">Deductible expenses (lei)<input type="number" step="1" id="t_exp" value="${escapeHtml(ty.expenses)}" placeholder="${fmt(m.atE)}"><span class="note">Empty = Atelier's ${fmt(m.atE)} lei (declared expenses of ${y}: in StartCo / e-Factura and deductible, by date paid; ${taxLeftOut(y).length} left out, listed below). Equipment above the fixed-asset limit is depreciated over years, not deducted at once.</span></label>
+      <label class="fld">Deductible expenses (lei)<input type="number" step="1" id="t_exp" value="${escapeHtml(ty.expenses)}" placeholder="${fmt(m.atE)}"><span class="note">Empty = Atelier's ${fmt(m.atE)} lei (declared expenses of ${y}, by date paid, with the art. 68 limits of each expense type, see below; ${taxLeftOut(y).length} left out). Fixed assets are amortised over their useful life.</span></label>
       <label class="fld">Losses carried forward (lei)<input type="number" step="1" min="0" id="t_loss" value="${escapeHtml(ty.lossCarried)}" placeholder="0"><span class="note">PFA losses of the last 5 years not used yet (row 5 of earlier declarations).</span></label>
       <label class="fld">Minimum gross wage on 1 January ${y} (lei)<input type="number" step="1" id="t_w" value="${escapeHtml(ty.minWage)}"><span class="note">The thresholds below are counted in this wage: 6 × = ${fmt(6*m.W)}, 12 × = ${fmt(12*m.W)}, 24 × = ${fmt(24*m.W)} lei.</span></label>
     </div>
@@ -1730,9 +1871,17 @@ function renderTaxes(){
     </div>
   </div>
 
+  ${(function(){const dd=taxDeductions(y);if(!dd.rows.length)return '';
+    return `<div class="panel"><h2>Deductible expenses by type <span class="hint">art. 68 Codul fiscal · ${y}</span></h2>
+    ${dd.needRate?`<div class="note" style="color:var(--warn,#c80);margin-bottom:8px">⚠️ Some expenses have a cap in EUR: enter the BNR average EUR rate for ${y} below (Rental income panel) to count them.</div>`:''}
+    <div class="tablewrap"><table><thead><tr><th>Type</th><th class="num">Expenses</th><th class="num">Paid in ${y}</th><th class="num">Deductible</th><th>Rule</th></tr></thead><tbody>
+    ${dd.rows.map(r=>`<tr><td>${escapeHtml(r.label)}</td><td class="num">${r.n}</td><td class="num">${fmt(r.paid)}</td><td class="num"><b>${fmt(r.deductible)}</b></td><td style="white-space:normal;color:var(--muted)">${escapeHtml(r.help)}${r.limit?' · cap: '+escapeHtml(r.limit):''}</td></tr>`).join('')}
+    <tr><td><b>Total</b></td><td></td><td class="num"><b>${fmt(dd.paid)}</b></td><td class="num"><b>${fmt(dd.total)}</b></td><td></td></tr></tbody></table></div>
+    <div class="note" style="margin-top:8px">Set the type of each expense in its editor (Expenses page). Without one, Atelier guesses from the category (services, stocks or other, all fully deductible).</div></div>`;})()}
+
   ${(function(){const inc=taxDeclaredIncome(y),exp=m.atE,out=taxLeftOut(y),diff=inc-exp,allInc=m.atG;
     return `<div class="panel"><h2>Declared income vs declared expenses <span class="hint">what ANAF sees for ${y}</span></h2>
-    <div class="breakdown">${taxLn('Declared income (orders with an invoice)',inc)}${allInc-inc>0.005?taxLn('Income without an invoice yet (not declared)',allInc-inc):''}${taxLn('Declared expenses (in StartCo / e-Factura)',exp)}
+    <div class="breakdown">${taxLn('Declared income (orders with an invoice)',inc)}${allInc-inc>0.005?taxLn('Income without an invoice yet (not declared)',allInc-inc):''}${taxLn('Deductible expenses',exp)}
     ${taxLn(diff>=0?'Declared income is higher by':'⚠️ Declared expenses are higher by',Math.abs(diff),diff>=0?'total':'total neg')}</div>
     ${out.length?`<details style="margin-top:10px"><summary class="note" style="cursor:pointer">${out.length} expense(s) of ${y} left out (${fmt(out.reduce((a,e)=>a+(+e.cost||0),0))} lei)</summary><div class="tablewrap" style="margin-top:6px"><table><thead><tr><th>Date</th><th>Item</th><th class="num">Cost</th><th>Why</th></tr></thead><tbody>${out.sort((a,b)=>a.date<b.date?-1:1).map(e=>`<tr><td>${escapeHtml(e.date||'')}</td><td>${escapeHtml(e.item||'')}</td><td class="num">${fmt(+e.cost||0)}</td><td>${escapeHtml(expenseWhy(e))}</td></tr>`).join('')}</tbody></table></div></details>`:'<div class="note" style="margin-top:8px">Every expense of '+y+' is declared.</div>'}</div>`;})()}
 
@@ -1740,7 +1889,7 @@ function renderTaxes(){
     <h2>Rental income <span class="hint">cedarea folosinței bunurilor · ${y}</span></h2>
     <div class="grid2">
       <label class="fld">Co-owner's name (for the second sheet)<input id="t_co" value="${escapeHtml(state.tax.coOwner||'')}" placeholder="e.g. the other owner"></label>
-      ${cons.some(c=>c.currency==='EUR')?`<label class="fld">BNR average EUR rate for ${y}<input type="number" step="0.0001" id="t_eur" value="${escapeHtml(ty.eurAvg)}" placeholder="e.g. 4.9746"><span class="note">Rent set in EUR is counted at BNR's yearly average rate (published in January).</span></label>`:'<div></div>'}
+      ${cons.some(c=>c.currency==='EUR')||taxDeductions(y).rows.some(r=>r.rule.eur!=null)?`<label class="fld">BNR average EUR rate for ${y}<input type="number" step="0.0001" id="t_eur" value="${escapeHtml(ty.eurAvg)}" placeholder="e.g. 4.9746"><span class="note">Rent set in EUR and the EUR caps on expenses (pension, health insurance, sport...) use BNR's yearly average rate (published in January).</span></label>`:'<div></div>'}
     </div>
     <h2 style="margin-top:18px">Properties</h2>
     <div class="tablewrap"><table><thead><tr><th>Property</th><th>Address</th><th class="num">Your share</th><th class="num">${coN}</th><th></th></tr></thead><tbody>
@@ -1784,6 +1933,7 @@ function renderTaxes(){
   content.querySelectorAll('[data-cedit]').forEach(b=>b.onclick=()=>taxContractModal(b.dataset.cedit));
   content.querySelectorAll('[data-pdel]').forEach(b=>b.onclick=()=>{const id=b.dataset.pdel;if(state.tax.contracts.some(c=>c.propertyId===id)){toast('Delete its contracts first');return;}openConfirm('Delete this property?',()=>{state.tax.properties=state.tax.properties.filter(x=>x.id!==id);save();renderTaxes();});});
   content.querySelectorAll('[data-cdel]').forEach(b=>b.onclick=()=>{const id=b.dataset.cdel;openConfirm('Delete this rental contract?',()=>{state.tax.contracts=state.tax.contracts.filter(x=>x.id!==id);save();renderTaxes();});});
+  registersPanel(y,m);
 }
 function taxPropertyModal(id){
   const p=id?taxProp(id):{name:'',address:'',myShare:50};
@@ -1907,6 +2057,78 @@ function taxPrint(y,who){
   f=document.createElement('iframe');f.id='taxPrintFrame';f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(f);
   const d=f.contentWindow.document;d.open();d.write(taxSheetHtml(y,who));d.close();
   setTimeout(()=>{try{f.contentWindow.focus();f.contentWindow.print();}catch(e){toast('Could not open the print dialog: '+e.message);}},300);
+}
+
+/* ---- PFA registers (Taxes page): print or CSV ---- */
+function regLei(n){return (+n||0).toLocaleString('ro-RO',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function regDay(d){return d?String(d).split('-').reverse().join('.'):'';}
+const RO_MONTHS=['ianuarie','februarie','martie','aprilie','mai','iunie','iulie','august','septembrie','octombrie','noiembrie','decembrie'];
+function regHead(title,y,extra){const pf=state.tax.pfa||{};
+  return `<div class="hd"><div><b>${escapeHtml(pf.name||'Persoană fizică autorizată')}</b>${pf.cif?'<br>CIF '+escapeHtml(pf.cif):''}${pf.address?'<br>'+escapeHtml(pf.address):''}</div><div style="text-align:right">${extra||''}</div></div><h1>${title}</h1><div class="sub">Anul ${y}</div>`;}
+function regPage(body,landscape){
+  return `<!DOCTYPE html><html lang="ro"><head><meta charset="utf-8"><title>Registru</title><style>
+  @page{size:A4 ${landscape?'landscape':'portrait'};margin:12mm}body{font-family:Arial,Helvetica,sans-serif;font-size:10px;color:#000}
+  .hd{display:flex;justify-content:space-between;font-size:10px;margin-bottom:8px}h1{font-size:15px;text-align:center;margin:6px 0 2px}.sub{text-align:center;margin-bottom:10px}
+  table{width:100%;border-collapse:collapse}th,td{border:1px solid #444;padding:3px 4px;vertical-align:top}th{background:#eee;font-weight:bold;text-align:center}
+  td.v{text-align:right;white-space:nowrap}tr.tot td{font-weight:bold;background:#f4f4f4}.note{margin-top:10px;font-size:9px;color:#333}
+  thead{display:table-header-group}tr{page-break-inside:avoid}</style></head><body>${body}</body></html>`;}
+function regPrintHtml(html){
+  let f=document.getElementById('taxPrintFrame');if(f)f.remove();
+  f=document.createElement('iframe');f.id='taxPrintFrame';f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(f);
+  const d=f.contentWindow.document;d.open();d.write(html);d.close();
+  setTimeout(()=>{try{f.contentWindow.focus();f.contentWindow.print();}catch(e){toast('Could not open the print dialog: '+e.message);}},300);
+}
+function regDownload(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+function regBook(y){return regCashbook(state.orders,state.expenses,y,countsAsIncome);}
+function regCashbookHtml(y){
+  const b=regBook(y),v=x=>x?regLei(x):'';
+  let rows='',cur='';
+  const tot=(label,t)=>`<tr class="tot"><td colspan="4">${label}</td><td class="v">${v(t.inCash)}</td><td class="v">${v(t.inBank)}</td><td class="v">${v(t.outCash)}</td><td class="v">${v(t.outBank)}</td></tr>`;
+  b.rows.forEach((r,k)=>{const m=r.date.slice(0,7);
+    rows+=`<tr><td class="v">${r.n}</td><td>${regDay(r.date)}</td><td>${escapeHtml(r.doc)}</td><td>${escapeHtml(r.text)}</td><td class="v">${r.kind==='in'&&r.cash?regLei(r.amount):''}</td><td class="v">${r.kind==='in'&&!r.cash?regLei(r.amount):''}</td><td class="v">${r.kind==='out'&&r.cash?regLei(r.amount):''}</td><td class="v">${r.kind==='out'&&!r.cash?regLei(r.amount):''}</td></tr>`;
+    const next=b.rows[k+1];if(!next||next.date.slice(0,7)!==m)rows+=tot('Total luna '+RO_MONTHS[+m.slice(5,7)-1]+' '+m.slice(0,4),b.months[m]);});
+  rows+=tot('Total anul '+y,b.year);
+  return regPage(regHead('Registrul-jurnal de încasări și plăți',y,'Cod 14-1-1/b')+`<table><thead><tr><th rowspan="2">Nr. crt.</th><th rowspan="2">Data</th><th rowspan="2">Documentul (felul, numărul)</th><th rowspan="2">Felul operațiunii (explicații)</th><th colspan="2">Încasări</th><th colspan="2">Plăți</th></tr><tr><th>Numerar</th><th>Bancă</th><th>Numerar</th><th>Bancă</th></tr></thead><tbody>${rows||'<tr><td colspan="8">Nicio operațiune</td></tr>'}</tbody></table>
+    <div class="note">Sume în lei. Facturile se înregistrează la valoarea integrală la data încasării; comisioanele eMAG reținute din plată apar separat, la plăți. Generat de Atelier.</div>`,true);
+}
+function regFiscalHtml(y,m){
+  const f=regFiscal(m.me.pfa||{gross:m.gross,expenses:m.expenses},taxDeductions(y)),pf=state.tax.pfa||{};
+  const row=(n,l,x)=>`<tr><td class="v">${n}</td><td>${l}</td><td class="v">${x===''?'':regLei(x)}</td></tr>`;
+  const sub=(n,list)=>list.map((c,k)=>row(n+'.'+(k+1),'&nbsp;&nbsp;&nbsp;&nbsp;'+escapeHtml(c.label)+(c.amount!==c.paid?' <span style="color:#555">(plătit '+regLei(c.paid)+')</span>':''),c.amount)).join('');
+  const sumOf=l=>r2(l.reduce((a,c)=>a+c.amount,0));
+  return regPage(regHead('Registrul de evidență fiscală',y,'Sursa de venit: activitate independentă<br>Sistem real')+
+    `<table><thead><tr><th style="width:40px">Nr. crt.</th><th>Elemente de calcul pentru stabilirea venitului net anual / pierderii nete anuale</th><th style="width:120px">Valoare (lei)</th></tr></thead><tbody>
+    ${row(1,'Venit brut',f.gross)}${row(2,'Cheltuieli deductibile',f.expenses)}${f.own?row('2.1','&nbsp;&nbsp;Cheltuieli deductibile integral',sumOf(f.full))+sub('2.1',f.full)+row('2.2','&nbsp;&nbsp;Cheltuieli deductibile limitat',sumOf(f.limited))+sub('2.2',f.limited):''}
+    ${row(3,'Venit net anual (rd.1 − rd.2)',f.loss?'':f.net)}${row(4,'Pierdere netă anuală (rd.2 − rd.1)',f.loss||'')}</tbody></table>
+    <div class="note">${pf.activity?'Activitatea: '+escapeHtml(pf.activity)+'. ':''}Valorile sunt cele din pagina Taxes (D212, Cap. I, Secț. 1). Cheltuielile pe tipuri sunt cele din Atelier, cu limitele art. 68 Cod fiscal${m.ty.expenses!==''||m.ty.gross!==''?'; venitul brut sau cheltuielile au fost introduse manual pe pagina Taxes':''}.</div>`);
+}
+function regSalesHtml(y){
+  const j=regSales(state.orders,y);
+  return regPage(regHead('Jurnal de vânzări',y,'Neplătitor de TVA')+`<table><thead><tr><th>Nr. crt.</th><th>Data</th><th>Factura</th><th>Client</th><th>Valoare (lei)</th><th>Valută</th><th>Încasată</th></tr></thead><tbody>
+    ${j.rows.map(r=>`<tr><td class="v">${r.n}</td><td>${regDay(r.date)}</td><td>${escapeHtml(r.number)}</td><td>${escapeHtml(r.client)}</td><td class="v">${regLei(r.ron)}</td><td>${escapeHtml(r.cur)}</td><td>${regDay(r.collected)}</td></tr>`).join('')||'<tr><td colspan="7">Nicio factură</td></tr>'}
+    <tr class="tot"><td colspan="4">Total anul ${y}</td><td class="v">${regLei(j.total)}</td><td></td><td></td></tr></tbody></table>`,true);
+}
+function regCsvFile(kind,y,m){
+  if(kind==='cashbook'){const b=regBook(y);return regCsv(['Nr. crt.','Data','Document','Explicatii','Incasari numerar','Incasari banca','Plati numerar','Plati banca'],
+    b.rows.map(r=>[String(r.n),regDay(r.date),r.doc,r.text,r.kind==='in'&&r.cash?r.amount:'',r.kind==='in'&&!r.cash?r.amount:'',r.kind==='out'&&r.cash?r.amount:'',r.kind==='out'&&!r.cash?r.amount:'']));}
+  if(kind==='sales'){const j=regSales(state.orders,y);return regCsv(['Nr. crt.','Data','Factura','Client','Valoare lei','Valuta','Incasata'],j.rows.map(r=>[String(r.n),regDay(r.date),r.number,r.client,r.ron,r.cur,regDay(r.collected)]));}
+  const f=regFiscal(m.me.pfa||{gross:m.gross,expenses:m.expenses},taxDeductions(y)),L=(n,l)=>l.map((c,k)=>[n+'.'+(k+1),c.label,c.amount]);
+  return regCsv(['Nr. crt.','Element','Valoare lei'],[['1','Venit brut',f.gross],['2','Cheltuieli deductibile',f.expenses]].concat(f.own?[['2.1','Deductibile integral',r2(f.full.reduce((a,c)=>a+c.amount,0))]].concat(L('2.1',f.full),[['2.2','Deductibile limitat',r2(f.limited.reduce((a,c)=>a+c.amount,0))]],L('2.2',f.limited)):[]).concat([['3','Venit net anual',f.net],['4','Pierdere neta anuala',f.loss]]));
+}
+function registersPanel(y,m){
+  const b=regBook(y),j=regSales(state.orders,y),inc=r2(b.year.inCash+b.year.inBank),out=r2(b.year.outCash+b.year.outBank);
+  const gross=r2(m.atG),same=Math.abs(inc-gross)<0.01;
+  const el=document.createElement('div');el.className='panel';
+  el.innerHTML=`<h2>Registers <span class="hint">PFA · sistem real · ${y}</span></h2>
+    <div class="tablewrap"><table><tbody>
+      <tr><td><b>Registrul-jurnal de încasări și plăți</b><div class="note">${b.rows.length} operations: collected ${fmt(inc)} lei, paid ${fmt(out)} lei${same?' (collections = gross income on this page)':' · ⚠️ collections differ from the gross income '+fmt(gross)+' lei'}.</div></td><td style="text-align:right;white-space:nowrap"><button class="btn sm" data-regp="cashbook">Print</button> <button class="btn sm ghost" data-regc="cashbook">CSV</button></td></tr>
+      <tr><td><b>Registrul de evidență fiscală</b><div class="note">Venit brut ${fmt(m.me.pfa?m.me.pfa.gross:m.gross)} · cheltuieli deductibile ${fmt(m.me.pfa?m.me.pfa.expenses:m.expenses)}: the figures above, filled once a year before the D212.</div></td><td style="text-align:right;white-space:nowrap"><button class="btn sm" data-regp="fiscal">Print</button> <button class="btn sm ghost" data-regc="fiscal">CSV</button></td></tr>
+      <tr><td><b>Jurnal de vânzări</b><div class="note">${j.rows.length} invoices issued in ${y}, ${fmt(j.total)} lei.</div></td><td style="text-align:right;white-space:nowrap"><button class="btn sm" data-regp="sales">Print</button> <button class="btn sm ghost" data-regc="sales">CSV</button></td></tr>
+    </tbody></table></div>
+    <div class="note" style="margin-top:8px">Built from Atelier's data: orders counted as income (the invoice amount, on the day the money came), declared expenses (approved; deductible or not in the journal, deductible only in the fiscal register) and the PFA details in Settings. Print saves a PDF (choose "Save as PDF"). Have your accountant check the layout once.</div>`;
+  content.appendChild(el);
+  el.querySelectorAll('[data-regp]').forEach(btn=>btn.onclick=()=>{const k=btn.dataset.regp;regPrintHtml(k==='cashbook'?regCashbookHtml(y):k==='fiscal'?regFiscalHtml(y,m):regSalesHtml(y));});
+  el.querySelectorAll('[data-regc]').forEach(btn=>btn.onclick=()=>{const k=btn.dataset.regc;regDownload({cashbook:'registru-incasari-plati',fiscal:'registru-evidenta-fiscala',sales:'jurnal-vanzari'}[k]+'-'+y+'.csv',regCsvFile(k,y,m));});
 }
 
 /* ---- Packaging (EPR) ---- */
@@ -2085,6 +2307,7 @@ function renderSettings(){
   <div class="panel">
     <h2>PFA details for the D212 sheet</h2>
     <div class="grid2">
+      <label class="fld">Name of the PFA (as registered)<input id="pf_name" value="${escapeHtml((state.tax.pfa||{}).name||'')}" placeholder="e.g. POPESCU ION PERSOANĂ FIZICĂ AUTORIZATĂ"></label>
       <label class="fld">CIF (fiscal code of the PFA)<input id="pf_cif" value="${escapeHtml((state.tax.pfa||{}).cif||'')}" placeholder="digits, without RO"></label>
       <label class="fld">Main activity (as on the D212)<input id="pf_act" value="${escapeHtml((state.tax.pfa||{}).activity||'')}" placeholder="CAEN code - activity name"></label>
       <label class="fld">Registered office<input id="pf_addr" value="${escapeHtml((state.tax.pfa||{}).address||'')}"></label>
@@ -2092,7 +2315,7 @@ function renderSettings(){
       <label class="fld">Document date<input id="pf_docd" value="${escapeHtml((state.tax.pfa||{}).docDate||'')}" placeholder="dd.mm.yyyy"></label>
     </div>
     <div class="row" style="margin-top:12px"><button class="btn sm" id="pf_save">Save PFA details</button></div>
-    <div class="note" style="margin-top:8px">Printed at the top of your D212 sheet on the Taxes page.</div>
+    <div class="note" style="margin-top:8px">Printed at the top of your D212 sheet and of the registers on the Taxes page.</div>
   </div>
 
   <div class="panel">
@@ -2152,7 +2375,7 @@ function renderSettings(){
     <div class="row" style="margin-bottom:12px"><button class="btn" id="b_now">Back up now</button></div>
     <div id="backupList" class="note">Loading…</div>
   </div>`;
-  {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={cif:val('pf_cif').replace(/\D/g,''),activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
+  {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={name:val('pf_name').trim(),cif:val('pf_cif').replace(/\D/g,''),activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
   document.getElementById('s_save').onclick=()=>{
     s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.productLowStock=val('s_plow')===''?3:Math.max(0,+val('s_plow')||0);s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;
     s.incomeCountsStatuses=[...document.querySelectorAll('.s_inc:checked')].map(c=>c.value);

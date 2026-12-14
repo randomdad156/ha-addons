@@ -289,7 +289,8 @@ and left out, whatever its category.
 - Expenses are linked to StartCo documents by **document number**: eMAG invoices by their
   number (C-MKTP-..., E-MKTP-...), other expenses by the **Document number** you type in the
   expense. Atelier has no StartCo connection (StartCo's API needs a paid plan): the 2026
-  documents are copied in from StartCo's pages; from 2027 e-Factura takes this over.
+  documents are copied in from StartCo's pages. **From 2027 Atelier keeps the books**: every
+  approved expense with a document number (or an eMAG invoice) is declared.
 - eMAG invoices marked *Paid by offset* are eMAG's own invoices to you (commission, fees,
   promotion) that eMAG took out of a payout instead of you paying them. They are declared like
   any other invoice once StartCo has them from e-Factura.
@@ -306,7 +307,7 @@ Filing stays manual: type the numbers into the form, generate its PDF and upload
 - **PFA (sistem real):** gross income defaults to the year's orders counted as income, each on
   its payout date when imported (else its order date) and at its invoice amount when it has one
   (else products + delivery fee − vouchers, see below), and deductible expenses to the year's
-  **declared** expenses (see *Declared expenses*) with **Deductible for tax** ticked (by date). Type your own totals when they differ, for example money actually received in the year.
+  **declared** expenses (see *Declared expenses*) with **Deductible for tax** ticked (by date), each limited by its type (see *Expense types and deduction limits*). Type your own totals when they differ, for example money actually received in the year.
   Add losses carried forward from earlier declarations. Atelier then works out:
   - CAS (25%, due from 12 minimum wages);
   - CASS (10% of the profit, topped up to 6 minimum wages unless your salary covers it);
@@ -327,6 +328,60 @@ Filing stays manual: type the numbers into the form, generate its PDF and upload
 The minimum wage used is the one in force on 1 January of the income year (4,050 lei for 2025
 and 2026); change it on the page for later years. These are general rules worked out by Atelier,
 not tax advice: check the figures against the form before filing.
+
+## Expense types and deduction limits
+
+Each expense has a **Type, for tax** (in its editor), which decides how much of it counts as a
+deductible expense under art. 68 of the Codul fiscal. Without a type, Atelier guesses one from the
+category: services (eMAG fees, shipping), stocks (materials, packaging) or other, all fully deductible.
+
+| Type | Counts |
+|---|---|
+| Stocks, services, office supplies, bank fees, training, local taxes on business assets, inventory items (under 5,000 lei), other | in full |
+| Rent, utilities | the business share (default 100%, editable) |
+| Car | 50%, or the business share you set (100% only in the cases the law lists) |
+| Fixed assets (from 5,000 lei) | amortised: cost ÷ useful life (months, default 36) for each month from the month after purchase |
+| Protocol | up to 2% of the base (gross income − the other deductible expenses) |
+| Private scholarships | up to 5% of the base |
+| Facultative / occupational pension, PEPP, voluntary health insurance | up to 400 EUR a year each |
+| Sport subscription | up to 100 EUR a year |
+| Professional association fees | up to 4,000 EUR a year |
+| Mandatory professional contributions | up to 5% of the gross income |
+| Investments (shares, bonds, ETFs via an authorised intermediary) | up to 400 EUR a year (check with your accountant) |
+| Sponsorship, donations; income tax, CAS, CASS, fines; personal use | not deductible |
+
+EUR caps use the **BNR average EUR rate** of the year, entered on the Taxes page (Rental income
+panel); without it those types count nothing and the Taxes page warns. The Taxes page lists the
+deductible expenses by type, with what was paid, what counts and the cap. The payments register
+still shows the full amount paid.
+
+Until 2026 an expense counts only when it was in StartCo or e-Factura; **from 2027 every approved
+expense with a document number counts** (Atelier keeps the books).
+
+## Registers (PFA, sistem real)
+
+The **Taxes** page has a **Registers** panel for the year shown, with **Print** (choose *Save as
+PDF*) and **CSV** (for Excel) for each:
+
+- **Registrul-jurnal de încasări și plăți** (cod 14-1-1/b): every amount collected and paid in
+  the year, by date, numbered, in Încasări / Plăți columns split into *Numerar* and *Bancă*, with a
+  total for each month and for the year.
+  - Collections: each order counted as income, at its invoice amount, on the day the money came
+    (the eMAG payout date, otherwise the order date). The document is the eMAG payout
+    (*Aviz plată eMAG ...*) or the invoice; an amount in EUR or HUF is noted in the explanation.
+    eMAG orders are *Bancă*; other orders too unless marked paid in cash.
+  - Payments: every declared expense (deductible or not; not while it waits for approval, not
+    rejected), with its document and supplier. eMAG commissions taken out of a payout are payments
+    of their own, so the invoices stay at their full value.
+  - The panel checks that the collections equal the gross income on the Taxes page.
+- **Registrul de evidență fiscală**: venit brut, cheltuieli deductibile (split into fully and limited deductible, by type) and
+  venit net anual or pierdere: the same figures as the D212 above, filled once a year.
+- **Jurnal de vânzări**: the invoices issued in the year, by invoice date, with cancellations
+  (storno) as their own rows and the date each invoice was collected.
+
+The headers use **PFA details** in Settings > Invoices & taxes (name, CIF, registered office). Each
+expense has a **Supplier** and **Paid by** (bank or cash). Have your accountant check the layout
+once; the registers are kept by you (not filed with ANAF).
 
 ## Packaging (EPR)
 
