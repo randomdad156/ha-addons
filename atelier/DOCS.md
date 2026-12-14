@@ -330,11 +330,23 @@ when nothing is owed, with the yearly packaging contribution in the December one
   until the month is marked filed. Atelier does not file the declaration itself (AFM has no API;
   it is signed with your qualified certificate on online.afm.ro).
 
+## Settings tabs
+
+Settings is split into tabs: **General** (rates, income statuses), **Pricing & fees** (Genius
+and Trendyol bands), **eMAG & shipping** (working hours, vacation mode, eMAG sync, labels,
+printer), **Invoices & taxes** (invoices, e-Factura, PFA details) and **Data & backups**.
+
+## ANAF e-Factura from Atelier (being built)
+
+Settings > Invoices & taxes > Invoices has **Send invoices to ANAF e-Factura from Atelier**,
+off by default. While Atelier is not connected to ANAF nothing is sent, on or off; StartCo
+keeps uploading your invoices until you switch over.
+
 ## Invoices (StartCo)
 
 1. In StartCo, create an API key. In Home Assistant: Settings > Apps > Atelier >
    Configuration, paste it into **StartCo API key** and restart the app.
-2. In Atelier: Settings > Invoices, choose the **invoice series**, tick **Issue the invoice
+2. In Atelier: Settings > Invoices & taxes > Invoices, choose the **invoice series**, tick **Issue the invoice
    when the shipping label is made** (and **Attach it to the eMAG order**), then Save.
 
 From then on, every eMAG order whose label is made (by hand or automatically) gets one

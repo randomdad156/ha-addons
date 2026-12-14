@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.28.0 (2026-12-14)
+
+- Settings is split into tabs (General, Pricing and fees, eMAG and shipping, Invoices and taxes, Data and backups); the last tab you used is remembered. The dashboard chart now uses the full width, with a lei scale and grid lines, the Net line that was missing, and values when you hover a bar. Settings, Invoices: a Send invoices to ANAF e-Factura from Atelier switch, off by default (nothing is sent yet: the ANAF connection comes next).
+
 ## 1.27.0 (2026-12-14)
 
 - New Packaging page for EPR (packaging placed on the market). Packaging kits in grams per material, picked per product; every shipped order counts as one parcel. Monthly kg per material for the AFM declaration (Romania), eMAG BG and HU listed apart, the yearly contribution estimate (2 lei per kg on the unmet recycling targets) and a Mark filed button. Once you set the first reporting month, a notification reminds you on the 18th, 23rd and 25th until the month is marked filed.

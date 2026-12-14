@@ -111,6 +111,9 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
 .empty{color:var(--muted);text-align:center;padding:28px;font-size:13px}
 .pill{background:var(--chip);border:1px solid var(--line);border-radius:20px;padding:5px 11px;font-size:12px;color:var(--muted)}
 .chartwrap{width:100%;overflow:auto}
+.tabbar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.tabbar button{background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;cursor:pointer}
+.tabbar button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-top:8px}
 .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .note{font-size:12px;color:var(--muted);line-height:1.6}
@@ -228,10 +231,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.27.0';
+const APP_VERSION='1.28.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.28.0',date:'2026-12-14',notes:'Settings is split into tabs (General, Pricing and fees, eMAG and shipping, Invoices and taxes, Data and backups); the last tab you used is remembered. The dashboard chart now uses the full width, with a lei scale and grid lines, the Net line that was missing, and values when you hover a bar. Settings, Invoices: a Send invoices to ANAF e-Factura from Atelier switch, off by default (nothing is sent yet: the ANAF connection comes next).'},
   {v:'1.27.0',date:'2026-12-14',notes:'New Packaging page for EPR (packaging placed on the market). Packaging kits in grams per material, picked per product; every shipped order counts as one parcel. Monthly kg per material for the AFM declaration (Romania), eMAG BG and HU listed apart, the yearly contribution estimate (2 lei per kg on the unmet recycling targets) and a Mark filed button. Once you set the first reporting month, a notification reminds you on the 18th, 23rd and 25th until the month is marked filed.'},
   {v:'1.26.1',date:'2026-12-13',notes:'Taxes: a rental contract that ends on its monthly payment day (for example 15.02 to 15.04) no longer counts an extra month of rent on the end date.'},
   {v:'1.26.0',date:'2026-12-13',notes:'Taxes: only declared expenses count (in StartCo, so from e-Factura or added there by you). Atelier links expenses to StartCo by document number every hour (read only), marks the rest not declared, and the Taxes page compares declared income with declared expenses and lists what was left out.'},
@@ -767,7 +771,7 @@ function emagLink(p,key){
 }
 
 function migrate(d){
-  d.settings=Object.assign({currency:'RON',profitPerHour:4,pfaTaxRate:10,lowStockThreshold:5,shippingThreshold:125,shippingMaxKg:10,incomeCountsStatuses:['Delivered','Shipped'],year:2026},d.settings||{});
+  d.settings=Object.assign({efactura:{enabled:false},currency:'RON',profitPerHour:4,pfaTaxRate:10,lowStockThreshold:5,shippingThreshold:125,shippingMaxKg:10,incomeCountsStatuses:['Delivered','Shipped'],year:2026},d.settings||{});
   d.platforms=d.platforms||[];d.geniusBands=d.geniusBands||[];d.products=d.products||[];
   d.orders=d.orders||[];d.inventory=d.inventory||[];d.expenses=d.expenses||[];
   d.tax=(d.tax&&typeof d.tax==='object')?d.tax:{};d.tax.years=d.tax.years||{};d.tax.properties=d.tax.properties||[];d.tax.contracts=d.tax.contracts||[];d.tax.pfa=d.tax.pfa||{};
@@ -1115,6 +1119,7 @@ function eprDue(k){const p=String(k).split('-').map(Number);const ny=p[1]===12?p
 
 /* ============ Rendering ============ */
 const content=document.getElementById('content');
+let _chartW=0;window.addEventListener('resize',()=>{clearTimeout(window._rsz);window._rsz=setTimeout(()=>{if(currentView==='dashboard'&&Math.abs(content.clientWidth-_chartW)>40){_chartW=content.clientWidth;render();}},250);});
 let currentView='dashboard';
 const VIEWS={
   dashboard:['Dashboard','Income, expenses and profit overview'],
@@ -1180,7 +1185,7 @@ function renderDashboard(){
   <div class="panel">
     <h2>Monthly income vs expenses <span class="hint">${yearLabel()}</span></h2>
     <div class="chartwrap">${barChart(inc,exp)}</div>
-    <div class="legend"><span><i style="background:var(--accent2)"></i>Income</span><span><i style="background:var(--danger)"></i>Expenses</span><span><i style="background:var(--accent)"></i>Net</span></div>
+    <div class="legend"><span><i style="background:var(--accent2)"></i>Income</span><span><i style="background:var(--danger)"></i>Expenses</span><span><i style="background:var(--accent)"></i>Net (line)</span><span class="hint">lei · hover a bar for its value</span></div>
   </div>
   <div class="row" style="align-items:flex-start">
     <div class="panel" style="flex:1;min-width:320px">
@@ -1198,24 +1203,25 @@ function renderDashboard(){
     </div>
   </div>`;
 }
+function chartStep(span){const raw=span/4,p=Math.pow(10,Math.floor(Math.log10(raw||1))),f=raw/p;return (f<=1?1:f<=2?2:f<=5?5:10)*p;}
 function barChart(inc,exp){
-  const W=720,H=240,pad=34,bw=W/12;
-  const max=Math.max(1,...inc,...exp);
-  const y=v=>H-pad-(v/max)*(H-2*pad);
-  let bars='';
+  const cw=(typeof content!=='undefined'&&content&&content.clientWidth)||0;
+  const W=Math.max(680,Math.min(1600,cw-70)),H=260,padL=62,padB=24,padT=12;
+  const net=inc.map((v,i)=>v-exp[i]);
+  const step=chartStep(Math.max(1,...inc,...exp,...net)-Math.min(0,...net));
+  const max=Math.ceil(Math.max(1,...inc,...exp,...net)/step)*step,min=Math.floor(Math.min(0,...net)/step)*step;
+  const y=v=>padT+(max-v)/(max-min)*(H-padT-padB),bw=(W-padL)/12,lei=v=>Math.round(v).toLocaleString('en-US');
+  let grid='';for(let v=min;v<=max+step/2;v+=step){grid+=`<line x1="${padL}" y1="${y(v)}" x2="${W}" y2="${y(v)}" stroke="var(--line)" ${v===0?'':'stroke-dasharray="3 4" opacity=".6"'}/><text x="${padL-8}" y="${y(v)+3}" fill="var(--muted)" font-size="10" text-anchor="end">${lei(v)}</text>`;}
+  let bars='',pts='',dots='';const w=Math.min(18,Math.max(8,bw/5));
   for(let i=0;i<12;i++){
-    const cx=i*bw+bw/2;
-    const w=10;
-    bars+=`<rect x="${cx-w-1}" y="${y(inc[i])}" width="${w}" height="${H-pad-y(inc[i])}" fill="var(--accent2)" rx="2"/>`;
-    bars+=`<rect x="${cx+1}" y="${y(exp[i])}" width="${w}" height="${H-pad-y(exp[i])}" fill="var(--danger)" rx="2"/>`;
-    bars+=`<text x="${cx}" y="${H-pad+14}" fill="var(--muted)" font-size="10" text-anchor="middle">${MONTHS[i].slice(0,3)}</text>`;
+    const cx=padL+i*bw+bw/2,m=MONTHS[i];
+    bars+=`<rect x="${cx-w-1}" y="${y(inc[i])}" width="${w}" height="${Math.max(0,y(0)-y(inc[i]))}" fill="var(--accent2)" rx="2"><title>${m}: income ${fmt(inc[i])}</title></rect>`;
+    bars+=`<rect x="${cx+1}" y="${y(exp[i])}" width="${w}" height="${Math.max(0,y(0)-y(exp[i]))}" fill="var(--danger)" rx="2"><title>${m}: expenses ${fmt(exp[i])}</title></rect>`;
+    bars+=`<text x="${cx}" y="${H-padB+14}" fill="var(--muted)" font-size="10" text-anchor="middle">${m.slice(0,3)}</text>`;
+    pts+=`${cx},${y(net[i])} `;dots+=`<circle cx="${cx}" cy="${y(net[i])}" r="3" fill="var(--accent)"><title>${m}: net ${fmt(net[i])}</title></circle>`;
   }
-  // net line
-  let pts='';for(let i=0;i<12;i++){const cx=i*bw+bw/2;pts+=`${cx},${y(inc[i]-exp[i]>0?inc[i]-exp[i]:0)} `;}
-  return `<svg viewBox="0 0 ${W} ${H}" style="min-width:680px;width:100%;height:${H}px">
-    <line x1="${pad}" y1="${H-pad}" x2="${W}" y2="${H-pad}" stroke="var(--line)"/>
-    <text x="2" y="${pad}" fill="var(--muted)" font-size="10">${fmt(max)}</text>
-    ${bars}
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:${H+40}px;display:block">
+    ${grid}${bars}<polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.5" opacity=".9"/>${dots}
   </svg>`;
 }
 
@@ -1986,6 +1992,22 @@ function eprFileModal(k){
   const un=document.getElementById('ef_un');if(un)un.onclick=()=>{delete e.filed[k];closeModal();save();renderPackaging();};
 }
 
+const SETTINGS_TABS=[['general','General',/^(Business rates|About the PFA tax)/],['pricing','Pricing & fees',/^(Emag Genius|Trendyol)/],
+  ['emag','eMAG & shipping',/^(Working hours|Vacation mode|eMAG sync|Shipping labels|Label printer)/],
+  ['invoices','Invoices & taxes',/^(Invoices|PFA details)/],['data','Data & backups',/^(Data|Automatic backups)/]];
+let settingsTab=(function(){try{return localStorage.getItem('atelier-settings-tab')||'general';}catch(e){return 'general';}})();
+function settingsTabs(){
+  const panels=[...content.querySelectorAll(':scope > .panel')];
+  panels.forEach(p=>{const h=p.querySelector('h2');const t=h?h.textContent.trim():'';const tab=SETTINGS_TABS.find(x=>x[2].test(t));p.dataset.stab=tab?tab[0]:'general';});
+  const have=SETTINGS_TABS.filter(t=>panels.some(p=>p.dataset.stab===t[0]));
+  if(!have.some(t=>t[0]===settingsTab))settingsTab=have[0][0];
+  const bar=document.createElement('div');bar.className='tabbar';
+  bar.innerHTML=have.map(t=>`<button data-stabbtn="${t[0]}" class="${t[0]===settingsTab?'on':''}">${t[1]}</button>`).join('');
+  content.prepend(bar);
+  const show=()=>{panels.forEach(p=>p.style.display=p.dataset.stab===settingsTab?'':'none');bar.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.stabbtn===settingsTab));};
+  bar.querySelectorAll('button').forEach(b=>b.onclick=()=>{settingsTab=b.dataset.stabbtn;try{localStorage.setItem('atelier-settings-tab',settingsTab);}catch(e){}show();});
+  show();
+}
 function renderSettings(){
   const s=state.settings;const statuses=['Pending','In Progress','Shipped','Delivered','Returned','Cancelled'];
   content.innerHTML=`
@@ -2076,8 +2098,13 @@ function renderSettings(){
     <div id="shippingPanel" class="note">Loading…</div>
   </div>
   <div class="panel">
-    <h2>Invoices <span class="hint">StartCo</span></h2>
+    <h2>Invoices <span class="hint">StartCo &middot; ANAF e-Factura</span></h2>
     <div id="invoicePanel" class="note">Loading…</div>
+    <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+      <div style="font-weight:650;margin-bottom:6px">ANAF e-Factura from Atelier <span class="hint">replaces StartCo</span></div>
+      <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="efOn" ${(s.efactura||{}).enabled?'checked':''}> <b>Send invoices to ANAF e-Factura from Atelier</b></label>
+      <div class="hint" id="efNote" style="margin-top:6px"></div>
+    </div>
   </div>
   <div class="panel">
     <h2>Label printer <span class="hint">USB &middot; 4&times;6 thermal</span></h2>
@@ -2121,7 +2148,17 @@ function renderSettings(){
   document.getElementById('d_import').onclick=()=>document.getElementById('fileInput').click();
   document.getElementById('d_reset').onclick=()=>openConfirm('Erase ALL data and start from an empty app (no products, platforms, inventory, orders or expenses)? This cannot be undone — export a backup first.',()=>{state=migrate(deepClone(SEED));save();toast('Reset to empty');render();});
   document.getElementById('b_now').onclick=async()=>{const ok=await makeBackup();toast(ok?'Backup saved':'Backup not available here');loadBackupList();};
-  loadBackupList();if(HA_BUILD){loadEmagPanel();loadShippingPanel();loadInvoicePanel();loadPrinterPanel();bindWorkHours();loadVacationPanel();}
+  settingsTabs();
+  loadBackupList();if(HA_BUILD){bindEfactura();loadEmagPanel();loadShippingPanel();loadInvoicePanel();loadPrinterPanel();bindWorkHours();loadVacationPanel();}
+}
+function efacturaNote(){
+  const on=!!(state.settings.efactura||{}).enabled;
+  return (on?'<b>On</b>, but Atelier is not connected to ANAF yet, so nothing is sent: the connection (your one-time ANAF authorization with the certSIGN certificate) comes in the next version.':'<b>Off</b> (default). Atelier sends nothing to ANAF; StartCo keeps uploading your invoices.')
+    +' When it is on and connected, Atelier uploads each invoice it issues to e-Factura within the 5-working-day limit and keeps the answer from ANAF.';
+}
+function bindEfactura(){
+  const cb=document.getElementById('efOn'),n=document.getElementById('efNote');if(!cb)return;n.innerHTML=efacturaNote();
+  cb.onchange=()=>{state.settings.efactura=Object.assign({},state.settings.efactura||{},{enabled:cb.checked});save();n.innerHTML=efacturaNote();toast(cb.checked?'e-Factura from Atelier turned on':'e-Factura from Atelier turned off');};
 }
 function geniusModal(i){
   const b=(i!=null)?state.geniusBands[i]:{min:0,max:0,commission:0,tva:21,totalTax:0};
