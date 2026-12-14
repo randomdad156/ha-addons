@@ -47,6 +47,15 @@ def _money(v):
 
 # ---------- the to-dos, from the data ----------
 
+def nothing_to_collect(o):
+    """An invoice of 0 lei (a voucher paid it all): no money comes for it, no payout pays it."""
+    inv = o.get("invoice") or {}
+    try:
+        return bool(inv.get("number")) and inv.get("ron") not in (None, "") and abs(float(inv["ron"])) < 0.005
+    except (TypeError, ValueError):
+        return False
+
+
 def bill_tasks(d):
     out = []
     for e in d.get("expenses") or []:
@@ -110,7 +119,8 @@ def payout_due_tasks(d, today):
     if (today - last).days < PAYOUT_GAP_DAYS:
         return []
     waiting = [o for o in d.get("orders") or []
-               if o.get("emag") and o.get("status") in WAITING and not (o.get("paid") or {}).get("date")]
+               if o.get("emag") and o.get("status") in WAITING and not (o.get("paid") or {}).get("date")
+               and not nothing_to_collect(o)]
     if not waiting:
         return []
     return [{"id": "payout-due:%s" % last.isoformat(), "kind": "payout-due",
@@ -132,7 +142,7 @@ def overdue_tasks(d, today):
         inv = o.get("invoice") or {}
         if not o.get("emag") or not inv.get("number") or inv.get("collected") or inv.get("storno"):
             continue
-        if (o.get("paid") or {}).get("date") or o.get("status") == "Cancelled":
+        if (o.get("paid") or {}).get("date") or o.get("status") == "Cancelled" or nothing_to_collect(o):
             continue
         issued = _day(inv.get("date") or o.get("orderDate"))
         if not issued:

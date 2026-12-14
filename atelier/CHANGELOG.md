@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.35.1 (2026-12-14)
+
+- An invoice of 0 lei (a voucher paid the whole order) has nothing to collect: no overdue to-do, it does not count as waiting for an eMAG payout, and Orders shows no not-paid dot for it.
+
 ## 1.35.0 (2026-12-14)
 
 - New to-do: an eMAG order invoice not collected 30 days after it was issued (returned orders: cancel it with a storno). It closes by itself when you import the eMAG payout that pays the order. Clicking a to-do now opens what it is about: Orders filtered to just its invoice or the orders of the payout (also from 2025), the orders still waiting for a payout, or the bill. The filter shows as Only: ... in Orders, the x shows all orders again.

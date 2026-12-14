@@ -236,10 +236,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.35.0';
+const APP_VERSION='1.35.1';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.35.1',date:'2026-12-14',notes:'An invoice of 0 lei (a voucher paid the whole order) has nothing to collect: no overdue to-do, it does not count as waiting for an eMAG payout, and Orders shows no not-paid dot for it.'},
   {v:'1.35.0',date:'2026-12-14',notes:'New to-do: an eMAG order invoice not collected 30 days after it was issued (returned orders: cancel it with a storno). It closes by itself when you import the eMAG payout that pays the order. Clicking a to-do now opens what it is about: Orders filtered to just its invoice or the orders of the payout (also from 2025), the orders still waiting for a payout, or the bill. The filter shows as Only: ... in Orders, the x shows all orders again.'},
   {v:'1.34.0',date:'2026-12-14',notes:'Atelier issues its own invoices from 1 January 2027: the 🧾 button on an order shows the invoice it would get (lines from the eMAG order in its currency, delivery fee, voucher, buyer from the eMAG billing data) and issues it with the next number of the year (F-AV-20270001 ...). Print or save it as PDF, download the e-Factura XML (UBL CIUS-RO, checked against ANAF), ask ANAFs validator, or cancel it with a storno invoice. Optionally the invoice is issued by itself when the shipping label is made. Seller details in Settings > Invoices & taxes. Sending to ANAF comes with the ANAF connection. New expense type Cheltuială nedeductibilă (alta), for business payments the law does not allow to deduct (as in StartCo).'},
   {v:'1.33.0',date:'2026-12-14',notes:'Every expense gets a type for tax (art. 68 Codul fiscal) and counts only as far as the law allows: stocks, services and the like in full, a car at 50% (or a business share you set), protocol up to 2% of the base, pension, health insurance and sport up to their EUR caps, fixed assets from 5000 lei amortised over their useful life, sponsorship and taxes not at all. The Taxes page shows the deductible amount by type and the fiscal register splits fully and limited deductible expenses. From 2027 every approved expense with a document number counts for tax (Atelier keeps the books). PFA registers on the Taxes page, for the year shown: Registrul-jurnal de încasări și plăți (every collection and payment by date, cash or bank, with month and year totals), Registrul de evidență fiscală (gross income, deductible expenses by category, net income, the same figures as the D212) and Jurnal de vânzări (invoices issued). Each one prints (Save as PDF) or downloads as CSV for Excel. Expenses get a Supplier and Paid by (bank or cash) field, and PFA details a Name of the PFA for the register headers.'},
@@ -971,7 +972,9 @@ function chargesLine(o){const c=o.charges||{},inv=orderInvoice(o),out=[];if(+c.s
 /* paid: an eMAG payout (or a collection) recorded the money. Only eMAG orders wait for a payout:
    other orders are paid on the spot and get no dot unless a payment was recorded. */
 function payState(o){const p=o.paid;if(p&&p.date)return p.refund?'refunded':'paid';
-  if(!o.emag||['Cancelled','Returned'].includes(o.status))return '';return 'unpaid';}
+  if(!o.emag||['Cancelled','Returned'].includes(o.status))return '';
+  const i=o.invoice;if(i&&i.number&&i.ron!=null&&i.ron!==''&&Math.abs(+i.ron)<0.005)return '';   /* 0 lei: a voucher paid it all, no payout comes */
+  return 'unpaid';}
 function payDot(o){const st=payState(o);if(!st)return '';const p=o.paid||{};
   const t=st==='unpaid'?'Not paid yet':(st==='refunded'?'Paid '+roDate(p.date)+', refunded'+(p.refund&&p.refund.date?' '+roDate(p.refund.date):''):'Paid '+roDate(p.date))+(p.payout?' · eMAG payout '+p.payout:'');
   return `<span class="paydot ${st}" role="img" tabindex="0" title="${escapeHtml(t)}" aria-label="${escapeHtml(t)}" data-pay="${escapeHtml(t)}"></span>`;}

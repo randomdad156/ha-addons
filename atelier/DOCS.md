@@ -225,8 +225,8 @@ are checked in batches of 25 about half a minute apart, newest numbers first.
   - **Invoice ... not collected after N days**: an eMAG order's invoice is still not paid 30 days
     after it was issued (no payout paid the order). Check the order in the eMAG portal, then import
     the payout that pays it: the to-do closes by itself. A returned order says to cancel the
-    invoice with a storno. Cancelled orders, storno'd invoices and orders you sold yourself are
-    left out; **Ignore** hides it for good.
+    invoice with a storno. Cancelled orders, storno'd invoices, invoices of 0 lei (a voucher paid
+    it all) and orders you sold yourself are left out; **Ignore** hides it for good.
 
 **Click a to-do** to open what it is about: Orders showing only its invoice or the orders of the
 payout (whatever their year), the delivered orders still waiting for a payout, or the bill in the

@@ -160,12 +160,18 @@ class InboxTests(unittest.TestCase):
             {"id": "c", "status": "Cancelled", "emag": {"id": 7}, "invoice": dict(old)},
             {"id": "l", "status": "Delivered", "invoice": dict(old)},                     # sold by hand
             {"id": "k", "status": "Delivered", "emag": {"id": 8}, "invoice": dict(old, collected={"date": "x"})},
+            {"id": "z", "status": "Delivered", "emag": {"id": 10}, "invoice": dict(old, ron=0)},  # voucher paid it all
             {"id": "r", "status": "Returned", "emag": {"id": 9}, "invoice": dict(old)}]
         over = [t for t in self.box.listing()["tasks"] if t["kind"] == "overdue"]
         self.assertEqual([t["data"]["order"] for t in over], ["r"])
         self.assertIn("storno", over[0]["detail"])
         self.box.dismiss("overdue:r")
         self.assertNotIn("overdue:r", self.ids(self.box.listing()))
+
+    def test_zero_invoice_does_not_wait_for_a_payout(self):
+        self.day[0] = datetime.date(2027, 2, 5)
+        self.store.d["orders"][3]["invoice"] = {"number": "F-AV-20270004", "ron": 0}   # o4: voucher paid it all
+        self.assertNotIn("payout-due:2027-01-15", self.ids(self.box.listing()))
 
     def test_bills_cannot_be_dismissed(self):
         self.box.listing()
