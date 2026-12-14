@@ -344,11 +344,12 @@ StartCo keeps uploading your invoices until you switch over.
 
 ### Connect Atelier to ANAF (once)
 
-1. On anaf.ro: Servicii Online > Înregistrare utilizatori > **DEZVOLTATORI APLICAȚII** >
-   Înregistrare pentru API-uri (www.anaf.ro/InregOauth). Create the developer account (user,
-   password and a code by e-mail; no certificate needed) and sign in.
-2. Editare profil Oauth > Gestionare aplicații: a new application (e.g. "Atelier"), service
-   **E-Factura**, callback URL exactly `https://localhost/atelier-anaf`, then **Generare Client ID**.
+1. Give your SPV account API rights (once, new SPV portal from 2026): anaf.ro > Servicii online >
+   **Înregistrare dezvoltatori aplicații** > Înregistrare pentru API-uri > **Adăugare utilizator
+   pentru API-uri** (SPV user name, e-mail, then the e-mail code; no certificate needed).
+2. Log in to SPV: **Servicii > Profil OAuth** > Înregistrare aplicație nouă: name "Atelier",
+   Servicii SPV **e-Factura**, Callback URL 1 exactly `https://localhost/atelier-anaf`, then
+   **Generează Client ID**. Click the application for the Client ID and Client secret.
 3. In Home Assistant: Settings > Apps > Atelier > Configuration, paste the **ANAF client ID** and
    **ANAF client secret**, save and restart the app.
 4. In Atelier: Settings > Invoices & taxes, type your **CIF** in PFA details, start vToken

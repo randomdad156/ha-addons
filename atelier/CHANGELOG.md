@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.29.1 (2026-12-14)
+
+- Connect to ANAF: the steps now follow the new SPV portal (Adăugare utilizator pentru API-uri, then Servicii > Profil OAuth).
+
 ## 1.29.0 (2026-12-14)
 
 - Connect to ANAF (Settings, Invoices and taxes): Atelier can now connect to ANAF for e-Factura with your own registered application (client ID and secret in the add-on Configuration) and one certificate login. The access renews by itself and keeps the connection going; Check the connection asks ANAF for your e-Factura messages of the last day. PFA details get a CIF field. Nothing is uploaded yet.

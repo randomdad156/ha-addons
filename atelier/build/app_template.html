@@ -222,10 +222,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.29.0';
+const APP_VERSION='1.29.1';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.29.1',date:'2026-12-14',notes:'Connect to ANAF: the steps now follow the new SPV portal (Adaugare utilizator pentru API-uri, then Servicii, Profil OAuth).'},
   {v:'1.29.0',date:'2026-12-14',notes:'Connect to ANAF (Settings, Invoices and taxes): Atelier can now connect to ANAF for e-Factura with your own registered application (client ID and secret in the add-on Configuration) and one certificate login. The access renews by itself and keeps the connection going; Check the connection asks ANAF for your e-Factura messages of the last day. PFA details get a CIF field. Nothing is uploaded yet.'},
   {v:'1.28.0',date:'2026-12-14',notes:'Settings is split into tabs (General, Pricing and fees, eMAG and shipping, Invoices and taxes, Data and backups); the last tab you used is remembered. The dashboard chart now uses the full width, with a lei scale and grid lines, the Net line that was missing, and values when you hover a bar. Settings, Invoices: a Send invoices to ANAF e-Factura from Atelier switch, off by default (nothing is sent yet: the ANAF connection comes next).'},
   {v:'1.27.0',date:'2026-12-14',notes:'New Packaging page for EPR (packaging placed on the market). Packaging kits in grams per material, picked per product; every shipped order counts as one parcel. Monthly kg per material for the AFM declaration (Romania), eMAG BG and HU listed apart, the yearly contribution estimate (2 lei per kg on the unmet recycling targets) and a Mark filed button. Once you set the first reporting month, a notification reminds you on the 18th, 23rd and 25th until the month is marked filed.'},
@@ -2187,9 +2188,9 @@ async function loadAnafPanel(){
   const red=escapeHtml(st.redirect||'');
   if(!st.configured){el.innerHTML=`<div style="font-weight:600;margin-bottom:6px">Connect Atelier to ANAF</div>
     <ol style="margin:0 0 0 18px;padding:0;line-height:1.6">
-      <li>On anaf.ro: Servicii Online &gt; Înregistrare utilizatori &gt; <b>DEZVOLTATORI APLICAȚII</b> &gt; Înregistrare pentru API-uri (www.anaf.ro/InregOauth). Create the developer account (user, password, e-mail code; no certificate needed here) and sign in.</li>
-      <li>Editare profil Oauth &gt; Gestionare aplicații: a new application named e.g. <b>Atelier</b>, service <b>E-Factura</b>, callback URL exactly <code>${red}</code>, then <b>Generare Client ID</b>.</li>
-      <li>ANAF shows a <b>client ID</b> and a <b>client secret</b> (you can see them again later by clicking the application). In Home Assistant: Settings &gt; Apps &gt; Atelier &gt; Configuration, paste them into <b>ANAF client ID</b> and <b>ANAF client secret</b>, save and restart the app.</li>
+      <li>Give your SPV account API rights (once): anaf.ro &gt; Servicii online &gt; <b>Înregistrare dezvoltatori aplicații</b> &gt; Înregistrare pentru API-uri &gt; <b>Adăugare utilizator pentru API-uri</b>. Enter your SPV user name and e-mail, then the code sent by e-mail. No certificate needed.</li>
+      <li>Log in to SPV. In the menu: <b>Servicii &gt; Profil OAuth</b> &gt; Înregistrare aplicație nouă: name <b>Atelier</b>, Servicii SPV <b>e-Factura</b>, Callback URL 1 exactly <code>${red}</code>, then <b>Generează Client ID</b>.</li>
+      <li>Click the application to see the <b>Client ID</b> and the <b>Client secret</b> (eye icon, copy icon). In Home Assistant: Settings &gt; Apps &gt; Atelier &gt; Configuration, paste them into <b>ANAF client ID</b> and <b>ANAF client secret</b>, save and restart the app.</li>
       <li>Come back here and click <b>Connect to ANAF</b>.</li></ol>`;return;}
   if(!st.connected){el.innerHTML=`<div style="font-weight:600;margin-bottom:6px">Connect Atelier to ANAF</div>
     <ol style="margin:0 0 8px 18px;padding:0;line-height:1.6">
