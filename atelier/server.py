@@ -66,7 +66,6 @@ import tracking  # noqa: E402
 import hours  # noqa: E402
 import print_queue  # noqa: E402
 import auto_labels  # noqa: E402
-import startco  # noqa: E402
 import payouts  # noqa: E402
 import emag_stock  # noqa: E402
 import epr  # noqa: E402
@@ -173,9 +172,6 @@ GATE = None
 NOTIFIER = None
 PRESENCE = None     # is the computer with the print relay on (relay printing only)
 AUTO = None         # automatic labels for new orders
-STARTCO = None      # startco.Client (invoices)
-INVOICES = None     # startco.Invoices
-EXPENSES = None     # startco.Expenses (which expenses are declared)
 QUEUE = None        # labels waiting for the printer / working hours
 STOCK = None        # emag_stock.Stock (product stock kept by eMAG)
 
@@ -232,13 +228,6 @@ def need_sync(country):
     return SYNC.get(country)
 
 
-def need_expenses():
-    if EXPENSES is None:
-        raise startco.StartcoError("StartCo is not set up: add the API key in the add-on Configuration.",
-                                   answered=True)
-    return EXPENSES
-
-
 def need_stock():
     if STOCK is None:
         raise emag_sync.EmagError("eMAG is not set up.")
@@ -258,21 +247,6 @@ def hours_status():
             "held": len(NOTIFIER.held) if NOTIFIER else 0,
             "computer": None if PRESENCE is None else PRESENCE.online(),
             "waiting": len(QUEUE.items) if QUEUE else 0}
-
-
-def need_invoices():
-    if not INVOICES:
-        raise emag_sync.EmagError("Invoices need eMAG and the StartCo API key (Settings > Apps > Atelier > "
-                                  "Configuration).")
-    return INVOICES
-
-
-def startco_status():
-    if INVOICES:
-        return INVOICES.status()
-    if STARTCO:
-        return {"ok": True, "configured": STARTCO.configured(), "connection": STARTCO.connection()}
-    return {"ok": True, "configured": False, "connection": {"state": "off"}}
 
 
 ANAF = None
@@ -320,12 +294,6 @@ ACTIONS = {
     "/emag/stock/set": lambda b: need_stock().set(b.get("product"), b.get("value")),
     "/emag/stock/refresh": lambda b: {"ok": True, "stock": need_stock().refresh()},
     "/hours/status": lambda b: hours_status(),
-    "/startco/status": lambda b: startco_status(),
-    "/startco/expenses": lambda b: need_expenses().link(bool(b.get("dry"))),
-    "/startco/series": lambda b: {"ok": True, "series": STARTCO.series() if STARTCO else []},
-    "/startco/issue": lambda b: need_invoices().issue(int(b["order_id"]), b.get("country"), None,
-                                                      bool(b.get("force"))),
-    "/startco/upload": lambda b: dict(need_invoices().upload(int(b["order_id"]), b.get("country")), ok=True),
     "/anaf/status": lambda b: need_anaf().status(),
     "/anaf/authorize": lambda b: need_anaf().authorize_url(b.get("redirect")),
     "/anaf/connect": lambda b: need_anaf().connect(b.get("reply")),
@@ -375,9 +343,6 @@ class Handler(BaseHTTPRequestHandler):
         if p.endswith("/emag/status"):
             st = SYNC.status(STORE.read()) if SYNC else {"configured": False}
             self._send(200, json.dumps(st).encode())
-            return
-        if p.endswith("/startco/status"):
-            self._send(200, json.dumps(startco_status()).encode())
             return
         if p.endswith("/printer/status"):
             self._send(200, json.dumps(label_printer.status(PRINTER_DEVICE, PRINTER_KEY)).encode())
@@ -455,17 +420,6 @@ if __name__ == "__main__":
         for s in SYNC.syncs.values():
             s.on_new_order = AUTO.new_order
         threading.Thread(target=AUTO.loop, name="auto-labels", daemon=True).start()
-    STARTCO = startco.Client(_opts.get("startco_api_key"))
-    if STARTCO.configured():
-        threading.Thread(target=STARTCO.loop, name="startco-ping", daemon=True).start()
-        EXPENSES = startco.Expenses(STARTCO, STORE)
-        threading.Thread(target=EXPENSES.loop, name="startco-expenses", daemon=True).start()
-        if LABELS:
-            INVOICES = startco.Invoices(STARTCO, STORE, LABELS, NOTIFIER,
-                                        today=lambda: time.strftime("%Y-%m-%d", hours.local()))
-            LABELS.invoices = INVOICES
-    print("[startco] %s" % ("API key set" + ("" if INVOICES else ", but eMAG is not set up")
-                            if STARTCO.configured() else "not set up (no API key)"), flush=True)
     TRACKER = tracking.start(STORE, NOTIFIER)
     ANAF = anaf.Anaf(_opts.get("anaf_client_id"), _opts.get("anaf_client_secret"), _opts.get("anaf_redirect_uri"),
                      os.path.join(DATA_DIR, "anaf-token.json"), NOTIFIER)

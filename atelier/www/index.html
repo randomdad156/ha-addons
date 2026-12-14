@@ -190,7 +190,6 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
     <div class="storage">
       <div class="stat"><span class="dotmini" id="storDot"></span><span id="storLabel">In-memory</span></div>
       <div class="stat svc" id="svcEmag" style="display:none" onclick="setView('settings')"><span class="dotmini"></span><span class="svcLbl">eMAG</span></div>
-      <div class="stat svc" id="svcStartco" style="display:none" onclick="setView('settings')"><span class="dotmini"></span><span class="svcLbl">StartCo</span></div>
       <div class="stat svc" id="svcAnaf" style="display:none" onclick="openSettingsTab('invoices')"><span class="dotmini"></span><span class="svcLbl">ANAF</span></div>
       <button id="btnConnect">Connect data file</button>
       <button id="btnExport">Export backup</button>
@@ -232,10 +231,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.30.0';
+const APP_VERSION='1.31.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.31.0',date:'2026-12-14',notes:'StartCo connection removed (its API needs a paid plan): no StartCo API key option, StartCo light, StartCo invoice settings, invoice button in Orders or Check in StartCo on Expenses any more. Your data stays as it is: invoices and expense links copied from StartCo still count on the Taxes page. Atelier will issue invoices itself with e-Factura.'},
   {v:'1.30.0',date:'2026-12-14',notes:'ANAF light in the sidebar, next to Home Assistant, eMAG and StartCo: green when connected, amber while not connected or when the connection ends within 30 days, red when a renewal or the check failed. Click it to open Settings, Invoices and taxes. Connect to ANAF can now come back to your Home Assistant address and finish by itself (no copying), and an ANAF refusal (access_denied) is explained.'},
   {v:'1.29.1',date:'2026-12-14',notes:'Connect to ANAF: the steps now follow the new SPV portal (Adaugare utilizator pentru API-uri, then Servicii, Profil OAuth).'},
   {v:'1.29.0',date:'2026-12-14',notes:'Connect to ANAF (Settings, Invoices and taxes): Atelier can now connect to ANAF for e-Factura with your own registered application (client ID and secret in the add-on Configuration) and one certificate login. The access renews by itself and keeps the connection going; Check the connection asks ANAF for your e-Factura messages of the last day. PFA details get a CIF field. Nothing is uploaded yet.'},
@@ -341,7 +341,7 @@ function setStorageUI(){
   const dot=document.getElementById('storDot');const lbl=document.getElementById('storLabel');const btn=document.getElementById('btnConnect');
   if(dot)dot.className='dotmini on';if(lbl)lbl.textContent='Home Assistant';if(btn)btn.style.display='none';
 }
-/* Connection lights under Home Assistant: one per outside service (eMAG; StartCo later).
+/* Connection lights under Home Assistant: one per outside service (eMAG, ANAF).
    conn = {state: ok|error|starting|off, detail}; red when the service cannot be reached. */
 function setServiceLight(id,name,conn){
   const el=document.getElementById(id);if(!el)return;
@@ -355,10 +355,6 @@ async function loadServiceLights(){
   if(!HA_BUILD||document.hidden)return;
   let st=null;try{const r=await fetch('emag/status',{cache:'no-store'});if(r.ok)st=await r.json();}catch(e){}
   setServiceLight('svcEmag','eMAG',st?(st.configured?st.connection:{state:'off'}):{state:'error',detail:'Atelier service did not answer'});
-  let sc=null;try{const r=await fetch('startco/status',{cache:'no-store'});if(r.ok)sc=await r.json();}catch(e){}
-  const was=STARTCO_ON;STARTCO_ON=!!(sc&&sc.configured);
-  setServiceLight('svcStartco','StartCo',sc?(sc.configured?sc.connection:{state:'off'}):{state:'off'});
-  if(was!==STARTCO_ON&&currentView==='orders')render();
   let an=null;try{const r=await fetch('anaf/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store'});if(r.ok)an=await r.json();}catch(e){}
   setServiceLight('svcAnaf','ANAF',anafLight(an,Date.now()/1000));
 }
@@ -374,7 +370,6 @@ function anafLight(an,now){
   return {state:'ok',detail:'Connected until '+new Date(an.refreshUntil*1000).toLocaleDateString('en-GB')+(t?' · last check '+new Date(t.at*1000).toLocaleDateString('en-GB'):'')};
 }
 function openSettingsTab(tab){settingsTab=tab;try{localStorage.setItem('atelier-settings-tab',tab);}catch(e){}setView('settings');}
-let STARTCO_ON=false;
 function flashSaving(){const dot=document.getElementById('storDot');dot.className='dotmini save';}
 
 /* ---- Home Assistant: revision-checked saves, three-way merge, live refresh ---- */
@@ -528,62 +523,11 @@ async function awbDialog(id){
       if(!j.ok&&/outside working hours/.test(j.error||'')){out.textContent=j.error;awbForce=true;btn.textContent='Make it anyway (outside working hours)';btn.disabled=false;return;}
       if(!j.ok&&/drop-off in locker option is not available/i.test(j.error||'')){document.getElementById('awbDrop').checked=false;out.textContent='eMAG does not allow locker drop-off for this order. The courier pickup option is now selected: click Create again to have the courier collect it from your pickup address.';btn.disabled=false;return;}
       if(!j.ok){out.textContent=j.error||'eMAG refused the AWB.';btn.disabled=false;return;}
-      const cur0=state.orders.find(x=>x.id===id);if(cur0&&cur0.emag){cur0.emag.awb=j.awb;if(j.invoice&&j.invoice.invoice)cur0.emag.invoice=j.invoice.invoice;save();}
-      out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':j.queued?'Label waiting: '+escapeHtml(j.reason||'')+'. It prints by itself as soon as it can.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).')+(j.invoice?'<br>'+(j.invoice.ok?'🧾 ':'⚠️ ')+escapeHtml(j.invoice.text.charAt(0).toUpperCase()+j.invoice.text.slice(1))+'.':'');
+      const cur0=state.orders.find(x=>x.id===id);if(cur0&&cur0.emag){cur0.emag.awb=j.awb;save();}
+      out.innerHTML='AWB <b>'+escapeHtml(j.awb.number||String(j.awb.emag_id))+'</b> created. '+(j.printed?'Label sent to the printer.':j.queued?'Label waiting: '+escapeHtml(j.reason||'')+'. It prints by itself as soon as it can.':'Not printed: '+escapeHtml(j.print_error||'')+' (use Reprint).');
       btn.textContent='Done';btn.onclick=()=>{closeModal();render();};btn.disabled=false;
     }catch(e){out.textContent='Could not reach the Atelier service. Check the order on eMAG before trying again.';btn.disabled=false;}
   };
-}
-async function invoiceDialog(id){
-  const o=state.orders.find(x=>x.id===id);if(!o||!o.emag)return;
-  const em=o.emag,inv=em.invoice||{};
-  const body=inv.id
-    ?`<div class="note">Invoice <b>${escapeHtml(inv.series+' '+inv.number)}</b>${inv.total!=null?' &middot; '+escapeHtml(String(inv.total)+' '+(inv.currency||'')):''}, issued ${inv.issued?escapeHtml(new Date(inv.issued*1000).toLocaleString()):''}.</div>
-       <div class="note" style="margin-top:6px">${inv.uploaded?'Attached to the eMAG order.':'Not attached to the eMAG order yet.'}</div>`
-    :inv.started
-      ?`<div class="note">⚠️ Atelier asked StartCo for this invoice on ${escapeHtml(new Date(inv.started*1000).toLocaleString())} and got no answer, so it may exist already. <b>Check StartCo first</b>; issue it again only if it is not there.</div>`
-      :`<div class="note">Issue the StartCo invoice for ${emLabel(em)} order #${em.id} (series from Settings &gt; Invoices) and attach it to the eMAG order.</div>`;
-  openModal(`<h3>Invoice &middot; ${emLabel(em)} #${em.id}</h3>${body}
-    <div class="note" id="invOut" style="margin-top:10px"></div>
-    <div class="actions"><button class="btn ghost" onclick="closeModal()">Close</button>
-      ${inv.id&&inv.shareUrl?`<a class="btn ghost" href="${escapeHtml(inv.shareUrl)}" target="_blank" rel="noopener">Open invoice</a>`:''}
-      ${inv.id&&!inv.uploaded?'<button class="btn" id="invUpload">Attach to eMAG</button>':''}
-      ${!inv.id?`<button class="btn" id="invIssue">${inv.started?'Issue it again':'Issue invoice'}</button>`:''}</div>`);
-  const out=document.getElementById('invOut');
-  const after=j=>{const cur=state.orders.find(x=>x.id===id);if(cur&&cur.emag&&j.invoice){cur.emag.invoice=Object.assign({},j.invoice,j.uploaded?{uploaded:Math.floor(Date.now()/1000)}:{});save();}};
-  const up=document.getElementById('invUpload');
-  if(up)up.onclick=async()=>{up.disabled=true;out.textContent='Attaching…';
-    try{const j=await haPost('startco/upload',{order_id:em.id,country:emCountry(em)});
-      if(!j.ok){out.textContent=j.error||'Not attached.';up.disabled=false;return;}
-      const cur=state.orders.find(x=>x.id===id);if(cur&&cur.emag&&cur.emag.invoice){cur.emag.invoice.uploaded=Math.floor(Date.now()/1000);save();}
-      out.textContent='Attached to the eMAG order.';up.remove();render();}catch(e){out.textContent='Could not reach the Atelier service.';up.disabled=false;}};
-  const is=document.getElementById('invIssue');
-  if(is)is.onclick=async()=>{is.disabled=true;out.textContent='Issuing the invoice on StartCo…';
-    try{const j=await haPost('startco/issue',{order_id:em.id,country:emCountry(em),force:!!inv.started});
-      if(!j.ok){out.textContent=j.error||'StartCo refused the invoice.';is.disabled=false;return;}
-      after(j);
-      out.innerHTML='Invoice <b>'+escapeHtml(j.invoice.series+' '+j.invoice.number)+'</b> issued. '+(j.uploaded?'Attached to the eMAG order.':j.upload_error?'Not attached to eMAG: '+escapeHtml(j.upload_error):'');
-      is.textContent='Done';is.onclick=()=>{closeModal();render();};is.disabled=false;
-    }catch(e){out.textContent='Could not reach the Atelier service. Check StartCo before trying again.';is.disabled=false;}};
-}
-async function loadInvoicePanel(){
-  const el=document.getElementById('invoicePanel');if(!el)return;
-  let st;try{st=await (await fetch('startco/status',{cache:'no-store'})).json();}catch(e){el.innerHTML='<div class="note">Could not reach the Atelier service.</div>';return;}
-  if(!st.configured){el.innerHTML='<div class="note">Add your StartCo API key in Home Assistant: Settings &gt; Apps &gt; Atelier &gt; Configuration (<b>StartCo API key</b>), then restart the app.</div>';return;}
-  const cfg=state.settings.invoicing=state.settings.invoicing||{};
-  const sj=await haPost('startco/series').catch(()=>({ok:false}));
-  const series=(sj&&sj.series)||[];
-  const c=st.connection||{};
-  el.innerHTML=`<div class="note" style="margin-bottom:10px">StartCo: <b>${c.state==='ok'?'connected':c.state==='error'?'not reachable':'connecting'}</b> <span class="hint">${escapeHtml(c.detail||'')}</span></div>
-    <div class="grid2"><label class="fld">Invoice series<select id="invSeries"><option value="">Choose…</option>${series.map(x=>`<option value="${escapeHtml(x.series)}" ${cfg.series===x.series?'selected':''}>${escapeHtml(x.series)}</option>`).join('')}${cfg.series&&!series.some(x=>x.series===cfg.series)?`<option value="${escapeHtml(cfg.series)}" selected>${escapeHtml(cfg.series)}</option>`:''}</select></label></div>
-    <label class="note" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="invAuto" ${cfg.auto?'checked':''}> <b>Issue the invoice when the shipping label is made</b> (by hand or automatically)</label>
-    <label class="note" style="display:flex;gap:8px;align-items:center;margin:6px 0 0 26px"><input type="checkbox" id="invUp" ${cfg.upload!==false?'checked':''}> Attach it to the eMAG order</label>
-    <div class="hint" style="margin-top:8px">One invoice per order, in the order's eMAG currency (RON, EUR for Bulgaria, HUF for Hungary), lines at 0% VAT: products, shipping and vouchers as the buyer paid them. The buyer is the person or company on the eMAG order. Orders that already have a label get theirs from the 🧾 button in Orders.</div>
-    <div class="row" style="margin-top:10px"><button class="btn" id="invSave">Save invoice settings</button></div>`;
-  document.getElementById('invSave').onclick=()=>{const c2=state.settings.invoicing=state.settings.invoicing||{};
-    c2.series=val('invSeries');c2.auto=document.getElementById('invAuto').checked;c2.upload=document.getElementById('invUp').checked;
-    if(c2.auto&&!c2.series){toast('Choose the invoice series first');return;}
-    save();toast('Invoice settings saved');};
 }
 async function loadShippingPanel(){
   const el=document.getElementById('shippingPanel');if(!el)return;
@@ -972,7 +916,7 @@ function orderTotal(o){return orderItems(o).reduce((s,i)=>s+(+i.itemSellPrice||0
 /* What the customer pays on top of the products: delivery fee and vouchers (negative), in lei. */
 function orderCharges(o){const c=o.charges||{};return (+c.shipping||0)+(+c.voucher||0);}
 function orderPays(o){return orderTotal(o)+orderCharges(o);}
-/* The order's invoice {number, date, ron, currency, total}: Atelier's own, or one issued through StartCo in lei. */
+/* The order's invoice {number, date, ron, currency, total}: Atelier's own (StartCo's 2026 ones were copied in), or an older StartCo-API one in lei. */
 function orderInvoice(o){const i=o.invoice;if(i&&i.number)return i;const e=o.emag&&o.emag.invoice;if(e&&e.number&&(e.currency||'RON')==='RON'&&e.total!=null)return {number:(e.series?e.series+' ':'')+e.number,ron:+e.total};return null;}
 /* Income from an order: the invoice amount when there is one, else products + delivery fee - vouchers. */
 function orderIncome(o){const i=orderInvoice(o);return i&&i.ron!=null&&i.ron!==''?+i.ron:orderPays(o);}
@@ -1284,7 +1228,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}${pickupLine(o)}${returnLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}${chargesLine(o)}</td>
       <td class="wrap">${contactCell(o)}</td>
-      <td class="acts"><div class="actrow"><span class="payslot">${payDot(o)}</span>${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD&&STARTCO_ON&&o.emag&&(o.emag.awb||o.emag.invoice)?`<button class="iconbtn" data-inv="${o.id}" title="${o.emag.invoice&&o.emag.invoice.id?'Invoice '+escapeHtml(o.emag.invoice.series+' '+o.emag.invoice.number):'Issue the invoice'}" style="${o.emag.invoice&&o.emag.invoice.id?'':'opacity:.45'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></div></td>
+      <td class="acts"><div class="actrow"><span class="payslot">${payDot(o)}</span>${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></div></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
   document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();const el=document.getElementById('oq');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(_){}}};
@@ -1298,7 +1242,6 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   content.querySelectorAll('th[data-s]').forEach(th=>th.onclick=()=>{const s=th.dataset.s;if(f.sort===s)f.dir*=-1;else{f.sort=s;f.dir=1;}renderOrders();});
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>orderModal(b.dataset.edit));
   content.querySelectorAll('[data-awb]').forEach(b=>b.onclick=()=>awbDialog(b.dataset.awb));
-  content.querySelectorAll('[data-inv]').forEach(b=>b.onclick=()=>invoiceDialog(b.dataset.inv));
   content.querySelectorAll('[data-trk]').forEach(b=>b.onclick=()=>trackDialog(b.dataset.trk));
   content.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>confirmDel('order',b.dataset.del));
   content.querySelectorAll('select[data-status]').forEach(sel=>sel.onchange=()=>{const o=state.orders.find(x=>x.id===sel.dataset.status);if(o){o.status=sel.value;sel.className='statussel b-'+sel.value.replace(' ','');save();toast('Status → '+sel.value);}});
@@ -1600,9 +1543,6 @@ function inventoryModal(i){
 /* ---- Expenses ---- */
 function renderExpenses(){document.getElementById('topActions').innerHTML='';
   topBtn('+ New expense',()=>expenseModal());
-  if(HA_BUILD&&STARTCO_ON)topBtn('Check in StartCo',async()=>{toast('Checking the expenses in StartCo…');let j;try{j=await haPost('startco/expenses',{});}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}
-    if(!j.ok){toast(j.error||'StartCo could not be read.');return;}await haPoll();renderExpenses();
-    toast(j.documents+' StartCo documents · '+j.linked.length+' newly linked'+(j.missing.length?' · '+j.missing.length+' no longer in StartCo':''));});
   const rows=expensesForYear().sort((a,b)=>(a.date<b.date?1:-1));
   const total=rows.reduce((s,e)=>s+(+e.cost||0),0);const counted=rows.filter(expenseCounted).reduce((s,e)=>s+(+e.cost||0),0);const nOut=rows.filter(e=>!expenseCounted(e)).length;
   const byCat={};rows.forEach(e=>byCat[e.category]=(byCat[e.category]||0)+(+e.cost||0));
@@ -1610,7 +1550,7 @@ function renderExpenses(){document.getElementById('topActions').innerHTML='';
   <div class="cards">${Object.entries(byCat).map(([c,v])=>`<div class="kpi"><div class="label">${escapeHtml(c||'Uncategorized')}</div><div class="val" style="font-size:20px">${money(v)}</div></div>`).join('')||''}
     <div class="kpi"><div class="label">Total expenses</div><div class="val" style="font-size:20px">${money(total)}</div></div>
     <div class="kpi"><div class="label">Declared (counted for tax)</div><div class="val" style="font-size:20px">${money(counted)}</div><div class="sub">${nOut?nOut+' left out':'all declared'}</div></div></div>
-  <div class="note" style="margin-bottom:10px">Only declared expenses count on the Taxes page: those in StartCo (from e-Factura, or a purchase you added there, e.g. from abroad). Atelier links them by document number every hour.</div>
+  <div class="note" style="margin-bottom:10px">Only declared expenses count on the Taxes page: those in StartCo (from e-Factura, or a purchase you added there, e.g. from abroad), linked by document number.</div>
   <div class="panel" style="padding:0"><div class="tablewrap"><table><thead><tr><th>Date</th><th>Item</th><th>Category</th><th class="num">Cost</th><th>Notes</th><th></th></tr></thead><tbody>
   ${rows.length?rows.map(e=>`<tr><td>${e.date||''}</td><td>${escapeHtml(e.item)}</td><td>${escapeHtml(e.category||'')}${expenseCounted(e)?'':' <span class="badge b-Cancelled" title="Not counted on the Taxes page">'+escapeHtml(expenseWhy(e))+'</span>'}</td><td class="num">${money(e.cost)}</td><td style="white-space:normal;max-width:280px;color:var(--muted)">${escapeHtml(e.notes||'')}</td>
     <td style="text-align:right"><button class="iconbtn" data-edit="${e._i=state.expenses.indexOf(e)}">✎</button> <button class="iconbtn" data-del="${state.expenses.indexOf(e)}">🗑</button></td></tr>`).join(''):'<tr><td colspan="6" class="empty">No expenses</td></tr>'}
@@ -1628,7 +1568,7 @@ function expenseModal(i){
       <label class="fld">Cost (${cur()})<input type="number" step="0.01" id="e_cost" value="${e.cost}"></label>
       <label class="fld" style="grid-column:1/3">Document number <span style="font-weight:400;color:var(--muted)">(invoice / receipt number, as in StartCo or e-Factura)</span><input id="e_doc" value="${escapeHtml(e.emagInvoice||e.docNumber||e.startcoDoc||'')}" ${e.emagInvoice?'disabled':''} placeholder="e.g. FCT 12345"></label>
       <label class="fld" style="grid-column:1/3">Notes<textarea id="e_notes" rows="2">${escapeHtml(e.notes||'')}</textarea></label>
-      <div class="note" style="grid-column:1/3">${expenseDeclared(e)?'✅ Declared: in StartCo as <b>'+escapeHtml(e.startcoDoc||e.efactura)+'</b>.':e.startcoMissing?'⚠️ Was in StartCo as '+escapeHtml(e.startcoDoc)+' but StartCo no longer has it: not counted.':'⚠️ Not declared yet: it counts for tax only once it is in StartCo (add the document there; Atelier links it by its number).'}</div>
+      <div class="note" style="grid-column:1/3">${expenseDeclared(e)?'✅ Declared: in StartCo as <b>'+escapeHtml(e.startcoDoc||e.efactura)+'</b>.':e.startcoMissing?'⚠️ Was in StartCo as '+escapeHtml(e.startcoDoc)+' but StartCo no longer has it: not counted.':'⚠️ Not declared yet: it counts for tax only once it is in StartCo or e-Factura (linked by its document number).'}</div>
       <label class="pill" style="grid-column:1/3;justify-self:start"><input type="checkbox" id="e_ded" ${e.nonDeductible?'':'checked'}> Deductible for tax (counted on the Taxes page when declared)</label>
     </div>
     <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="e_save">Save</button></div>`);
@@ -2117,10 +2057,8 @@ function renderSettings(){
     <div id="shippingPanel" class="note">Loading…</div>
   </div>
   <div class="panel">
-    <h2>Invoices <span class="hint">StartCo &middot; ANAF e-Factura</span></h2>
-    <div id="invoicePanel" class="note">Loading…</div>
-    <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
-      <div style="font-weight:650;margin-bottom:6px">ANAF e-Factura from Atelier <span class="hint">replaces StartCo</span></div>
+    <h2>Invoices <span class="hint">ANAF e-Factura &middot; replaces StartCo</span></h2>
+    <div>
       <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="efOn" ${(s.efactura||{}).enabled?'checked':''}> <b>Send invoices to ANAF e-Factura from Atelier</b></label>
       <div class="hint" id="efNote" style="margin-top:6px"></div>
       <div id="anafPanel" class="note" style="margin-top:12px">Loading…</div>
@@ -2169,7 +2107,7 @@ function renderSettings(){
   document.getElementById('d_reset').onclick=()=>openConfirm('Erase ALL data and start from an empty app (no products, platforms, inventory, orders or expenses)? This cannot be undone — export a backup first.',()=>{state=migrate(deepClone(SEED));save();toast('Reset to empty');render();});
   document.getElementById('b_now').onclick=async()=>{const ok=await makeBackup();toast(ok?'Backup saved':'Backup not available here');loadBackupList();};
   settingsTabs();
-  loadBackupList();if(HA_BUILD){bindEfactura();loadEmagPanel();loadShippingPanel();loadInvoicePanel();loadPrinterPanel();bindWorkHours();loadVacationPanel();}
+  loadBackupList();if(HA_BUILD){bindEfactura();loadEmagPanel();loadShippingPanel();loadPrinterPanel();bindWorkHours();loadVacationPanel();}
 }
 function efacturaNote(){
   const on=!!(state.settings.efactura||{}).enabled;

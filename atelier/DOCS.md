@@ -262,15 +262,14 @@ For the D212 only what ANAF sees counts. An expense is **declared** when it is i
 abroad). Only declared expenses count on the Taxes page; any other is shown as *not declared*
 and left out, whatever its category.
 
-- Atelier links expenses to StartCo by **document number** every hour (and with **Check in
-  StartCo** on Expenses): eMAG invoices by their number (C-MKTP-..., E-MKTP-...), other
-  expenses by the **Document number** you type in the expense. It only reads StartCo.
+- Expenses are linked to StartCo documents by **document number**: eMAG invoices by their
+  number (C-MKTP-..., E-MKTP-...), other expenses by the **Document number** you type in the
+  expense. Atelier has no StartCo connection (StartCo's API needs a paid plan): the 2026
+  documents are copied in from StartCo's pages; from 2027 e-Factura takes this over.
 - eMAG invoices marked *Paid by offset* are eMAG's own invoices to you (commission, fees,
   promotion) that eMAG took out of a payout instead of you paying them. They are declared like
   any other invoice once StartCo has them from e-Factura.
-- An expense that was in StartCo but no longer is (you removed it there) is marked *no longer
-  in StartCo* and left out. While StartCo still has documents not read by the accountant (no
-  number yet), links are kept.
+- An expense marked *no longer in StartCo* (removed there) is left out.
 - The Taxes page shows **Declared income vs declared expenses** (income = orders with an
   invoice) and lists every expense left out, with the reason.
 
@@ -376,28 +375,6 @@ The person who logs in needs SPV rights on the PFA's CIF (as for StartCo's e-Fac
 The tokens stay on the Home Assistant box (`/data/anaf-token.json`); the access (90 days) is
 renewed a week before it ends and each renewal brings a new 365-day refresh token, so the
 connection keeps going. A notification asks you to connect again if a renewal fails.
-
-## Invoices (StartCo)
-
-1. In StartCo, create an API key. In Home Assistant: Settings > Apps > Atelier >
-   Configuration, paste it into **StartCo API key** and restart the app.
-2. In Atelier: Settings > Invoices & taxes > Invoices, choose the **invoice series**, tick **Issue the invoice
-   when the shipping label is made** (and **Attach it to the eMAG order**), then Save.
-
-From then on, every eMAG order whose label is made (by hand or automatically) gets one
-StartCo invoice: in the order's eMAG currency (RON, EUR for Bulgaria, HUF for Hungary), lines
-at 0% VAT (products, shipping and vouchers as the buyer paid them, so the total equals the
-cash-on-delivery amount), with the person or company from the eMAG order as buyer. The PDF
-is then attached to the eMAG order. The result is in the label message and in the phone
-notification when something goes wrong; the label is made either way.
-
-The 🧾 button in Orders opens an order's invoice, attaches it to eMAG if that failed, or
-issues it for an order that got its label before invoicing was switched on. Atelier never
-issues two invoices for an order: if StartCo did not answer, it asks you to check StartCo
-before issuing again.
-
-The **StartCo** light under eMAG (bottom left) is red when StartCo cannot be reached or
-refuses the API key.
 
 ## Label printer
 

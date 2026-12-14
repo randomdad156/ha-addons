@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.31.0 (2026-12-14)
+
+- StartCo connection removed: StartCo enables its API only on a paid plan, so the StartCo API key option, the StartCo light, the invoice settings and 🧾 button for StartCo invoices and Check in StartCo on Expenses are gone. Nothing in your data changes: the invoices and expense links copied from StartCo stay and still count on the Taxes page. Atelier will issue invoices itself with e-Factura.
+
 ## 1.30.0 (2026-12-14)
 
 - ANAF light in the sidebar, next to Home Assistant, eMAG and StartCo: green when connected, amber while not connected or when the connection ends within 30 days, red when a renewal or the check failed. Click it to open Settings > Invoices & taxes.
