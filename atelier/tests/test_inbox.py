@@ -51,6 +51,7 @@ def data():
         ],
         "payouts": [{"id": "P0", "date": "2026-12-20", "imported": 50},              # before the page existed
                     {"id": "P1", "date": "2027-01-15", "imported": 200}],
+        "reminders": [],                                                     # seeding has its own test
     }
 
 
@@ -172,6 +173,69 @@ class InboxTests(unittest.TestCase):
         self.day[0] = datetime.date(2027, 2, 5)
         self.store.d["orders"][3]["invoice"] = {"number": "F-AV-20270004", "ron": 0}   # o4: voucher paid it all
         self.assertNotIn("payout-due:2027-01-15", self.ids(self.box.listing()))
+
+    def vat(self):
+        return {t["id"]: t for t in self.box.listing()["tasks"] if t["kind"] == "vat"}
+
+    def test_vat_limit_near_and_passed(self):
+        orders = self.store.d["orders"]
+        orders[0]["invoice"].update(date="2027-01-05", ron=320000)        # 81 %
+        self.assertEqual(list(self.vat()), ["vat:2027:near"])
+        self.box.dismiss("vat:2027:near")                                  # a warning can be hidden
+        self.assertEqual(list(self.vat()), [])
+        orders[1]["invoice"].update(date="2027-01-06", ron=80000)         # 400,000: over
+        t = self.vat()["vat:2027:limit"]
+        self.assertIn("400,000 lei", t["title"])
+        with self.assertRaises(ValueError):
+            self.box.dismiss("vat:2027:limit")
+        orders[1]["invoice"]["storno"] = {"number": "S1", "date": "2027-01-07", "ron": -80000}
+        self.assertEqual(list(self.vat()), [])                             # the storno takes it back
+
+    def test_eu_distance_sales(self):
+        o = self.store.d["orders"][0]
+        o["emag"]["country"] = "hu"
+        o["invoice"].update(date="2027-01-05", ron=40000)                 # 86 % of 46,337
+        self.assertEqual(list(self.vat()), ["vat:2027:eu-near"])
+        o["invoice"]["date"] = "2026-06-01"                                # last year: 40,000 only
+        self.store.d["orders"][1]["emag"]["country"] = "bg"
+        self.store.d["orders"][1]["invoice"].update(date="2026-07-01", ron=7000)
+        self.assertEqual(list(self.vat()), ["vat:2027:eu"])                # over last year -> this year too
+        self.assertEqual(inbox.invoiced(self.store.d, 2026), (47000.0, 47000.0))
+
+    def test_builtin_reminders_seeded_once(self):
+        del self.store.d["reminders"]
+        self.box.listing()
+        r = {x["id"]: x for x in self.store.d["reminders"]}
+        self.assertEqual(r["d212"]["date"], "2027-05-25")
+        self.assertEqual(r["bnr-eur"]["date"], "2028-01-10")              # 10 Jan already passed
+        self.store.d["reminders"] = []                                     # deleted all: not seeded again
+        self.box.listing()
+        self.assertEqual(self.store.d["reminders"], [])
+
+    def test_reminder_from_lead_days_until_done(self):
+        self.store.d["reminders"] = [
+            {"id": "cert", "title": "Renew the certificate", "date": "2027-02-10", "lead": 30},
+            {"id": "d212", "title": "D212", "date": "2027-05-25", "repeat": "year", "lead": 30}]
+        self.day[0] = datetime.date(2027, 1, 10)
+        self.assertNotIn("remind:cert:2027-02-10", self.ids(self.box.listing()))
+        self.day[0] = datetime.date(2027, 1, 11)                           # 30 days before
+        t = next(t for t in self.box.listing()["tasks"] if t["kind"] == "remind")
+        self.assertEqual(t["id"], "remind:cert:2027-02-10")
+        self.assertIn("in 30 days", t["detail"])
+        self.box.remind_done("cert")
+        L = self.box.listing()
+        self.assertFalse([t for t in L["tasks"] if t["kind"] == "remind"])
+        self.assertEqual(next(x for x in L["done"] if x["id"] == "remind:cert:2027-02-10")["how"], "done")
+        self.day[0] = datetime.date(2027, 6, 3)                            # D212 9 days late
+        self.assertIn("9 days ago", next(t for t in self.box.listing()["tasks"] if t["kind"] == "remind")["detail"])
+        self.assertEqual(self.box.remind_done("d212")["next"], "2028-05-25")
+        self.assertFalse([t for t in self.box.listing()["tasks"] if t["kind"] == "remind"])
+
+    def test_repeating_dates(self):
+        self.assertEqual(inbox._shift(datetime.date(2027, 1, 31), "month"), datetime.date(2027, 2, 28))
+        self.assertEqual(inbox._shift(datetime.date(2028, 2, 29), "year"), datetime.date(2029, 2, 28))
+        d = {"reminders": [{"id": "afm", "date": "2027-01-25", "repeat": "month"}]}
+        self.assertEqual(inbox.remind_done(d, "afm", datetime.date(2027, 4, 2)), "2027-04-25")   # skips missed ones
 
     def test_bills_cannot_be_dismissed(self):
         self.box.listing()

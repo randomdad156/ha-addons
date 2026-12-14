@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.36.0 (2026-12-14)
+
+- VAT limits on the Dashboard: invoices issued in the year against the 395,000 lei VAT exemption limit (art. 310), and sales to other EU countries (eMAG BG, HU) against the 10,000 EUR (46,337 lei) EU distance sales limit, this year and last. Notifications warns from 80%. Reminders (Settings > General): documents and deadlines with a date, repeating every year or month or once, shown as a to-do from N days before until you press Done (a repeating one moves to its next date). The D212 (25 May) and the BNR average EUR rate (10 January) are there already.
+
 ## 1.35.1 (2026-12-14)
 
 - An invoice of 0 lei (a voucher paid the whole order) has nothing to collect: no overdue to-do, it does not count as waiting for an eMAG payout, and Orders shows no not-paid dot for it.

@@ -228,12 +228,33 @@ are checked in batches of 25 about half a minute apart, newest numbers first.
     invoice with a storno. Cancelled orders, storno'd invoices, invoices of 0 lei (a voucher paid
     it all) and orders you sold yourself are left out; **Ignore** hides it for good.
 
+  - **VAT limit warnings**: the invoices issued this year reach 80% of the **395,000 lei** VAT
+    exemption limit (art. 310 Codul fiscal) or pass it; or the sales to consumers in other EU
+    countries (eMAG BG, HU) reach 80% of **10,000 EUR = 46,337 lei** (all EU countries together)
+    or pass it, this year or last: above it the VAT of the buyer's country applies to those sales.
+    The 80% warnings have **Not now**; the passed ones stay for the year. Talk to an accountant.
+  - **Reminders**: each reminder of Settings > General > **Reminders** shows from its *days
+    before* until you press **Done**; a yearly or monthly one then moves to its next date.
+
 **Click a to-do** to open what it is about: Orders showing only its invoice or the orders of the
 payout (whatever their year), the delivered orders still waiting for a payout, or the bill in the
 expense editor. Orders then shows **Only: ...** next to the filters; **✕** shows all orders again
 (leaving Orders does too). In a payout to-do, clicking one invoice row shows just that order.
 
 A new to-do also sends one phone notification (several at once are summed up in one).
+
+## VAT limits and reminders
+
+The **Dashboard** shows two meters for the year chosen at the top: the invoices issued in the year
+(Jurnal de vânzări, in lei, stornos subtracted) against the 395,000 lei VAT exemption limit, and the
+part sold to other EU countries (eMAG BG, HU) against the 46,337 lei EU distance sales limit, with
+last year's figure next to it. Amber from 80%, red when passed.
+
+**Settings > General > Reminders** keeps documents and deadlines: what, the date, whether it
+repeats every year or every month or happens once, how many days before it should show, and notes.
+Atelier starts with the **D212** (25 May, 30 days before) and **BNR's average EUR rate** (10 January)
+reminders; add your own (certificate renewal, contracts, ...). Each one becomes a to-do in
+Notifications (and one phone notification); **Done** closes it.
 
 ## eMAG payouts (paid dates)
 

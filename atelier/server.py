@@ -317,6 +317,7 @@ ACTIONS = {
     "/inbox/dismiss": lambda b: need_inbox().dismiss(str(b.get("id") or "")),
     "/inbox/approve": lambda b: need_inbox().approve(str(b.get("expense") or ""), b.get("approve", True) is not False),
     "/inbox/collect": lambda b: need_inbox().collect(str(b.get("payout") or "")),
+    "/inbox/remind-done": lambda b: need_inbox().remind_done(str(b.get("id") or "")),
     "/invoice/preview": lambda b: need_invoices().preview(b["order"], b.get("date")),
     "/invoice/issue": lambda b: need_invoices().issue(b["order"], b.get("date")),
     "/invoice/storno": lambda b: need_invoices().storno(b["order"], b.get("date")),

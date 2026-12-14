@@ -10,6 +10,9 @@ was imported), the to-do is resolved.
 - payout-due:<date>     no eMAG payout imported for a while and delivered orders wait for one
 - overdue:<order id>    an eMAG order's invoice not collected OVERDUE_DAYS after it was issued;
                         it closes when the payout that pays the order is imported
+- vat:<year>:<which>    turnover near / over the VAT exemption limit, or EU distance sales near /
+                        over 10,000 EUR (invoices issued in the year, at their RON value)
+- remind:<id>:<date>    a reminder (d.reminders) from `lead` days before its date until marked done
 
 The file (/data/inbox.json) is separate from the Atelier data, so messages never clash with edits.
 """
@@ -26,7 +29,19 @@ MAX_MESSAGES = 300
 KEEP_DONE_DAYS = 60
 PAYOUT_GAP_DAYS = 16          # eMAG pays out about twice a month
 OVERDUE_DAYS = 30              # an invoice not collected by then gets a to-do
-WAITING = ("Delivered",)      # orders that wait for an eMAG payout
+WAITING = ("Delivered",)
+VAT_LIMIT = 395000.0           # art. 310 Codul fiscal: special exemption regime (OG 22/2025, from 1 Sep 2025)
+DISTANCE_LIMIT = 46337.0       # art. 275 (2): 10,000 EUR in lei, EU distance sales to consumers, all EU together
+VAT_WARN = 0.8                 # warn from 80 %
+DEFAULT_REMINDERS = [          # seeded once, when the data has no reminders yet
+    {"id": "d212", "title": "Declarația unică (D212): file it and pay last year's tax, CAS and CASS",
+     "month": 5, "day": 25, "repeat": "year", "lead": 30,
+     "notes": "On ANAF's SPV. The Taxes page has last year's figures and the registers."},
+    {"id": "bnr-eur", "title": "Enter BNR's average EUR rate for last year on the Taxes page",
+     "month": 1, "day": 10, "repeat": "year", "lead": 0,
+     "notes": "Needed for the expense types capped in EUR (sport, pensions, health ...). "
+              "BNR publishes it in the first days of January."},
+]      # orders that wait for an eMAG payout
 TAG = "atelier-inbox"
 
 
@@ -165,8 +180,135 @@ def overdue_tasks(d, today):
     return out
 
 
+def invoiced(d, year):
+    """(all invoices, EU distance sales) issued in the year, in lei: invoices and stornos by their date."""
+    total = abroad = 0.0
+    y = str(year)
+    for o in d.get("orders") or []:
+        inv = o.get("invoice") or {}
+        if not inv.get("number"):
+            continue
+        away = ((o.get("emag") or {}).get("country") or "ro").lower() != "ro"
+        for doc, when in ((inv, inv.get("date") or o.get("orderDate")), (inv.get("storno") or {}, None)):
+            if doc is not inv:
+                when = doc.get("date")
+            if not doc.get("number") or not str(when or "").startswith(y):
+                continue
+            try:
+                ron = float(doc.get("ron") or 0)
+            except (TypeError, ValueError):
+                continue
+            total += ron
+            if away:
+                abroad += ron
+    return round(total, 2), round(abroad, 2)
+
+
+def _lei(v):
+    return "{:,.0f}".format(float(v or 0))
+
+
+def vat_tasks(d, today):
+    y = today.year
+    total, abroad = invoiced(d, y)
+    last_abroad = invoiced(d, y - 1)[1]
+    out = []
+
+    def task(which, title, detail):
+        out.append({"id": "vat:%d:%s" % (y, which), "kind": "vat", "title": title, "detail": detail,
+                    "data": {"year": y, "which": which, "total": total, "abroad": abroad,
+                             "lastAbroad": last_abroad, "near": which.endswith("near")}})
+    if total >= VAT_LIMIT:
+        task("limit", "VAT exemption limit passed: %s lei invoiced in %d" % (_lei(total), y),
+             "The limit is %s lei a year (art. 310 Codul fiscal). From the invoice that crossed it you are "
+             "no longer exempt: ask ANAF for VAT registration right away and check the steps with an "
+             "accountant before the next invoice." % _lei(VAT_LIMIT))
+    elif total >= VAT_WARN * VAT_LIMIT:
+        task("near", "Turnover at %d%% of the VAT exemption limit" % int(100 * total / VAT_LIMIT),
+             "%s lei invoiced in %d of the %s lei a year allowed without VAT (art. 310 Codul fiscal). "
+             "Plan the VAT registration with an accountant before you reach it." % (_lei(total), y, _lei(VAT_LIMIT)))
+    if abroad >= DISTANCE_LIMIT or last_abroad >= DISTANCE_LIMIT:
+        task("eu", "EU distance sales over 10,000 EUR",
+             "Sales to consumers in other EU countries (eMAG BG, HU): %s lei in %d, %s lei in %d; the limit "
+             "is %s lei (10,000 EUR, all EU countries together, this year or last). Above it the VAT of the "
+             "buyer's country applies to those sales (OSS registration with ANAF): check with an accountant "
+             "before the next BG or HU sale." % (_lei(abroad), y, _lei(last_abroad), y - 1, _lei(DISTANCE_LIMIT)))
+    elif abroad >= VAT_WARN * DISTANCE_LIMIT:
+        task("eu-near", "EU distance sales at %d%% of 10,000 EUR" % int(100 * abroad / DISTANCE_LIMIT),
+             "Sales to consumers in other EU countries (eMAG BG, HU): %s lei in %d of %s lei (10,000 EUR). "
+             "Above it the buyer's country VAT applies to those sales." % (_lei(abroad), y, _lei(DISTANCE_LIMIT)))
+    return out
+
+
+def _shift(day, repeat):
+    """The next date of a repeating reminder (a 31st or 29 Feb falls back to the month's last day)."""
+    import calendar
+    y, m = day.year, day.month
+    if repeat == "month":
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+    else:
+        y += 1
+    return datetime.date(y, m, min(day.day, calendar.monthrange(y, m)[1]))
+
+
+def ensure_reminders(d, today):
+    """Seed the built-in reminders once (a data file that has none yet)."""
+    if "reminders" in d:
+        return False
+    out = []
+    for r in DEFAULT_REMINDERS:
+        due = datetime.date(today.year, r["month"], r["day"])
+        if due < today:
+            due = _shift(due, "year")
+        out.append({"id": r["id"], "title": r["title"], "date": due.isoformat(), "repeat": r["repeat"],
+                    "lead": r["lead"], "notes": r["notes"], "builtin": True})
+    d["reminders"] = out
+    return True
+
+
+def reminder_tasks(d, today):
+    out = []
+    for r in d.get("reminders") or []:
+        due = _day(r.get("date"))
+        if not due or r.get("done") or not r.get("id"):
+            continue
+        try:
+            lead = max(0, int(r.get("lead") or 0))
+        except (TypeError, ValueError):
+            lead = 0
+        if today < due - datetime.timedelta(days=lead):
+            continue
+        left = (due - today).days
+        when = "today" if left == 0 else ("in %d day%s" % (left, "" if left == 1 else "s") if left > 0
+                                          else "%d day%s ago" % (-left, "" if left == -1 else "s"))
+        out.append({"id": "remind:%s:%s" % (r["id"], due.isoformat()), "kind": "remind",
+                    "title": r.get("title") or "Reminder",
+                    "detail": "Due %s (%s).%s" % (due.isoformat(), when, (" " + r["notes"]) if r.get("notes") else ""),
+                    "data": {"reminder": r["id"], "date": due.isoformat(), "repeat": r.get("repeat") or ""}})
+    return out
+
+
+def remind_done(d, rid, today):
+    """Mark a reminder done: a repeating one moves to its next date, a one-off one is closed."""
+    r = next((x for x in d.get("reminders") or [] if x.get("id") == rid), None)
+    if r is None:
+        raise KeyError("That reminder is no longer in Atelier.")
+    due = _day(r.get("date")) or today
+    if r.get("repeat") in ("year", "month"):
+        nxt = _shift(due, r["repeat"])
+        while nxt <= today:
+            nxt = _shift(nxt, r["repeat"])          # long overdue: skip to the next one from today
+        r["date"] = nxt.isoformat()
+        return r["date"]
+    r["done"] = today.isoformat()
+    return None
+
+
 def open_tasks(d, since, today):
-    return bill_tasks(d) + collect_tasks(d, since) + payout_due_tasks(d, today) + overdue_tasks(d, today)
+    return (bill_tasks(d) + collect_tasks(d, since) + payout_due_tasks(d, today) + overdue_tasks(d, today) +
+            vat_tasks(d, today) + reminder_tasks(d, today))
 
 
 # ---------- actions that resolve to-dos (they change the Atelier data) ----------
@@ -277,7 +419,7 @@ class Inbox:
     # to-dos
     def reconcile(self):
         """Open the new to-dos, refresh the open ones, resolve those whose work is done."""
-        self.store.mutate(ensure_ids)
+        self.store.mutate(lambda d: ensure_ids(d) | ensure_reminders(d, self.today()))
         d = self.store.read() or {}
         now = int(self.clock())
         with self._lock:
@@ -317,7 +459,8 @@ class Inbox:
         else:
             parts = []
             for k, label in (("bill", "bill%s to approve"), ("collect", "collection%s to record"),
-                             ("payout-due", "payout%s to import"), ("overdue", "invoice%s not collected")):
+                             ("payout-due", "payout%s to import"), ("overdue", "invoice%s not collected"),
+                             ("vat", "VAT limit warning%s"), ("remind", "reminder%s")):
                 if kinds.get(k):
                     parts.append("%d %s" % (kinds[k], label % ("" if kinds[k] == 1 else "s")))
             title, msg = "Atelier: %d to do" % len(new), ", ".join(parts) + ". See Notifications in Atelier."
@@ -330,7 +473,7 @@ class Inbox:
         with self._lock:
             for t in self.state["tasks"]:
                 if t["id"] == task_id and not t.get("resolved"):
-                    if t["kind"] not in ("payout-due", "overdue"):
+                    if t["kind"] not in ("payout-due", "overdue") and not (t["kind"] == "vat" and (t.get("data") or {}).get("near")):
                         raise ValueError("This one closes by itself once it is done.")
                     t["resolved"] = int(self.clock())
                     t["how"] = "dismissed"
@@ -365,6 +508,19 @@ class Inbox:
         self._mark("collect:%s" % payout_id, "collected")
         self.reconcile()
         return {"ok": True, "collected": box.get("n", 0)}
+
+    def remind_done(self, rid):
+        box = {}
+
+        def fn(d):
+            due = next((x.get("date") for x in d.get("reminders") or [] if x.get("id") == rid), None)
+            box["task"] = "remind:%s:%s" % (rid, due)
+            box["next"] = remind_done(d, rid, self.today())
+            return True
+        self.store.mutate(fn)
+        self._mark(box["task"], "done")
+        self.reconcile()
+        return {"ok": True, "next": box.get("next")}
 
     def listing(self, done=30):
         self.reconcile()

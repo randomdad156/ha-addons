@@ -31,6 +31,7 @@ a{color:var(--accent)}
 .todo{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;padding:12px 14px;margin-bottom:10px}
 .todo .tt{font-weight:650}.todo .td{color:var(--muted);font-size:13px;margin-top:4px}
 .todo .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.meter{height:10px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 4px}.meter i{display:block;height:100%;border-radius:6px}
 .todo[data-nav]{cursor:pointer}.todo[data-nav]:hover{border-color:var(--accent)}.todo tr[data-ord]{cursor:pointer}.todo tr[data-ord]:hover td{background:var(--line)}
 .todo table{margin-top:8px;font-size:12px}
 .msg{display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer}
@@ -245,10 +246,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.35.1';
+const APP_VERSION='1.36.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.36.0',date:'2026-12-14',notes:'VAT limits on the Dashboard: invoices issued in the year against the 395,000 lei VAT exemption limit (art. 310), and sales to other EU countries (eMAG BG, HU) against the 10,000 EUR (46,337 lei) EU distance sales limit, this year and last. Notifications warns from 80%. Reminders (Settings > General): documents and deadlines with a date, repeating every year or month or once, shown as a to-do from N days before until you press Done (a repeating one moves to its next date). The D212 (25 May) and the BNR average EUR rate (10 January) are there already.'},
   {v:'1.35.1',date:'2026-12-14',notes:'An invoice of 0 lei (a voucher paid the whole order) has nothing to collect: no overdue to-do, it does not count as waiting for an eMAG payout, and Orders shows no not-paid dot for it.'},
   {v:'1.35.0',date:'2026-12-14',notes:'New to-do: an eMAG order invoice not collected 30 days after it was issued (returned orders: cancel it with a storno). It closes by itself when you import the eMAG payout that pays the order. Clicking a to-do now opens what it is about: Orders filtered to just its invoice or the orders of the payout (also from 2025), the orders still waiting for a payout, or the bill. The filter shows as Only: ... in Orders, the x shows all orders again.'},
   {v:'1.34.0',date:'2026-12-14',notes:'Atelier issues its own invoices from 1 January 2027: the 🧾 button on an order shows the invoice it would get (lines from the eMAG order in its currency, delivery fee, voucher, buyer from the eMAG billing data) and issues it with the next number of the year (F-AV-20270001 ...). Print or save it as PDF, download the e-Factura XML (UBL CIUS-RO, checked against ANAF), ask ANAFs validator, or cancel it with a storno invoice. Optionally the invoice is issued by itself when the shipping label is made. Seller details in Settings > Invoices & taxes. Sending to ANAF comes with the ANAF connection. New expense type Cheltuială nedeductibilă (alta), for business payments the law does not allow to deduct (as in StartCo).'},
@@ -1298,6 +1300,13 @@ function todoCard(t){
     acts=`<button class="btn" data-showord>Show in Orders</button><button class="btn ghost" data-inv-open="${escapeHtml(d.order)}">Open the invoice</button><button class="btn ghost" data-dismiss="${escapeHtml(t.id)}">Ignore</button>`;
     nav={ids:[d.order],label:'Invoice '+d.number};
   }
+  else if(t.kind==='remind'){
+    acts=`<button class="btn" data-remind="${escapeHtml(d.reminder)}">Done${d.repeat?' (next: '+({year:'in a year',month:'in a month'}[d.repeat]||'')+')':''}</button><button class="btn ghost" data-showord>Reminders</button>`;
+    nav={view:'settings'};
+  }else if(t.kind==='vat'){
+    acts=`<button class="btn" data-showord>VAT limits on the Dashboard</button>${d.near?`<button class="btn ghost" data-dismiss="${escapeHtml(t.id)}">Not now</button>`:''}`;
+    nav={view:'dashboard'};
+  }
   if(t.kind==='bill')nav={expense:d.expense};
   return `<div class="todo"${nav?` data-nav="${escapeHtml(JSON.stringify(nav))}"`:''}><div class="tt">${escapeHtml(t.title)}</div><div class="td">${escapeHtml(t.detail||'')}</div>${extra}<div class="acts">${acts}<span class="hint" style="margin-left:auto;align-self:center">since ${escapeHtml(inboxWhen(t.created))}</span></div></div>`;
 }
@@ -1311,7 +1320,7 @@ async function renderNotifications(){
   if(L.unread)topBtn('Mark all read',async()=>{await haPost('inbox/read',{all:true});renderNotifications();loadInboxCount();});
   content.innerHTML=`
   <div class="panel"><h2>To do <span class="hint">${L.tasks.length?L.tasks.length+' open · each one closes by itself once it is done':'nothing waiting'}</span></h2>
-    ${L.tasks.length?L.tasks.map(todoCard).join(''):'<div class="empty">All done. Bills to approve, eMAG collections to record and invoices not collected after 30 days show up here.</div>'}</div>
+    ${L.tasks.length?L.tasks.map(todoCard).join(''):'<div class="empty">All done. Bills to approve, eMAG collections to record, invoices not collected after 30 days, VAT limit warnings and your reminders show up here.</div>'}</div>
   <div class="panel" style="padding:0"><h2 style="padding:18px 18px 6px">Messages <span class="hint">${L.unread?L.unread+' unread · click one to mark it read':'all read'}</span></h2>
     ${L.messages.length?L.messages.map(m=>`<div class="msg${m.read?'':' unread'}" data-msg="${escapeHtml(m.id)}"><span class="mdot"></span><div style="min-width:0"><div class="mt">${escapeHtml(m.title)}</div><div class="mm">${escapeHtml(m.message)}</div></div><span class="mw">${escapeHtml(inboxWhen(m.at))}</span></div>`).join(''):'<div class="empty">No messages yet. Every phone notification from Atelier is kept here.</div>'}</div>
   ${L.done.length?`<div class="panel"><h2>Done <span class="hint">last ${L.done.length}</span></h2><div class="tablewrap"><table><tbody>${L.done.map(t=>`<tr><td>${escapeHtml(t.title)}</td><td style="color:var(--muted)">${escapeHtml(INBOX_HOW[t.how]||t.how||'')}</td><td style="color:var(--muted);text-align:right">${escapeHtml(inboxWhen(t.resolved))}</td></tr>`).join('')}</tbody></table></div></div>`:''}`;
@@ -1321,6 +1330,7 @@ async function renderNotifications(){
   content.querySelectorAll('[data-rej]').forEach(b=>b.onclick=()=>openConfirm('Reject this bill? It stays in Expenses, marked not deductible, and does not count on the Taxes page.',()=>act('inbox/approve',{expense:b.dataset.rej,approve:false},'Bill rejected')));
   content.querySelectorAll('[data-open-exp]').forEach(b=>b.onclick=()=>{const i=state.expenses.findIndex(e=>e.id===b.dataset.openExp);if(i<0){toast('That expense is no longer in Atelier');return;}expenseModal(i);});
   content.querySelectorAll('[data-collect]').forEach(b=>b.onclick=()=>{b.disabled=true;act('inbox/collect',{payout:b.dataset.collect},j=>j.collected+' invoice'+(j.collected===1?'':'s')+' marked collected');});
+  content.querySelectorAll('[data-remind]').forEach(b=>b.onclick=()=>{b.disabled=true;act('inbox/remind-done',{id:b.dataset.remind},j=>j.next?'Done. Next one on '+roDate(j.next):'Done');});
   content.querySelectorAll('[data-dismiss]').forEach(b=>b.onclick=()=>act('inbox/dismiss',{id:b.dataset.dismiss}));
   content.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>setView(b.dataset.goto));
   /* a to-do opens what it is about: its orders (filtered) or its bill */
@@ -1328,10 +1338,28 @@ async function renderNotifications(){
     const r=e.target.closest('tr[data-ord]');if(r){showOrders({ids:[r.dataset.ord],label:'Order from a to-do'});return;}
     const b=e.target.closest('button');if(b&&!b.hasAttribute('data-showord'))return;
     if(nav.expense){const i=state.expenses.findIndex(x=>x.id===nav.expense);if(i>=0)expenseModal(i);return;}
+    if(nav.view){setView(nav.view);return;}
     showOrders(nav);});
   content.querySelectorAll('[data-inv-open]').forEach(b=>b.onclick=()=>{if(!state.orders.some(o=>o.id===b.dataset.invOpen)){toast('That order is no longer in Atelier');return;}invoiceDialog(b.dataset.invOpen);});
   content.querySelectorAll('[data-msg]').forEach(r=>r.onclick=async()=>{if(!r.classList.contains('unread'))return;r.classList.remove('unread');await haPost('inbox/read',{ids:[r.dataset.msg]}).catch(()=>{});const m=(inboxData.messages||[]).find(x=>x.id===r.dataset.msg);if(m)m.read=true;loadInboxCount();});
 }
+
+/* ---- VAT limits (Dashboard; the server's to-dos use the same rule: inbox.vat_tasks) ---- */
+const VAT_LIMIT=395000,DISTANCE_LIMIT=46337;   /* art. 310 Codul fiscal (OG 22/2025); art. 275 (2): 10,000 EUR */
+function vatInvoiced(y){let total=0,abroad=0;y=String(y);
+  state.orders.forEach(o=>{const i=o.invoice;if(!i||!i.number)return;const away=((o.emag&&o.emag.country)||'ro').toLowerCase()!=='ro';
+    [[i,i.date||o.orderDate],[i.storno||{},(i.storno||{}).date]].forEach(([doc,when])=>{if(!doc.number||!String(when||'').startsWith(y))return;const r=+doc.ron||0;total+=r;if(away)abroad+=r;});});
+  return {total:r2(total),abroad:r2(abroad)};}
+function vatMeter(label,v,limit,extra){const p=limit?v/limit*100:0,col=p>=100?'var(--danger)':p>=80?'var(--warn,#f0a14b)':'var(--accent2)';
+  return `<div style="flex:1;min-width:260px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${label}</b><span>${fmt(p)}%</span></div>
+    <div class="meter"><i style="width:${Math.min(100,p).toFixed(1)}%;background:${col}"></i></div>
+    <div class="note">${money(v)} of ${money(limit)}${extra||''}</div></div>`;}
+function vatPanel(){const y=viewYear==='all'?currentYear():+viewYear;const a=vatInvoiced(y),b=vatInvoiced(y-1);
+  return `<div class="panel"><h2>VAT limits ${y} <span class="hint">invoices issued in the year, in lei · not a VAT payer (art. 310)</span></h2>
+    <div class="row" style="align-items:flex-start;gap:24px">
+      ${vatMeter('Turnover · VAT exemption limit',a.total,VAT_LIMIT,'. Above it you must register for VAT.')}
+      ${vatMeter('EU distance sales · eMAG BG, HU',a.abroad,DISTANCE_LIMIT,' (10,000 EUR, all EU countries together; '+(y-1)+': '+money(b.abroad)+'). Above it the buyer\'s country VAT applies.')}
+    </div><div class="note" style="margin-top:6px">Atelier warns in Notifications from 80%.</div></div>`;}
 
 /* ---- Dashboard ---- */
 function renderDashboard(){
@@ -1357,6 +1385,7 @@ function renderDashboard(){
     <div class="kpi"><div class="label">Orders (${yearLabel()})</div><div class="val">${totalOrders}</div><div class="sub">${delivered} delivered · ${returned} returned</div></div>
     <div class="kpi"><div class="label">Return rate</div><div class="val">${fmt(returnRate)}%</div><div class="sub">of ${yearLabel()} orders</div></div>
   </div>
+  ${vatPanel()}
   ${HA_BUILD&&state.settings.vacation?`<div class="banner"><div>🏖️ <b>Vacation mode is on</b>: your eMAG listings have stock 0.</div><button class="btn sm ghost x" onclick="setView('settings')">Settings</button></div>`:''}
   ${lowProd.length?`<div class="banner"><div>📦 <b>${lowProd.length}</b> product(s) low on eMAG stock (${pLimit} or fewer): ${lowProd.map(p=>escapeHtml(p.name)+' ('+p.emagStock.value+')').join(', ')}</div><button class="btn sm ghost x" onclick="setView('products')">Products</button></div>`:''}
   ${low.length?`<div class="banner"><div>⚠️ <b>${low.length}</b> inventory item(s) at or below the reorder threshold (${state.settings.lowStockThreshold}): ${low.map(i=>escapeHtml(i.name)+' ('+i.qty+')').join(', ')}</div><button class="btn sm ghost x" onclick="setView('inventory')">View</button></div>`:''}
@@ -2085,6 +2114,22 @@ function taxPrint(y,who){
   setTimeout(()=>{try{f.contentWindow.focus();f.contentWindow.print();}catch(e){toast('Could not open the print dialog: '+e.message);}},300);
 }
 
+/* ---- Reminders (server: inbox.reminder_tasks) ---- */
+function reminderModal(id){const r=id?(state.reminders||[]).find(x=>x.id===id):null;const v=r||{repeat:'',lead:30};
+  openModal(`<h3>${r?'Edit reminder':'New reminder'}</h3>
+    <label class="fld">What<input id="rm_title" value="${escapeHtml(v.title||'')}" placeholder="Renew the certSIGN certificate"></label>
+    <div class="grid2"><label class="fld">Date<input type="date" id="rm_date" value="${escapeHtml(v.date||'')}"></label>
+      <label class="fld">Repeats<select id="rm_rep"><option value="">Once</option><option value="year" ${v.repeat==='year'?'selected':''}>Every year</option><option value="month" ${v.repeat==='month'?'selected':''}>Every month</option></select></label>
+      <label class="fld">Show it this many days before<input type="number" min="0" id="rm_lead" value="${+v.lead||0}"></label></div>
+    <label class="fld">Notes<input id="rm_notes" value="${escapeHtml(v.notes||'')}" placeholder="Where to do it, what to bring..."></label>
+    ${r&&r.done?'<div class="note">Marked done on '+escapeHtml(roDate(r.done))+'. Saving a new date opens it again.</div>':''}
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="rm_save">Save</button></div>`);
+  document.getElementById('rm_save').onclick=()=>{const t=val('rm_title').trim(),d=val('rm_date');if(!t||!/^\d{4}-\d{2}-\d{2}$/.test(d)){toast('Fill in what and the date');return;}
+    const n={title:t,date:d,repeat:val('rm_rep'),lead:Math.max(0,parseInt(val('rm_lead'))||0),notes:val('rm_notes').trim()};
+    if(!state.reminders)state.reminders=[];
+    if(r){if(n.date!==r.date)delete r.done;Object.assign(r,n);}else state.reminders.push(Object.assign({id:uid()},n));
+    save();closeModal();renderSettings();toast('Reminder saved');};}
+
 /* ---- Own invoices (server: invoices.py; from 1 January 2027) ---- */
 const RO_COUNTIES=['Alba','Arad','Argeș','Bacău','Bihor','Bistrița-Năsăud','Botoșani','Brăila','Brașov','București','Buzău','Călărași','Caraș-Severin','Cluj','Constanța','Covasna','Dâmbovița','Dolj','Galați','Giurgiu','Gorj','Harghita','Hunedoara','Ialomița','Iași','Ilfov','Maramureș','Mehedinți','Mureș','Neamț','Olt','Prahova','Sălaj','Satu Mare','Sibiu','Suceava','Teleorman','Timiș','Tulcea','Vâlcea','Vaslui','Vrancea'];
 function invMoney(x,cur){return (+x||0).toLocaleString('ro-RO',{minimumFractionDigits:2,maximumFractionDigits:2})+(cur===''?'':' '+(cur||'RON'));}
@@ -2334,7 +2379,7 @@ function eprFileModal(k){
   const un=document.getElementById('ef_un');if(un)un.onclick=()=>{delete e.filed[k];closeModal();save();renderPackaging();};
 }
 
-const SETTINGS_TABS=[['general','General',/^(Business rates|About the PFA tax)/],['pricing','Pricing & fees',/^(Emag Genius|Trendyol)/],
+const SETTINGS_TABS=[['general','General',/^(Business rates|Reminders|About the PFA tax)/],['pricing','Pricing & fees',/^(Emag Genius|Trendyol)/],
   ['emag','eMAG & shipping',/^(Working hours|Vacation mode|eMAG sync|Shipping labels|Label printer)/],
   ['invoices','Invoices & taxes',/^(Invoices|PFA details)/],['data','Data & backups',/^(Data|Automatic backups)/]];
 let settingsTab=(function(){try{return localStorage.getItem('atelier-settings-tab')||'general';}catch(e){return 'general';}})();
@@ -2415,6 +2460,14 @@ function renderSettings(){
   </div>
 
   <div class="panel">
+    <h2>Reminders <span class="hint">documents and deadlines · each shows in Notifications as a to-do from N days before</span></h2>
+    ${(function(){const R=(state.reminders||[]).slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)));const rep={year:'every year',month:'every month'};
+      return `<div class="tablewrap"><table><thead><tr><th>Reminder</th><th>Date</th><th>Repeats</th><th class="num">Shows</th><th></th></tr></thead><tbody>
+      ${R.length?R.map(r=>`<tr style="${r.done?'opacity:.55':''}"><td class="wrap"><b>${escapeHtml(r.title||'')}</b>${r.notes?'<div class="note">'+escapeHtml(r.notes)+'</div>':''}</td><td>${escapeHtml(roDate(r.date||''))}${r.done?' · done':''}</td><td>${rep[r.repeat]||'once'}</td><td class="num">${+r.lead||0} days before</td>
+        <td class="acts"><div class="actrow"><button class="iconbtn" data-rem-edit="${escapeHtml(r.id)}" title="Edit">✎</button> <button class="iconbtn" data-rem-del="${escapeHtml(r.id)}" title="Delete">🗑</button></div></td></tr>`).join(''):'<tr><td colspan="5" class="empty">No reminders.</td></tr>'}
+      </tbody></table></div><div class="row" style="margin-top:12px"><button class="btn sm" id="rem_add">+ Add reminder</button></div>`;})()}
+  </div>
+  <div class="panel">
     <h2>About the PFA tax</h2>
     <div class="note">
     In Romania, a <b>PFA</b> (Persoană Fizică Autorizată) in the real system is generally subject to three components on net business income:<br><br>
@@ -2483,6 +2536,10 @@ function renderSettings(){
     <div id="backupList" class="note">Loading…</div>
   </div>`;
   {const _is=document.getElementById('inv_save');if(_is)_is.onclick=()=>{const g=id=>val(id).trim();state.settings.invoicing=Object.assign({},state.settings.invoicing||{},{street:g('inv_street'),city:g('inv_city'),county:g('inv_county'),zip:g('inv_zip'),regCom:g('inv_reg'),email:g('inv_email'),iban:g('inv_iban').replace(/\s/g,''),bank:g('inv_bank'),auto:document.getElementById('inv_auto').checked});save();toast('Invoicing details saved');};}
+  {const a=document.getElementById('rem_add');if(a)a.onclick=()=>reminderModal(null);
+   content.querySelectorAll('[data-rem-edit]').forEach(b=>b.onclick=()=>reminderModal(b.dataset.remEdit));
+   content.querySelectorAll('[data-rem-del]').forEach(b=>b.onclick=()=>{const r=(state.reminders||[]).find(x=>x.id===b.dataset.remDel);if(!r)return;
+     openConfirm('Delete the reminder "'+r.title+'"?',()=>{state.reminders=state.reminders.filter(x=>x!==r);save();renderSettings();});});}
   {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={name:val('pf_name').trim(),cif:val('pf_cif').replace(/\D/g,''),activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
   document.getElementById('s_save').onclick=()=>{
     s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.productLowStock=val('s_plow')===''?3:Math.max(0,+val('s_plow')||0);s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;
