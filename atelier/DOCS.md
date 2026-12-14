@@ -348,15 +348,29 @@ StartCo keeps uploading your invoices until you switch over.
    **Înregistrare dezvoltatori aplicații** > Înregistrare pentru API-uri > **Adăugare utilizator
    pentru API-uri** (SPV user name, e-mail, then the e-mail code; no certificate needed).
 2. Log in to SPV: **Servicii > Profil OAuth** > Înregistrare aplicație nouă: name "Atelier",
-   Servicii SPV **e-Factura**, Callback URL 1 exactly `https://localhost/atelier-anaf`, then
-   **Generează Client ID**. Click the application for the Client ID and Client secret.
+   Servicii SPV **e-Factura**, Callback URL 1 the Home Assistant address Atelier shows in
+   Settings > Invoices & taxes (your Home Assistant https address + `/<atelier panel>/anaf/callback`)
+   and Callback URL 2 `https://localhost/atelier-anaf`, then **Generează Client ID**. Click the
+   application for the Client ID and Client secret. Callbacks cannot be edited later: to add one,
+   register a new application and use its Client ID and secret.
 3. In Home Assistant: Settings > Apps > Atelier > Configuration, paste the **ANAF client ID** and
    **ANAF client secret**, save and restart the app.
 4. In Atelier: Settings > Invoices & taxes, type your **CIF** in PFA details, start vToken
    (certSIGN) and click **Connect to ANAF**. Log in with the certificate in the tab that opens.
-   ANAF then sends that tab to `https://localhost/atelier-anaf?code=...`, which does not load:
-   copy the address and paste it into Atelier straight away (ANAF accepts the code for about
-   60 seconds). **Check the connection** then asks ANAF for your e-Factura messages.
+   - With the Home Assistant callback (default when Home Assistant is opened over https, e.g.
+     Nabu Casa): ANAF sends the tab back to Home Assistant, Atelier opens there and finishes the
+     connection by itself; the code is removed from the address bar.
+   - With the localhost callback: the tab lands on `https://localhost/atelier-anaf?code=...`, which
+     does not load: copy the address and paste it into Atelier straight away (ANAF accepts the
+     code for about 60 seconds).
+
+   **Check the connection** then asks ANAF for your e-Factura messages. If ANAF answers
+   `error=access_denied`, it refused the login itself (no code was issued): cancelled login, a
+   different certificate than the SPV account's, or no API rights on that account yet.
+
+The **ANAF** light in the sidebar shows the connection: green connected, amber not connected
+(or ending within 30 days), red when a renewal or the check failed. It stays hidden until the
+client ID is set. Click it to open this tab.
 
 The person who logs in needs SPV rights on the PFA's CIF (as for StartCo's e-Factura link).
 The tokens stay on the Home Assistant box (`/data/anaf-token.json`); the access (90 days) is

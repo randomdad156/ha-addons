@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.30.0 (2026-12-14)
+
+- ANAF light in the sidebar, next to Home Assistant, eMAG and StartCo: green when connected, amber while not connected or when the connection ends within 30 days, red when a renewal or the check failed. Click it to open Settings > Invoices & taxes.
+- Connect to ANAF can come back to your Home Assistant address (https://<home>/<panel>/anaf/callback, registered as a callback of the ANAF application) and finish by itself, with no copying; the localhost copy-paste stays as the other choice. An ANAF refusal (access_denied) is now explained.
+
 ## 1.29.1 (2026-12-14)
 
 - Connect to ANAF: the steps now follow the new SPV portal (Adăugare utilizator pentru API-uri, then Servicii > Profil OAuth).

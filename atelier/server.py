@@ -327,7 +327,7 @@ ACTIONS = {
                                                       bool(b.get("force"))),
     "/startco/upload": lambda b: dict(need_invoices().upload(int(b["order_id"]), b.get("country")), ok=True),
     "/anaf/status": lambda b: need_anaf().status(),
-    "/anaf/authorize": lambda b: need_anaf().authorize_url(),
+    "/anaf/authorize": lambda b: need_anaf().authorize_url(b.get("redirect")),
     "/anaf/connect": lambda b: need_anaf().connect(b.get("reply")),
     "/anaf/disconnect": lambda b: need_anaf().disconnect(),
     "/anaf/test": lambda b: need_anaf().test(anaf_cif(b)),

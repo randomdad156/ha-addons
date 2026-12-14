@@ -107,6 +107,26 @@ class AnafTests(unittest.TestCase):
         # the file survives a restart
         self.assertTrue(self.make().connected())
 
+    def test_cloud_callback(self):
+        a = self.make()
+        cb = "https://home.example/abc_atelier/anaf/callback"
+        r = a.authorize_url(cb)
+        q = urllib.parse.parse_qs(r["url"].split("?", 1)[1])
+        self.assertEqual(q["redirect_uri"], [cb])
+        a.connect(cb + "?code=c1&state=" + q["state"][0])
+        self.assertEqual(self.fake.requests[-1][1]["redirect_uri"], [cb])   # the same one at the token step
+        # anything else falls back to the configured (localhost) address
+        for bad in ("http://home.example/x/anaf/callback", "https://home.example/other", "javascript:x", ""):
+            q = urllib.parse.parse_qs(a.authorize_url(bad)["url"].split("?", 1)[1])
+            self.assertEqual(q["redirect_uri"], [anaf.DEFAULT_REDIRECT])
+
+    def test_access_denied_explained(self):
+        a = self.make()
+        a.authorize_url()
+        with self.assertRaises(anaf.AnafError) as e:
+            a.connect("https://localhost/atelier-anaf?error=access_denied&state=x")
+        self.assertIn("certificate", str(e.exception))
+
     def test_wrong_or_old_state_and_bad_paste(self):
         a = self.make()
         a.authorize_url()
@@ -179,6 +199,42 @@ class AnafTests(unittest.TestCase):
         self.assertFalse(self.make().connected())
         with self.assertRaises(anaf.AnafError):
             a.access_token()
+
+
+
+class AnafLightTests(unittest.TestCase):
+    """The sidebar light (anafLight in the app), run in node."""
+
+    def test_states(self):
+        import re
+        import shutil as sh
+        import subprocess
+        if not sh.which("node"):
+            self.skipTest("node not installed")
+        html = open(os.path.join(os.path.dirname(__file__), "..", "build", "app_template.html"), encoding="utf-8").read()
+        fn = re.search(r"function anafLight\(an,now\)\{.*?\n\}", html, re.S).group(0)
+        now = 1_800_000_000
+        cases = {
+            "none": None,
+            "unset": {"ok": True, "configured": False},
+            "notconn": {"ok": True, "configured": True, "connected": False},
+            "ok": {"ok": True, "configured": True, "connected": True, "refreshUntil": now + 200 * DAY},
+            "ending": {"ok": True, "configured": True, "connected": True, "refreshUntil": now + 12 * DAY},
+            "renew": {"ok": True, "configured": True, "connected": True, "refreshUntil": now + 200 * DAY,
+                      "lastError": "x"},
+            "noaccess": {"ok": True, "configured": True, "connected": True, "refreshUntil": now + 200 * DAY,
+                         "lastTest": {"at": now, "ok": False, "detail": "Nu aveti drept"}},
+        }
+        js = fn + "\nconst c=" + json.dumps(cases) + ";const o={};for(const k in c)o[k]=anafLight(c[k]," + str(now) + \
+            ");console.log(JSON.stringify(o));"
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["none"]["state"], "off")
+        self.assertEqual(out["unset"]["state"], "off")
+        self.assertEqual((out["notconn"]["state"], out["notconn"]["label"]), ("warn", "not connected"))
+        self.assertEqual(out["ok"]["state"], "ok")
+        self.assertEqual((out["ending"]["state"], out["ending"]["label"]), ("warn", "ends in 12 d"))
+        self.assertEqual(out["renew"]["state"], "error")
+        self.assertEqual(out["noaccess"]["label"], "no access")
 
 
 if __name__ == "__main__":

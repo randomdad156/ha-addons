@@ -191,6 +191,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
       <div class="stat"><span class="dotmini" id="storDot"></span><span id="storLabel">In-memory</span></div>
       <div class="stat svc" id="svcEmag" style="display:none" onclick="setView('settings')"><span class="dotmini"></span><span class="svcLbl">eMAG</span></div>
       <div class="stat svc" id="svcStartco" style="display:none" onclick="setView('settings')"><span class="dotmini"></span><span class="svcLbl">StartCo</span></div>
+      <div class="stat svc" id="svcAnaf" style="display:none" onclick="openSettingsTab('invoices')"><span class="dotmini"></span><span class="svcLbl">ANAF</span></div>
       <button id="btnConnect">Connect data file</button>
       <button id="btnExport">Export backup</button>
       <button id="btnImport">Import backup</button>
@@ -231,10 +232,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.29.1';
+const APP_VERSION='1.30.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.30.0',date:'2026-12-14',notes:'ANAF light in the sidebar, next to Home Assistant, eMAG and StartCo: green when connected, amber while not connected or when the connection ends within 30 days, red when a renewal or the check failed. Click it to open Settings, Invoices and taxes. Connect to ANAF can now come back to your Home Assistant address and finish by itself (no copying), and an ANAF refusal (access_denied) is explained.'},
   {v:'1.29.1',date:'2026-12-14',notes:'Connect to ANAF: the steps now follow the new SPV portal (Adaugare utilizator pentru API-uri, then Servicii, Profil OAuth).'},
   {v:'1.29.0',date:'2026-12-14',notes:'Connect to ANAF (Settings, Invoices and taxes): Atelier can now connect to ANAF for e-Factura with your own registered application (client ID and secret in the add-on Configuration) and one certificate login. The access renews by itself and keeps the connection going; Check the connection asks ANAF for your e-Factura messages of the last day. PFA details get a CIF field. Nothing is uploaded yet.'},
   {v:'1.28.0',date:'2026-12-14',notes:'Settings is split into tabs (General, Pricing and fees, eMAG and shipping, Invoices and taxes, Data and backups); the last tab you used is remembered. The dashboard chart now uses the full width, with a lei scale and grid lines, the Net line that was missing, and values when you hover a bar. Settings, Invoices: a Send invoices to ANAF e-Factura from Atelier switch, off by default (nothing is sent yet: the ANAF connection comes next).'},
@@ -345,8 +347,8 @@ function setServiceLight(id,name,conn){
   const el=document.getElementById(id);if(!el)return;
   if(!conn||conn.state==='off'){el.style.display='none';return;}
   el.style.display='';
-  el.querySelector('.dotmini').className='dotmini'+(conn.state==='ok'?' on':conn.state==='error'?' err':'');
-  el.querySelector('.svcLbl').textContent=name+(conn.state==='error'?' - not reachable':conn.state==='starting'?' - connecting':'');
+  el.querySelector('.dotmini').className='dotmini'+(conn.state==='ok'?' on':conn.state==='error'?' err':conn.state==='warn'?' save':'');
+  el.querySelector('.svcLbl').textContent=name+(conn.label?' - '+conn.label:conn.state==='error'?' - not reachable':conn.state==='starting'?' - connecting':'');
   el.title=name+': '+(conn.detail||conn.state);
 }
 async function loadServiceLights(){
@@ -357,7 +359,21 @@ async function loadServiceLights(){
   const was=STARTCO_ON;STARTCO_ON=!!(sc&&sc.configured);
   setServiceLight('svcStartco','StartCo',sc?(sc.configured?sc.connection:{state:'off'}):{state:'off'});
   if(was!==STARTCO_ON&&currentView==='orders')render();
+  let an=null;try{const r=await fetch('anaf/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store'});if(r.ok)an=await r.json();}catch(e){}
+  setServiceLight('svcAnaf','ANAF',anafLight(an,Date.now()/1000));
 }
+/* ANAF light: hidden until the client ID is set; amber while not connected or close to the end */
+function anafLight(an,now){
+  if(!an||an.ok===false||!an.configured)return {state:'off'};
+  if(!an.connected)return {state:'warn',label:'not connected',detail:'Settings > Invoices & taxes > Connect to ANAF'};
+  if(an.lastError)return {state:'error',label:'renewal failed',detail:an.lastError};
+  const t=an.lastTest;
+  if(t&&t.ok===false)return {state:'error',label:'no access',detail:t.detail||'ANAF refused the check'};
+  const days=Math.floor(((an.refreshUntil||0)-now)/86400);
+  if(days<=30)return {state:'warn',label:'ends in '+Math.max(0,days)+' d',detail:'Connect to ANAF again in Settings > Invoices & taxes'};
+  return {state:'ok',detail:'Connected until '+new Date(an.refreshUntil*1000).toLocaleDateString('en-GB')+(t?' · last check '+new Date(t.at*1000).toLocaleDateString('en-GB'):'')};
+}
+function openSettingsTab(tab){settingsTab=tab;try{localStorage.setItem('atelier-settings-tab',tab);}catch(e){}setView('settings');}
 let STARTCO_ON=false;
 function flashSaving(){const dot=document.getElementById('storDot');dot.className='dotmini save';}
 
@@ -773,7 +789,7 @@ function emagLink(p,key){
 }
 
 function migrate(d){
-  d.settings=Object.assign({efactura:{enabled:false},currency:'RON',profitPerHour:4,pfaTaxRate:10,lowStockThreshold:5,shippingThreshold:125,shippingMaxKg:10,incomeCountsStatuses:['Delivered','Shipped'],year:2026},d.settings||{});
+  d.settings=Object.assign({efactura:{enabled:false,callback:'ha'},currency:'RON',profitPerHour:4,pfaTaxRate:10,lowStockThreshold:5,shippingThreshold:125,shippingMaxKg:10,incomeCountsStatuses:['Delivered','Shipped'],year:2026},d.settings||{});
   d.platforms=d.platforms||[];d.geniusBands=d.geniusBands||[];d.products=d.products||[];
   d.orders=d.orders||[];d.inventory=d.inventory||[];d.expenses=d.expenses||[];
   d.tax=(d.tax&&typeof d.tax==='object')?d.tax:{};d.tax.years=d.tax.years||{};d.tax.properties=d.tax.properties||[];d.tax.contracts=d.tax.contracts||[];d.tax.pfa=d.tax.pfa||{};
@@ -2161,28 +2177,71 @@ function efacturaNote(){
     +' When it is on and connected, Atelier uploads each invoice it issues to e-Factura within the 5-working-day limit and keeps the answer from ANAF.';
 }
 function anafWhen(t){return t?new Date(t*1000).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—';}
+/* Callback for Connect: the Home Assistant panel address (https://<home>/<panel>/anaf/callback).
+   ANAF sends the login tab there; Home Assistant opens Atelier, which reads the code from the
+   tab's address and finishes by itself (anafCatchCallback). Null when HA is not on https. */
+function anafPanelBase(){
+  try{const t=window.top.location;if(t.protocol!=='https:')return null;
+    const m=t.pathname.match(/^\/hassio\/ingress\/([^/]+)/)||t.pathname.match(/^\/([^/]+)/);
+    return m?t.origin+'/'+m[1]:null;}catch(e){return null;}
+}
+function anafCloudCallback(){const b=anafPanelBase();return b?b+'/anaf/callback':null;}
+function anafMode(){const c=anafCloudCallback();return c&&((state.settings.efactura||{}).callback||'ha')==='ha'?'ha':'localhost';}
+async function anafStart(st){
+  const mode=anafMode();
+  const r=await haPost('anaf/authorize',mode==='ha'?{redirect:anafCloudCallback()}:{}).catch(()=>null);
+  if(!r||!r.ok){toast(r&&r.error?r.error:'Could not start');return false;}
+  window.open(r.url,'_blank','noopener');
+  if(mode==='ha'){ // the new tab finishes by itself; follow it here
+    const until=Date.now()+5*60000;
+    const tick=async()=>{const s2=await haPost('anaf/status').catch(()=>null);if(s2&&s2.connected&&(s2.connectedAt||0)>(st.connectedAt||0)){toast('Connected to ANAF');loadAnafPanel();return;}if(Date.now()<until&&document.getElementById('anafPanel'))setTimeout(tick,3000);};
+    setTimeout(tick,4000);
+  }
+  return mode;
+}
+async function anafCatchCallback(){
+  let t;try{t=window.top.location;}catch(e){return;}
+  if(!/\/anaf\/callback$/.test(t.pathname)||!/[?&](code|error)=/.test(t.search))return;
+  const href=t.href,base=anafPanelBase();
+  try{window.top.history.replaceState(null,'',base||'/');}catch(e){}   // the code is single-use: keep it out of history
+  const r=await haPost('anaf/connect',{reply:href}).catch(()=>null);
+  openSettingsTab('invoices');
+  if(r&&r.ok!==false&&r.connected){toast('Connected to ANAF');openModal('<h3>Connected to ANAF</h3><p class="note">Atelier now has its ANAF access. You can close this tab; the other one updates by itself.</p><div class="actions"><button class="btn" onclick="closeModal()">OK</button></div>');}
+  else openModal('<h3>ANAF connection not finished</h3><p class="note">'+escapeHtml((r&&r.error)||'Could not reach the Atelier service.')+'</p><div class="actions"><button class="btn" onclick="closeModal()">OK</button></div>');
+}
 async function loadAnafPanel(){
   const el=document.getElementById('anafPanel');if(!el)return;
   const st=await haPost('anaf/status').catch(()=>null);
+  setServiceLight('svcAnaf','ANAF',anafLight(st,Date.now()/1000));
   if(!st||st.ok===false){el.innerHTML='<div class="note">Could not reach the Atelier service'+(st&&st.error?': '+escapeHtml(st.error):'')+'.</div>';return;}
-  const red=escapeHtml(st.redirect||'');
+  const lh=escapeHtml(st.redirect||''),cb=anafCloudCallback(),cbh=escapeHtml(cb||'');
+  const cbRows=cb?`Callback URL 1 exactly <code>${cbh}</code> and Callback URL 2 <code>${lh}</code>`:`Callback URL 1 exactly <code>${lh}</code>`;
   if(!st.configured){el.innerHTML=`<div style="font-weight:600;margin-bottom:6px">Connect Atelier to ANAF</div>
     <ol style="margin:0 0 0 18px;padding:0;line-height:1.6">
       <li>Give your SPV account API rights (once): anaf.ro &gt; Servicii online &gt; <b>Înregistrare dezvoltatori aplicații</b> &gt; Înregistrare pentru API-uri &gt; <b>Adăugare utilizator pentru API-uri</b>. Enter your SPV user name and e-mail, then the code sent by e-mail. No certificate needed.</li>
-      <li>Log in to SPV. In the menu: <b>Servicii &gt; Profil OAuth</b> &gt; Înregistrare aplicație nouă: name <b>Atelier</b>, Servicii SPV <b>e-Factura</b>, Callback URL 1 exactly <code>${red}</code>, then <b>Generează Client ID</b>.</li>
+      <li>Log in to SPV. In the menu: <b>Servicii &gt; Profil OAuth</b> &gt; Înregistrare aplicație nouă: name <b>Atelier</b>, Servicii SPV <b>e-Factura</b>, ${cbRows}, then <b>Generează Client ID</b>.</li>
       <li>Click the application to see the <b>Client ID</b> and the <b>Client secret</b> (eye icon, copy icon). In Home Assistant: Settings &gt; Apps &gt; Atelier &gt; Configuration, paste them into <b>ANAF client ID</b> and <b>ANAF client secret</b>, save and restart the app.</li>
       <li>Come back here and click <b>Connect to ANAF</b>.</li></ol>`;return;}
-  if(!st.connected){el.innerHTML=`<div style="font-weight:600;margin-bottom:6px">Connect Atelier to ANAF</div>
+  if(!st.connected){
+    const mode=anafMode();
+    el.innerHTML=`<div style="font-weight:600;margin-bottom:6px">Connect Atelier to ANAF</div>
+    ${cb?`<div style="margin-bottom:8px"><div class="hint" style="margin-bottom:4px">Where ANAF sends you back (it must be one of the Callback URLs of your application in SPV &gt; Servicii &gt; Profil OAuth):</div>
+      <label class="row" style="gap:6px;align-items:center"><input type="radio" name="anMode" value="ha" ${mode==='ha'?'checked':''}> <code>${cbh}</code> <span class="hint">Home Assistant: Atelier finishes by itself (recommended)</span></label>
+      <label class="row" style="gap:6px;align-items:center"><input type="radio" name="anMode" value="localhost" ${mode==='localhost'?'checked':''}> <code>${lh}</code> <span class="hint">copy the address back by hand</span></label>
+      <div class="hint" style="margin-top:4px">An application's callbacks cannot be changed in SPV. If yours lists only the localhost address, register a new application with Callback URL 1 <code>${cbh}</code> and Callback URL 2 <code>${lh}</code>, put its Client ID and secret in the Configuration and restart the app.</div></div>`:''}
     <ol style="margin:0 0 8px 18px;padding:0;line-height:1.6">
       <li>Start vToken (certSIGN) and sign in to it, so the certificate is in Windows. Then click <b>Connect to ANAF</b>: ANAF's login opens in a new tab. Pick your certificate, confirm the code on your phone.</li>
-      <li>ANAF then sends that tab to <code>${red}</code>. The page will <b>not load</b>, that is expected: copy the whole address from the address bar (it contains <code>code=</code>).</li>
-      <li>Paste it in the box below <b>right away</b>: ANAF accepts the code for only about 60 seconds. Atelier finishes as soon as you paste. Too slow? Just click Connect to ANAF again.</li></ol>
+      ${mode==='ha'?`<li>ANAF sends that tab back to Home Assistant, which opens Atelier and finishes the connection. This panel turns green by itself.</li>`:`<li>ANAF then sends that tab to <code>${lh}</code>. The page will <b>not load</b>, that is expected: copy the whole address from the address bar (it contains <code>code=</code>).</li>
+      <li>Paste it in the box below <b>right away</b>: ANAF accepts the code for only about 60 seconds. Atelier finishes as soon as you paste. Too slow? Just click Connect to ANAF again.</li>`}</ol>
     <div class="row" style="gap:8px;align-items:center"><button class="btn" id="anConnect">Connect to ANAF</button></div>
-    <div class="row" style="gap:8px;align-items:center;margin-top:8px"><input id="anReply" style="flex:1;min-width:240px" placeholder="${red}?code=..."><button class="btn ghost" id="anFinish">Finish</button></div>
+    ${mode==='ha'?'':`<div class="row" style="gap:8px;align-items:center;margin-top:8px"><input id="anReply" style="flex:1;min-width:240px" placeholder="${lh}?code=..."><button class="btn ghost" id="anFinish">Finish</button></div>`}
     <div class="hint" id="anOut" style="margin-top:6px">${st.lastError?escapeHtml(st.lastError):''}</div>`;
-    document.getElementById('anConnect').onclick=async()=>{const r=await haPost('anaf/authorize').catch(()=>null);if(!r||!r.ok){toast(r&&r.error?r.error:'Could not start');return;}window.open(r.url,'_blank','noopener');document.getElementById('anOut').textContent='ANAF login opened in a new tab. After approving, paste the address here.';};
-    document.getElementById('anReply').addEventListener('paste',()=>setTimeout(()=>{if(/code=/.test(val('anReply')))document.getElementById('anFinish').click();},50));
-    document.getElementById('anFinish').onclick=async()=>{const out=document.getElementById('anOut');out.textContent='Connecting…';const r=await haPost('anaf/connect',{reply:val('anReply')}).catch(()=>null);if(!r||r.ok===false){out.textContent=(r&&r.error)||'Could not reach the Atelier service.';return;}toast('Connected to ANAF');loadAnafPanel();};
+    el.querySelectorAll('input[name=anMode]').forEach(x=>x.onchange=()=>{state.settings.efactura=Object.assign({},state.settings.efactura,{callback:x.value});save();loadAnafPanel();});
+    document.getElementById('anConnect').onclick=async()=>{const m=await anafStart(st);if(m)document.getElementById('anOut').textContent=m==='ha'?'ANAF login opened in a new tab. Waiting for it to come back…':'ANAF login opened in a new tab. After approving, paste the address here.';};
+    if(mode!=='ha'){
+      document.getElementById('anReply').addEventListener('paste',()=>setTimeout(()=>{if(/(code|error)=/.test(val('anReply')))document.getElementById('anFinish').click();},50));
+      document.getElementById('anFinish').onclick=async()=>{const out=document.getElementById('anOut');out.textContent='Connecting…';const r=await haPost('anaf/connect',{reply:val('anReply')}).catch(()=>null);if(!r||r.ok===false){out.textContent=(r&&r.error)||'Could not reach the Atelier service.';return;}toast('Connected to ANAF');loadAnafPanel();};
+    }
     return;}
   const t=st.lastTest;
   el.innerHTML=`<div>ANAF: <b style="color:var(--ok)">connected</b> <span class="hint">since ${anafWhen(st.connectedAt)} · access renews by itself (now until ${anafWhen(st.accessUntil)}), and each renewal extends the connection (now until ${anafWhen(st.refreshUntil)})</span></div>
@@ -2191,7 +2250,7 @@ async function loadAnafPanel(){
     <div class="row" style="gap:8px;margin-top:10px"><button class="btn sm" id="anTest">Check the connection</button><button class="btn sm ghost" id="anRe">Connect again</button><button class="btn sm ghost" id="anOff">Disconnect</button></div>
     <div class="hint" id="anOut" style="margin-top:6px"></div>`;
   document.getElementById('anTest').onclick=async()=>{const out=document.getElementById('anOut');out.textContent='Asking ANAF…';const r=await haPost('anaf/test').catch(()=>null);if(!r||r.ok===false){out.textContent=(r&&r.error)||'Could not reach the Atelier service.';return;}toast('ANAF answered');loadAnafPanel();};
-  document.getElementById('anRe').onclick=()=>openConfirm('Connect to ANAF again? The current connection stays until the new one is finished.',async()=>{const r=await haPost('anaf/authorize').catch(()=>null);if(!r||!r.ok){toast(r&&r.error?r.error:'Could not start');return;}window.open(r.url,'_blank','noopener');openModal(`<h3>Finish the ANAF connection</h3><p class="note">After the certificate login ANAF sends the new tab to <code>${red}</code>, which does not load. Copy the whole address and paste it here right away (ANAF accepts it for about 60 seconds).</p><input id="anReply2" style="width:100%" placeholder="${red}?code=..."><div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="anFin2">Finish</button></div>`);document.getElementById('anFin2').onclick=async()=>{const r2=await haPost('anaf/connect',{reply:val('anReply2')}).catch(()=>null);if(!r2||r2.ok===false){toast((r2&&r2.error)||'Could not connect');return;}closeModal();toast('Connected to ANAF');loadAnafPanel();};});
+  document.getElementById('anRe').onclick=()=>openConfirm('Connect to ANAF again? The current connection stays until the new one is finished.',async()=>{const m=await anafStart(st);if(m==='localhost'){openModal(`<h3>Finish the ANAF connection</h3><p class="note">After the certificate login ANAF sends the new tab to <code>${lh}</code>, which does not load. Copy the whole address and paste it here right away (ANAF accepts it for about 60 seconds).</p><input id="anReply2" style="width:100%" placeholder="${lh}?code=..."><div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="anFin2">Finish</button></div>`);document.getElementById('anFin2').onclick=async()=>{const r2=await haPost('anaf/connect',{reply:val('anReply2')}).catch(()=>null);if(!r2||r2.ok===false){toast((r2&&r2.error)||'Could not connect');return;}closeModal();toast('Connected to ANAF');loadAnafPanel();};}else if(m)toast('ANAF login opened in a new tab');});
   document.getElementById('anOff').onclick=()=>openConfirm('Disconnect Atelier from ANAF? Atelier forgets its ANAF tokens; connecting again needs a certificate login.',async()=>{await haPost('anaf/disconnect').catch(()=>null);toast('Disconnected');loadAnafPanel();});
 }
 function bindEfactura(){
@@ -2276,7 +2335,7 @@ window.setView=setView;window.closeModal=closeModal;
 new MutationObserver(()=>labelTables(content)).observe(content,{childList:true,subtree:true});
 const _bv=document.getElementById('brandVer');if(_bv){_bv.textContent='v'+APP_VERSION;_bv.onclick=showChangelog;}
 document.title='Atelier (HA) v'+APP_VERSION;
-(async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();if(HA_BUILD){setInterval(haPoll,15000);loadServiceLights();setInterval(loadServiceLights,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)haPoll();});}})();
+(async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();if(HA_BUILD){anafCatchCallback();setInterval(haPoll,15000);loadServiceLights();setInterval(loadServiceLights,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)haPoll();});}})();
 </script>
 </body>
 </html>

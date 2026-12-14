@@ -69,6 +69,8 @@ def parse_reply(text):
     if "=" in q:
         params = urllib.parse.parse_qs(q.split("#", 1)[0])
         if params.get("error"):
+            if params["error"][0] == "access_denied" and not params.get("error_description"):
+                raise AnafError(ACCESS_DENIED)
             raise AnafError("ANAF said: %s" % (params.get("error_description") or params["error"])[0])
         code = (params.get("code") or [""])[0]
         state = (params.get("state") or [""])[0]
@@ -77,6 +79,25 @@ def parse_reply(text):
     if not code:
         raise AnafError("No code in that address. Copy the whole address from the browser's address bar.")
     return code, state
+
+
+def valid_redirect(url):
+    """A callback Atelier may ask ANAF for: https, ending in /anaf/callback (the Home Assistant
+    panel address, where the app picks up the code). None when not acceptable."""
+    url = (url or "").strip()
+    try:
+        u = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    if u.scheme != "https" or not u.netloc or u.query or u.fragment or not u.path.endswith("/anaf/callback"):
+        return None
+    return url
+
+
+ACCESS_DENIED = ("ANAF refused the login (access_denied), so it sent no code. Possible reasons: the login "
+                 "was cancelled, the certificate picked is not the one of your SPV account, or that SPV "
+                 "account has no API rights yet (Adaugare utilizator pentru API-uri). Check that vToken "
+                 "shows your certificate, then click Connect to ANAF again.")
 
 
 class Anaf:
@@ -127,18 +148,23 @@ class Anaf:
                 "lastTest": st.get("last_test"), "lastError": st.get("last_error")}
 
     # ---------- connect ----------
-    def authorize_url(self):
-        """The ANAF login address for Connect (a fresh state each time)."""
+    def authorize_url(self, redirect=None):
+        """The ANAF login address for Connect (a fresh state each time).
+
+        redirect: the callback to use this time, e.g. the Home Assistant address
+        https://<home>/<panel>/anaf/callback, where Atelier finishes by itself. It must be one of
+        the callback URLs registered with the application on anaf.ro. Default: the localhost one."""
         if not self.configured():
             raise AnafError("Add the ANAF client ID and client secret in the add-on Configuration first.")
+        redirect = valid_redirect(redirect) or self.redirect_uri
         with self._lock:
             state = secrets.token_urlsafe(16)
-            self.st["pending"] = {"state": state, "at": self.clock()}
+            self.st["pending"] = {"state": state, "at": self.clock(), "redirect": redirect}
             self._save()
         q = urllib.parse.urlencode({"response_type": "code", "client_id": self.client_id,
-                                    "redirect_uri": self.redirect_uri, "token_content_type": "jwt",
+                                    "redirect_uri": redirect, "token_content_type": "jwt",
                                     "state": state})
-        return {"ok": True, "url": AUTH_URL + "?" + q, "redirect": self.redirect_uri}
+        return {"ok": True, "url": AUTH_URL + "?" + q, "redirect": redirect}
 
     def connect(self, pasted):
         if not self.configured():
@@ -151,7 +177,7 @@ class Anaf:
             if pend and self.clock() - (pend.get("at") or 0) > STATE_TTL:
                 raise AnafError("This Connect is more than an hour old. Click Connect to ANAF again.")
             tok = self._token({"grant_type": "authorization_code", "code": code,
-                               "redirect_uri": self.redirect_uri})
+                               "redirect_uri": pend.get("redirect") or self.redirect_uri})
             self._store(tok)
             self.st.pop("pending", None)
             self.st["connected_at"] = self.clock()
