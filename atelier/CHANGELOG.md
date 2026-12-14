@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.34.0 (2026-12-14)
+
+- Atelier issues its own invoices from 1 January 2027: the 🧾 button on an order shows the invoice it would get (lines from the eMAG order in its currency, delivery fee, voucher, buyer from the eMAG billing data) and issues it with the next number of the year (F-AV-20270001 ...). Print or save it as PDF, download the e-Factura XML (UBL CIUS-RO, checked against ANAF), ask ANAF's validator, or cancel it with a storno invoice. Optionally the invoice is issued by itself when the shipping label is made. Seller details in Settings > Invoices & taxes. Sending to ANAF comes with the ANAF connection.
+- New expense type Cheltuială nedeductibilă (alta), for business payments the law does not allow to deduct (as in StartCo).
+
 ## 1.33.0 (2026-12-14)
 
 - PFA registers on the Taxes page, for the year shown: Registrul-jurnal de încasări și plăți (every collection and payment by date, cash or bank, with month and year totals), Registrul de evidență fiscală (gross income, deductible expenses by category, net income, the same figures as the D212) and Jurnal de vânzări (invoices issued). Each one prints (Save as PDF) or downloads as CSV for Excel. Expenses get a Supplier and Paid by (bank or cash) field, and PFA details a Name of the PFA for the register headers.

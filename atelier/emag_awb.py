@@ -411,6 +411,14 @@ class Labels:
         out = {"ok": True, "awb": awb, "printed": False}
         if do_print:
             out.update(self._print(awb, country, force))
+        hook = getattr(self, "after_create", None)
+        if hook:                            # e.g. issue the invoice; never fails the label
+            try:
+                number = hook(order_id, country)
+                if number:
+                    out["invoice"] = number
+            except Exception as e:
+                log("after-label step failed for order %s: %s" % (order_id, e))
         return out
 
     def _save(self, client, payload, country, order_id):

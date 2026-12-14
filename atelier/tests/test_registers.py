@@ -158,7 +158,7 @@ class DeductionTests(unittest.TestCase):
         self.assertFalse(t["car"]["full"])
 
     def test_not_deductible(self):
-        out, t = ded([ex(50, "sponsorship"), ex(70, "state"), ex(10, "personal"), ex(5, "stocks")])
+        out, t = ded([ex(50, "sponsorship"), ex(70, "state"), ex(10, "personal"), ex(8, "nondeductible"), ex(5, "stocks")])
         self.assertEqual(out["total"], 5)
         self.assertEqual(t["state"]["paid"], 70)
 

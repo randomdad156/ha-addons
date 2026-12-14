@@ -235,10 +235,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.33.0';
+const APP_VERSION='1.34.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.34.0',date:'2026-12-14',notes:'Atelier issues its own invoices from 1 January 2027: the 🧾 button on an order shows the invoice it would get (lines from the eMAG order in its currency, delivery fee, voucher, buyer from the eMAG billing data) and issues it with the next number of the year (F-AV-20270001 ...). Print or save it as PDF, download the e-Factura XML (UBL CIUS-RO, checked against ANAF), ask ANAFs validator, or cancel it with a storno invoice. Optionally the invoice is issued by itself when the shipping label is made. Seller details in Settings > Invoices & taxes. Sending to ANAF comes with the ANAF connection. New expense type Cheltuială nedeductibilă (alta), for business payments the law does not allow to deduct (as in StartCo).'},
   {v:'1.33.0',date:'2026-12-14',notes:'Every expense gets a type for tax (art. 68 Codul fiscal) and counts only as far as the law allows: stocks, services and the like in full, a car at 50% (or a business share you set), protocol up to 2% of the base, pension, health insurance and sport up to their EUR caps, fixed assets from 5000 lei amortised over their useful life, sponsorship and taxes not at all. The Taxes page shows the deductible amount by type and the fiscal register splits fully and limited deductible expenses. From 2027 every approved expense with a document number counts for tax (Atelier keeps the books). PFA registers on the Taxes page, for the year shown: Registrul-jurnal de încasări și plăți (every collection and payment by date, cash or bank, with month and year totals), Registrul de evidență fiscală (gross income, deductible expenses by category, net income, the same figures as the D212) and Jurnal de vânzări (invoices issued). Each one prints (Save as PDF) or downloads as CSV for Excel. Expenses get a Supplier and Paid by (bank or cash) field, and PFA details a Name of the PFA for the register headers.'},
   {v:'1.32.0',date:'2026-12-14',notes:'Notifications page (bell in the sidebar, with a red count): every phone notification from Atelier is kept there as a message, unread until you read it, and work that needs you stays as a to-do until it is done, then closes by itself. To-dos: bills to approve (eMAG invoices added by a payout import now wait for your approval and count on the Taxes page only once approved; Reject keeps them as not deductible), the collection to record after each eMAG payout (one click marks its invoices collected on the payout date), and a reminder to import the eMAG payout when none came for 16 days while delivered orders wait.'},
   {v:'1.31.0',date:'2026-12-14',notes:'StartCo connection removed (its API needs a paid plan): no StartCo API key option, StartCo light, StartCo invoice settings, invoice button in Orders or Check in StartCo on Expenses any more. Your data stays as it is: invoices and expense links copied from StartCo still count on the Taxes page. Atelier will issue invoices itself with e-Factura.'},
@@ -1058,6 +1059,7 @@ const EXPENSE_TYPES=[
   ['sponsorship','Sponsorizare, mecenat, donații',{none:true},'Not deductible (art. 68 (7) e, k3).'],
   ['state','Impozit pe venit, CAS, CASS, amenzi',{none:true},'Not deductible here (art. 68 (7) c, f): CAS and CASS are handled on the D212.'],
   ['personal','Uz personal',{none:true},'Not deductible (art. 68 (7) a).'],
+  ['nondeductible','Cheltuială nedeductibilă (alta)',{none:true},'Not deductible: a payment of the business that the law does not allow to deduct.'],
   ['other','Alte cheltuieli ale activității',{pct:100},'Fully deductible when it is for the activity.'],
 ];
 const EXPENSE_TYPE=Object.fromEntries(EXPENSE_TYPES.map(t=>[t[0],{key:t[0],label:t[1],rule:t[2],help:t[3]}]));
@@ -1443,7 +1445,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
       <td><select class="statussel b-${(o.status||'').replace(' ','')}" data-status="${o.id}" title="Change status">${statuses.map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select>${trackLine(o)}${pickupLine(o)}${returnLine(o)}</td>
       <td class="num">${(function(){const it=orderItems(o);if(it.length===1)return fmt(it[0].itemSellPrice)+'<div style="color:var(--muted);font-size:11px">'+fmt(orderTotal(o))+'</div>';return it.map(i=>'<div style="color:var(--muted);font-size:11px">'+(+i.quantity||0)+'\u00d7 '+fmt(i.itemSellPrice)+'</div>').join('')+'<div>'+fmt(orderTotal(o))+'</div>';})()}${chargesLine(o)}</td>
       <td class="wrap">${contactCell(o)}</td>
-      <td class="acts"><div class="actrow"><span class="payslot">${payDot(o)}</span>${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></div></td>
+      <td class="acts"><div class="actrow"><span class="payslot">${payDot(o)}</span>${HA_BUILD&&o.emag&&(o.emag.awb||!(o.tracking&&o.tracking.number))?`<button class="iconbtn" data-awb="${o.id}" title="${o.emag.awb?'Reprint shipping label':'Create shipping label'}">${o.emag.awb?'🏷️':'📦'}</button> `:''}${HA_BUILD?`<button class="iconbtn" data-inv="${o.id}" title="${o.invoice&&o.invoice.number?'Invoice '+escapeHtml(o.invoice.number):'Issue the invoice'}">🧾</button> `:''}<button class="iconbtn" data-edit="${o.id}">✎</button> <button class="iconbtn" data-del="${o.id}">🗑</button></div></td>
     </tr>`).join(''):`<tr><td colspan="8" class="empty">No orders match.</td></tr>`}
   </tbody></table></div></div>`;
   document.getElementById('oq').oninput=e=>{f.q=e.target.value;renderOrders();const el=document.getElementById('oq');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(_){}}};
@@ -1457,6 +1459,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   content.querySelectorAll('th[data-s]').forEach(th=>th.onclick=()=>{const s=th.dataset.s;if(f.sort===s)f.dir*=-1;else{f.sort=s;f.dir=1;}renderOrders();});
   content.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>orderModal(b.dataset.edit));
   content.querySelectorAll('[data-awb]').forEach(b=>b.onclick=()=>awbDialog(b.dataset.awb));
+  content.querySelectorAll('[data-inv]').forEach(b=>b.onclick=()=>invoiceDialog(b.dataset.inv));
   content.querySelectorAll('[data-trk]').forEach(b=>b.onclick=()=>trackDialog(b.dataset.trk));
   content.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>confirmDel('order',b.dataset.del));
   content.querySelectorAll('select[data-status]').forEach(sel=>sel.onchange=()=>{const o=state.orders.find(x=>x.id===sel.dataset.status);if(o){o.status=sel.value;sel.className='statussel b-'+sel.value.replace(' ','');save();toast('Status → '+sel.value);}});
@@ -2079,6 +2082,76 @@ function taxPrint(y,who){
   setTimeout(()=>{try{f.contentWindow.focus();f.contentWindow.print();}catch(e){toast('Could not open the print dialog: '+e.message);}},300);
 }
 
+/* ---- Own invoices (server: invoices.py; from 1 January 2027) ---- */
+const RO_COUNTIES=['Alba','Arad','Argeș','Bacău','Bihor','Bistrița-Năsăud','Botoșani','Brăila','Brașov','București','Buzău','Călărași','Caraș-Severin','Cluj','Constanța','Covasna','Dâmbovița','Dolj','Galați','Giurgiu','Gorj','Harghita','Hunedoara','Ialomița','Iași','Ilfov','Maramureș','Mehedinți','Mureș','Neamț','Olt','Prahova','Sălaj','Satu Mare','Sibiu','Suceava','Teleorman','Timiș','Tulcea','Vâlcea','Vaslui','Vrancea'];
+function invMoney(x,cur){return (+x||0).toLocaleString('ro-RO',{minimumFractionDigits:2,maximumFractionDigits:2})+(cur===''?'':' '+(cur||'RON'));}
+function invParty(p,title){p=p||{};const ad=[p.street,p.city,p.county,p.zip,p.country&&p.country!=='RO'?p.country:''].filter(Boolean).map(escapeHtml).join(', ');
+  return `<div class="party"><div class="pt">${title}</div><b>${escapeHtml(p.name||'')}</b>${p.code?'<br>CIF: '+escapeHtml(p.code):''}${p.regCom?'<br>Nr. Reg. Com.: '+escapeHtml(p.regCom):''}${ad?'<br>'+ad:''}${p.iban?'<br>IBAN: '+escapeHtml(p.iban)+(p.bank?' ('+escapeHtml(p.bank)+')':''):''}${p.email?'<br>'+escapeHtml(p.email):''}</div>`;}
+function invoiceHtml(inv){
+  const cur=inv.currency||'RON',st=!!inv.stornoOf;
+  const rows=(inv.lines||[]).map((l,k)=>`<tr><td class="v">${k+1}</td><td>${escapeHtml(l.name)}</td><td>buc</td><td class="v">${l.qty}</td><td class="v">${invMoney(l.price,'')}</td><td class="v">${invMoney(l.amount,'')}</td></tr>`).join('');
+  const body=`<div class="hd"><div><h1>${st?'FACTURĂ STORNO':'FACTURĂ'}</h1><div>Seria și nr.: <b>${escapeHtml(inv.number||'(neemisă)')}</b><br>Data: <b>${regDay(inv.date)}</b>${st?'<br>Stornează factura '+escapeHtml(inv.stornoOf.number)+' din '+regDay(inv.stornoOf.date):''}<br>Moneda: ${escapeHtml(cur)}</div></div></div>
+    <div class="parties">${invParty(inv.seller,'Furnizor')}${invParty(inv.buyer,'Cumpărător')}</div>
+    <table><thead><tr><th>Nr.</th><th>Denumirea produselor sau a serviciilor</th><th>U.M.</th><th>Cant.</th><th>Preț unitar</th><th>Valoare</th></tr></thead><tbody>${rows}
+    ${inv.allowance?`<tr><td></td><td>${inv.allowance>0?'Reducere (voucher)':'Stornare reducere (voucher)'}</td><td></td><td></td><td></td><td class="v">${invMoney(-inv.allowance,'')}</td></tr>`:''}
+    <tr class="tot"><td colspan="5">Total de plată</td><td class="v">${invMoney(inv.total,cur)}</td></tr></tbody></table>
+    ${cur!=='RON'&&inv.rate?`<div class="note">Echivalent: ${invMoney(inv.ron,'RON')} (curs BNR ${inv.rate} RON/${escapeHtml(cur)}).</div>`:''}
+    <div class="note">${escapeHtml(inv.note||'')}</div>
+    <div class="note">Factura circulă fără semnătură și ștampilă. Originalul este factura electronică din sistemul RO e-Factura.</div>`;
+  return regPage(body,false).replace('</style>','.parties{display:flex;gap:16px;margin:12px 0}.party{flex:1;border:1px solid #444;padding:8px;font-size:10px;line-height:1.45}.pt{font-weight:bold;text-transform:uppercase;font-size:9px;color:#333;margin-bottom:4px}h1{text-align:left}</style>');
+}
+function invDownload(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+function invLinesTable(inv){const cur=inv.currency;return `<div class="tablewrap"><table><thead><tr><th>Line</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead><tbody>
+  ${(inv.lines||[]).map(l=>`<tr><td>${escapeHtml(l.name)}</td><td class="num">${l.qty}</td><td class="num">${fmt(l.price)}</td><td class="num">${fmt(l.amount)}</td></tr>`).join('')}
+  ${inv.allowance?`<tr><td>Voucher</td><td></td><td></td><td class="num">${fmt(-inv.allowance)}</td></tr>`:''}
+  <tr><td><b>Total</b></td><td></td><td></td><td class="num"><b>${fmt(inv.total)} ${escapeHtml(cur)}</b>${cur!=='RON'&&inv.ron!=null?'<div class="note">'+fmt(inv.ron)+' lei at BNR '+inv.rate+'</div>':''}</td></tr></tbody></table></div>`;}
+async function invoiceDialog(id){
+  const o=state.orders.find(x=>x.id===id);if(!o)return;const inv=o.invoice||{};
+  if(inv.number&&inv.source!=='Atelier'){openModal(`<h3>Invoice ${escapeHtml(inv.number)}</h3><div class="note">Issued in StartCo on ${escapeHtml(roDate(inv.date||''))}, ${fmt(inv.ron)} lei${inv.storno?' · cancelled by '+escapeHtml(inv.storno.number):''}. Open it in StartCo to print it; Atelier issues invoices from 1 January 2027.</div><div class="actions"><button class="btn" onclick="closeModal()">Close</button></div>`);return;}
+  if(inv.number){
+    const st=inv.storno,ef=(inv.efactura||{}).status||'waiting';
+    openModal(`<h3>Invoice ${escapeHtml(inv.number)} <span class="hint">${escapeHtml(roDate(inv.date))}</span></h3>
+      <div class="note" style="margin-bottom:8px">${escapeHtml((inv.buyer||{}).name||'')} · e-Factura: ${ef==='waiting'?'⏳ not sent yet (sending comes with the ANAF connection; the law gives 5 working days)':escapeHtml(ef)}${st?' · <b>cancelled by '+escapeHtml(st.number)+'</b> ('+escapeHtml(roDate(st.date))+')':''}</div>
+      ${invLinesTable(inv)}
+      <div id="invMsg" class="note" style="margin-top:8px"></div>
+      <div class="actions" style="flex-wrap:wrap">
+        <button class="btn ghost" onclick="closeModal()">Close</button>
+        ${st?'':'<button class="btn ghost" id="invStorno">Cancel the invoice (storno)</button>'}
+        <button class="btn ghost" id="invCheck">Check with ANAF</button>
+        <button class="btn ghost" id="invXml">e-Factura XML</button>
+        ${st?'<button class="btn ghost" id="invPrintSt">Print storno</button>':''}
+        <button class="btn" id="invPrint">Print / PDF</button></div>`,true);
+    const msg=document.getElementById('invMsg');
+    document.getElementById('invPrint').onclick=()=>regPrintHtml(invoiceHtml(inv));
+    if(st)document.getElementById('invPrintSt').onclick=()=>regPrintHtml(invoiceHtml(st));
+    document.getElementById('invXml').onclick=async()=>{const j=await haPost('invoice/xml',{order:id});if(!j.ok){toast(j.error||'No XML');return;}invDownload(j.name,j.xml,'application/xml');
+      if(st){const k=await haPost('invoice/xml',{order:id,storno:true});if(k.ok)invDownload(k.name,k.xml,'application/xml');}};
+    document.getElementById('invCheck').onclick=async()=>{msg.textContent='Asking ANAF…';const j=await haPost('invoice/validate',{order:id});
+      msg.innerHTML=!j.ok?'⚠️ '+escapeHtml(j.error||'ANAF did not answer'):j.valid?'✅ ANAF validator: the e-Factura XML is valid.':'⚠️ ANAF found problems:<br>'+j.messages.map(escapeHtml).join('<br>');};
+    const sb=document.getElementById('invStorno');if(sb)sb.onclick=()=>openConfirm('Cancel invoice '+inv.number+'? Atelier issues a storno invoice with the next number, dated today. It cannot be undone.',async()=>{
+      const j=await haPost('invoice/storno',{order:id});if(!j.ok){toast(j.error||'Not cancelled');return;}await haPoll();toast('Storno '+j.storno.number+' issued');invoiceDialog(id);});
+    return;
+  }
+  const local=!o.emag,b=o.buyer||{};
+  openModal(`<h3>Invoice for this order</h3>
+    ${local?`<div class="grid2"><label class="fld">Buyer<input id="ib_name" value="${escapeHtml(b.name||o.pointOfContact||'')}"></label><label class="fld">Fiscal code (companies only)<input id="ib_code" value="${escapeHtml(b.code||'')}"></label>
+      <label class="fld">Street and number<input id="ib_street" value="${escapeHtml(b.street||'')}"></label><label class="fld">City<input id="ib_city" value="${escapeHtml(b.city||'')}"></label>
+      <label class="fld">County<input id="ib_county" list="ib_counties" value="${escapeHtml(b.county||'')}"><datalist id="ib_counties">${RO_COUNTIES.map(c=>`<option>${c}</option>`).join('')}</datalist></label>
+      <div class="row" style="align-items:end"><button class="btn sm ghost" id="ib_save">Save buyer</button></div></div>`:''}
+    <div id="invBody" class="note" style="margin-top:8px">Preparing the invoice…</div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="invIssue" disabled>Issue invoice</button></div>`,true);
+  const body=document.getElementById('invBody'),btn=document.getElementById('invIssue');
+  const load=async()=>{body.textContent='Preparing the invoice…';btn.disabled=true;const j=await haPost('invoice/preview',{order:id});
+    if(!j.ok){body.innerHTML='⚠️ '+escapeHtml(j.error||'Could not prepare the invoice');return;}
+    const v=j.invoice;body.innerHTML=`<div style="margin-bottom:6px">Will be <b>${escapeHtml(v.next)}</b>, dated ${escapeHtml(roDate(v.date))}, to <b>${escapeHtml(v.buyer.name)}</b>${v.buyer.code?' (CIF '+escapeHtml(v.buyer.code)+')':''} · ${escapeHtml([v.buyer.street,v.buyer.city,v.buyer.county,v.buyer.country].filter(Boolean).join(', '))}</div>${invLinesTable(v)}
+      ${j.problems.length?'<div style="margin-top:8px;color:var(--warn,#c80)">⚠️ '+j.problems.map(escapeHtml).join('<br>⚠️ ')+'</div>':''}`;
+    btn.disabled=!!j.problems.length;btn.textContent='Issue invoice '+v.next;};
+  if(local)document.getElementById('ib_save').onclick=async()=>{const g=k=>val('ib_'+k).trim();o.buyer={name:g('name'),code:g('code'),street:g('street'),city:g('city'),county:g('county'),country:'RO'};save();await haFlush();load();};
+  btn.onclick=async()=>{btn.disabled=true;const j=await haPost('invoice/issue',{order:id});if(!j.ok){toast(j.error||'Not issued');btn.disabled=false;return;}
+    await haPoll();toast('Invoice '+j.invoice.number+' issued');invoiceDialog(id);};
+  load();
+}
+
 /* ---- PFA registers (Taxes page): print or CSV ---- */
 function regLei(n){return (+n||0).toLocaleString('ro-RO',{minimumFractionDigits:2,maximumFractionDigits:2});}
 function regDay(d){return d?String(d).split('-').reverse().join('.'):'';}
@@ -2365,6 +2438,17 @@ function renderSettings(){
     <h2>Shipping labels <span class="hint">eMAG AWB</span></h2>
     <div id="shippingPanel" class="note">Loading…</div>
   </div>
+  ${HA_BUILD?`<div class="panel">
+    <h2>Invoices you issue <span class="hint">Atelier issues them from 1 January 2027 &middot; series F-AV-&lt;year&gt;</span></h2>
+    ${(function(){const v=s.invoicing||{},f=(id,l,k,ph)=>`<label class="fld">${l}<input id="${id}" value="${escapeHtml(v[k]||'')}" placeholder="${ph||''}"></label>`;
+      return `<div class="grid2">${f('inv_street','Street and number (registered office)','street','Str. Exemplu nr. 1')}${f('inv_city','City','city','Cluj-Napoca')}
+      <label class="fld">County<input id="inv_county" list="inv_counties" value="${escapeHtml(v.county||'')}" placeholder="Cluj"><datalist id="inv_counties">${RO_COUNTIES.map(c=>`<option>${c}</option>`).join('')}</datalist></label>
+      ${f('inv_zip','Postal code','zip','')}${f('inv_reg','Trade register number (ONRC)','regCom','F12/…/2025')}${f('inv_email','E-mail on the invoice (optional)','email','')}
+      ${f('inv_iban','IBAN (optional)','iban','RO..')}${f('inv_bank','Bank (optional)','bank','')}</div>
+      <label class="pill" style="display:inline-block;margin-top:12px"><input type="checkbox" id="inv_auto" ${v.auto?'checked':''}> Issue the invoice by itself when a shipping label is made (eMAG orders)</label>
+      <div class="note" style="margin-top:8px">The seller name and CIF come from <b>PFA details</b> below. Not a VAT payer: invoices carry no VAT and the art. 310 note. ${Object.entries((state.invoicing||{}).counters||{}).map(([k,n])=>'Last number in '+escapeHtml(k)+': '+escapeHtml(k)+String(n).padStart(4,'0')+'.').join(' ')||'No invoice issued by Atelier yet.'}</div>
+      <div class="row" style="margin-top:12px"><button class="btn sm" id="inv_save">Save invoicing details</button></div>`;})()}
+  </div>`:''}
   <div class="panel">
     <h2>Invoices <span class="hint">ANAF e-Factura &middot; replaces StartCo</span></h2>
     <div>
@@ -2395,6 +2479,7 @@ function renderSettings(){
     <div class="row" style="margin-bottom:12px"><button class="btn" id="b_now">Back up now</button></div>
     <div id="backupList" class="note">Loading…</div>
   </div>`;
+  {const _is=document.getElementById('inv_save');if(_is)_is.onclick=()=>{const g=id=>val(id).trim();state.settings.invoicing=Object.assign({},state.settings.invoicing||{},{street:g('inv_street'),city:g('inv_city'),county:g('inv_county'),zip:g('inv_zip'),regCom:g('inv_reg'),email:g('inv_email'),iban:g('inv_iban').replace(/\s/g,''),bank:g('inv_bank'),auto:document.getElementById('inv_auto').checked});save();toast('Invoicing details saved');};}
   {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={name:val('pf_name').trim(),cif:val('pf_cif').replace(/\D/g,''),activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
   document.getElementById('s_save').onclick=()=>{
     s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.productLowStock=val('s_plow')===''?3:Math.max(0,+val('s_plow')||0);s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;

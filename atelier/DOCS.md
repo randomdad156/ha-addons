@@ -329,6 +329,28 @@ The minimum wage used is the one in force on 1 January of the income year (4,050
 and 2026); change it on the page for later years. These are general rules worked out by Atelier,
 not tax advice: check the figures against the form before filing.
 
+## Invoices you issue (from 1 January 2027)
+
+From 1 January 2027 Atelier issues the invoices (2026 stays in StartCo). Set it up once in
+**Settings > Invoices & taxes**: the **PFA details** (name, CIF) and **Invoices you issue**
+(registered office street, city, county, trade register number; IBAN and e-mail optional).
+
+- **🧾 on an order** shows the invoice it would get: the lines from the eMAG order as the customer
+  paid (products, delivery fee as *Transport*, vouchers as a discount), in the order's currency
+  (RON, EUR for eMAG BG, HUF for eMAG HU, with the RON amount at the BNR rate), and the buyer from
+  the eMAG billing details (a company with its fiscal code). Local orders take the buyer you type.
+  **Issue invoice** gives it the next number of the year: series `F-AV-<year>`, numbers
+  `F-AV-20270001`, `F-AV-20270002` ... one sequence per year, never reused.
+- An issued invoice can be printed (*Save as PDF*), downloaded as **e-Factura XML** (UBL 2.1,
+  CIUS-RO 1.0.1; not a VAT payer: category O with the art. 310 note), checked with **ANAF's
+  validator** (sends the XML to ANAF's public check), or **cancelled**: a storno invoice with the
+  next number and negative quantities, referring to the first one.
+- **Issue the invoice by itself when a shipping label is made** (setting): after each eMAG AWB
+  the order gets its invoice; if something is missing you get a notification and issue it by hand.
+- Issued invoices count as income at their RON value (Taxes, registers, Jurnal de vânzări).
+- Sending to ANAF e-Factura (within 5 working days) comes with the ANAF connection; until then each
+  invoice shows *not sent yet*.
+
 ## Expense types and deduction limits
 
 Each expense has a **Type, for tax** (in its editor), which decides how much of it counts as a
@@ -348,7 +370,7 @@ category: services (eMAG fees, shipping), stocks (materials, packaging) or other
 | Professional association fees | up to 4,000 EUR a year |
 | Mandatory professional contributions | up to 5% of the gross income |
 | Investments (shares, bonds, ETFs via an authorised intermediary) | up to 400 EUR a year (check with your accountant) |
-| Sponsorship, donations; income tax, CAS, CASS, fines; personal use | not deductible |
+| Sponsorship, donations; income tax, CAS, CASS, fines; personal use; other not deductible | not deductible |
 
 EUR caps use the **BNR average EUR rate** of the year, entered on the Taxes page (Rental income
 panel); without it those types count nothing and the Taxes page warns. The Taxes page lists the

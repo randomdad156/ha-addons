@@ -71,6 +71,7 @@ import emag_stock  # noqa: E402
 import epr  # noqa: E402
 import anaf  # noqa: E402
 import inbox  # noqa: E402
+import invoices  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -168,6 +169,7 @@ _print_lock = threading.Lock()
 
 
 LABELS = None
+INVOICES = None
 TRACKER = None
 GATE = None
 NOTIFIER = None
@@ -273,6 +275,12 @@ def anaf_cif(body):
     return (((d or {}).get("tax") or {}).get("pfa") or {}).get("cif") if isinstance(d, dict) else None
 
 
+def need_invoices():
+    if not INVOICES:
+        raise ValueError("Invoicing is not ready yet (the add-on is still starting).")
+    return INVOICES
+
+
 def need_labels():
     if not LABELS:
         raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
@@ -309,6 +317,11 @@ ACTIONS = {
     "/inbox/dismiss": lambda b: need_inbox().dismiss(str(b.get("id") or "")),
     "/inbox/approve": lambda b: need_inbox().approve(str(b.get("expense") or ""), b.get("approve", True) is not False),
     "/inbox/collect": lambda b: need_inbox().collect(str(b.get("payout") or "")),
+    "/invoice/preview": lambda b: need_invoices().preview(b["order"], b.get("date")),
+    "/invoice/issue": lambda b: need_invoices().issue(b["order"], b.get("date")),
+    "/invoice/storno": lambda b: need_invoices().storno(b["order"], b.get("date")),
+    "/invoice/xml": lambda b: need_invoices().xml(b["order"], bool(b.get("storno"))),
+    "/invoice/validate": lambda b: need_invoices().validate(b["order"], bool(b.get("storno"))),
     "/anaf/status": lambda b: need_anaf().status(),
     "/anaf/authorize": lambda b: need_anaf().authorize_url(b.get("redirect")),
     "/anaf/connect": lambda b: need_anaf().connect(b.get("reply")),
@@ -439,6 +452,10 @@ if __name__ == "__main__":
         for s in SYNC.syncs.values():
             s.on_new_order = AUTO.new_order
         threading.Thread(target=AUTO.loop, name="auto-labels", daemon=True).start()
+    _rates = next(iter(SYNC.syncs.values())).rates if SYNC else emag_sync.Rates(os.path.join(DATA_DIR, "fx-rates.json"))
+    INVOICES = invoices.Invoices(STORE, LABELS, _rates, notifier=NOTIFIER)
+    if LABELS:
+        LABELS.after_create = INVOICES.after_label
     TRACKER = tracking.start(STORE, NOTIFIER)
     ANAF = anaf.Anaf(_opts.get("anaf_client_id"), _opts.get("anaf_client_secret"), _opts.get("anaf_redirect_uri"),
                      os.path.join(DATA_DIR, "anaf-token.json"), NOTIFIER)
