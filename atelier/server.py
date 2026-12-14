@@ -70,6 +70,7 @@ import payouts  # noqa: E402
 import emag_stock  # noqa: E402
 import epr  # noqa: E402
 import anaf  # noqa: E402
+import inbox  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -249,7 +250,14 @@ def hours_status():
             "waiting": len(QUEUE.items) if QUEUE else 0}
 
 
+INBOX = None    # the Notifications page (messages + to-dos)
 ANAF = None
+
+
+def need_inbox():
+    if not INBOX:
+        raise ValueError("Notifications are not ready yet; try again in a moment.")
+    return INBOX
 
 
 def need_anaf():
@@ -294,6 +302,13 @@ ACTIONS = {
     "/emag/stock/set": lambda b: need_stock().set(b.get("product"), b.get("value")),
     "/emag/stock/refresh": lambda b: {"ok": True, "stock": need_stock().refresh()},
     "/hours/status": lambda b: hours_status(),
+    "/inbox/list": lambda b: need_inbox().listing(),
+    "/inbox/counts": lambda b: need_inbox().counts(),
+    "/inbox/read": lambda b: need_inbox().read(b.get("ids"), bool(b.get("all"))),
+    "/inbox/delete": lambda b: need_inbox().delete(b.get("ids")),
+    "/inbox/dismiss": lambda b: need_inbox().dismiss(str(b.get("id") or "")),
+    "/inbox/approve": lambda b: need_inbox().approve(str(b.get("expense") or ""), b.get("approve", True) is not False),
+    "/inbox/collect": lambda b: need_inbox().collect(str(b.get("payout") or "")),
     "/anaf/status": lambda b: need_anaf().status(),
     "/anaf/authorize": lambda b: need_anaf().authorize_url(b.get("redirect")),
     "/anaf/connect": lambda b: need_anaf().connect(b.get("reply")),
@@ -397,9 +412,13 @@ if __name__ == "__main__":
         PRESENCE.poll()
         threading.Thread(target=PRESENCE.loop, name="computer-presence", daemon=True).start()
     GATE = hours.Gate(STORE, presence=PRESENCE)
-    NOTIFIER = hours.QuietNotifier(emag_sync.Notifier(
+    _quiet = hours.QuietNotifier(emag_sync.Notifier(
         emag_sync.load_options(os.path.join(DATA_DIR, "options.json")).get("notify_service")),
         GATE, os.path.join(DATA_DIR, "held-notifications.json"))
+    # every notification is also kept on the Notifications page (its own to-do pushes are not)
+    INBOX = inbox.Inbox(os.path.join(DATA_DIR, "inbox.json"), STORE, _quiet)
+    NOTIFIER = inbox.Recorder(_quiet, INBOX)
+    threading.Thread(target=INBOX.loop, name="inbox", daemon=True).start()
     threading.Thread(target=NOTIFIER.loop, name="held-notifications", daemon=True).start()
     QUEUE = print_queue.PrintQueue(os.path.join(DATA_DIR, "print-queue.json"), raw_send, printer_reachable,
                                    GATE, NOTIFIER)

@@ -26,6 +26,18 @@ a{color:var(--accent)}
 .nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:none;color:var(--muted);padding:10px 12px;border-radius:8px;font-size:14px}
 .nav button:hover{background:var(--panel2);color:var(--text)}
 .nav button.active{background:var(--accent);color:#fff;font-weight:600}
+.navcount{margin-left:auto;background:var(--danger);color:#fff;border-radius:10px;font-size:11px;font-weight:700;padding:1px 7px;min-width:18px;text-align:center}
+.navcount:empty{display:none}
+.todo{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.todo .tt{font-weight:650}.todo .td{color:var(--muted);font-size:13px;margin-top:4px}
+.todo .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.todo table{margin-top:8px;font-size:12px}
+.msg{display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.msg:last-child{border-bottom:none}
+.msg .mdot{width:8px;height:8px;border-radius:50%;margin-top:6px;flex:none;background:transparent}
+.msg.unread .mdot{background:var(--accent)}.msg.unread .mt{font-weight:650}
+.msg .mm{color:var(--muted);font-size:12px;white-space:pre-wrap;margin-top:2px}
+.msg .mw{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap}
 .nav .ico{width:18px;text-align:center}
 .storage{padding:10px 12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
 .storage .stat{display:flex;align-items:center;gap:6px;margin-bottom:6px}
@@ -178,6 +190,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
     <div class="brand"><span class="dot"></span><span>Atelier</span><span id="brandVer" title="View changelog" style="margin-left:auto;font-size:11px;font-weight:400;color:var(--muted);cursor:pointer;padding:2px 7px;border:1px solid var(--line);border-radius:20px"></span></div>
     <nav class="nav" id="nav">
       <button data-view="dashboard" class="active"><span class="ico">📊</span><span class="lbl">Dashboard</span></button>
+      <button data-view="notifications" id="navNotif" style="display:none"><span class="ico">🔔</span><span class="lbl">Notifications</span><span class="navcount" id="navInbox"></span></button>
       <button data-view="orders"><span class="ico">🧾</span><span class="lbl">Orders</span></button>
       <button data-view="products"><span class="ico">📦</span><span class="lbl">Products</span></button>
       <button data-view="inventory"><span class="ico">🕯️</span><span class="lbl">Inventory</span></button>
@@ -222,10 +235,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.31.0';
+const APP_VERSION='1.32.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.32.0',date:'2026-12-14',notes:'Notifications page (bell in the sidebar, with a red count): every phone notification from Atelier is kept there as a message, unread until you read it, and work that needs you stays as a to-do until it is done, then closes by itself. To-dos: bills to approve (eMAG invoices added by a payout import now wait for your approval and count on the Taxes page only once approved; Reject keeps them as not deductible), the collection to record after each eMAG payout (one click marks its invoices collected on the payout date), and a reminder to import the eMAG payout when none came for 16 days while delivered orders wait.'},
   {v:'1.31.0',date:'2026-12-14',notes:'StartCo connection removed (its API needs a paid plan): no StartCo API key option, StartCo light, StartCo invoice settings, invoice button in Orders or Check in StartCo on Expenses any more. Your data stays as it is: invoices and expense links copied from StartCo still count on the Taxes page. Atelier will issue invoices itself with e-Factura.'},
   {v:'1.30.0',date:'2026-12-14',notes:'ANAF light in the sidebar, next to Home Assistant, eMAG and StartCo: green when connected, amber while not connected or when the connection ends within 30 days, red when a renewal or the check failed. Click it to open Settings, Invoices and taxes. Connect to ANAF can now come back to your Home Assistant address and finish by itself (no copying), and an ANAF refusal (access_denied) is explained.'},
   {v:'1.29.1',date:'2026-12-14',notes:'Connect to ANAF: the steps now follow the new SPV portal (Adaugare utilizator pentru API-uri, then Servicii, Profil OAuth).'},
@@ -350,6 +364,15 @@ async function loadServiceLights(){
   setServiceLight('svcEmag','eMAG',st?(st.configured?st.connection:{state:'off'}):{state:'error',detail:'Atelier service did not answer'});
   let an=null;try{const r=await fetch('anaf/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store'});if(r.ok)an=await r.json();}catch(e){}
   setServiceLight('svcAnaf','ANAF',anafLight(an,Date.now()/1000));
+  loadInboxCount();
+}
+/* the red count on Notifications: open to-dos + unread messages */
+async function loadInboxCount(){
+  if(!HA_BUILD)return;
+  let c=null;try{c=await haPost('inbox/counts');}catch(e){}
+  const el=document.getElementById('navInbox');if(!el||!c||!c.ok)return;
+  const n=(c.open||0)+(c.unread||0);el.textContent=n?String(n):'';
+  el.title=(c.open||0)+' to do, '+(c.unread||0)+' unread';
 }
 /* ANAF light: hidden until the client ID is set; amber while not connected or close to the end */
 function anafLight(an,now){
@@ -940,7 +963,7 @@ function orderPays(o){return orderTotal(o)+orderCharges(o);}
 function orderInvoice(o){const i=o.invoice;if(i&&i.number)return i;const e=o.emag&&o.emag.invoice;if(e&&e.number&&(e.currency||'RON')==='RON'&&e.total!=null)return {number:(e.series?e.series+' ':'')+e.number,ron:+e.total};return null;}
 /* Income from an order: the invoice amount when there is one, else products + delivery fee - vouchers. */
 function orderIncome(o){const i=orderInvoice(o);return i&&i.ron!=null&&i.ron!==''?+i.ron:orderPays(o);}
-function chargesLine(o){const c=o.charges||{},inv=orderInvoice(o),out=[];if(+c.shipping)out.push('+'+fmt(c.shipping)+' delivery');if(+c.voucher)out.push(fmt(c.voucher)+' voucher');if(inv)out.push('🧾 '+escapeHtml(inv.number)+(inv.ron!=null&&inv.ron!==''?' · '+fmt(inv.ron):''));return out.length?'<div style="color:var(--muted);font-size:11px">'+out.join('<br>')+'</div>':'';}
+function chargesLine(o){const c=o.charges||{},inv=orderInvoice(o),out=[];if(+c.shipping)out.push('+'+fmt(c.shipping)+' delivery');if(+c.voucher)out.push(fmt(c.voucher)+' voucher');if(inv)out.push('🧾 '+escapeHtml(inv.number)+(inv.ron!=null&&inv.ron!==''?' · '+fmt(inv.ron):'')+(inv.collected?' · collected '+escapeHtml(roDate(inv.collected.date)):''));return out.length?'<div style="color:var(--muted);font-size:11px">'+out.join('<br>')+'</div>':'';}
 /* paid: an eMAG payout (or a collection) recorded the money. Only eMAG orders wait for a payout:
    other orders are paid on the spot and get no dot unless a payment was recorded. */
 function payState(o){const p=o.paid;if(p&&p.date)return p.refund?'refunded':'paid';
@@ -964,8 +987,8 @@ function stockBadge(p,limit){const k=stockState(p,limit);if(!k)return '';const n
   return `<span class="stockpill ${k}" title="Stock on eMAG (low-stock limit ${limit})">${txt}</span>`;}
 /* declared expenses: only what ANAF sees counts on the Taxes page (linked to a StartCo / e-Factura document) */
 function expenseDeclared(e){return !!(e&&(e.startcoDoc||e.efactura)&&!e.startcoMissing);}
-function expenseCounted(e){return expenseDeclared(e)&&!e.nonDeductible;}
-function expenseWhy(e){if(expenseCounted(e))return '';if(e.startcoMissing)return 'no longer in StartCo';if(!expenseDeclared(e))return 'not declared (not in StartCo / e-Factura)';return 'marked not deductible';}
+function expenseCounted(e){return expenseDeclared(e)&&!e.nonDeductible&&!e.review;}
+function expenseWhy(e){if(expenseCounted(e))return '';if(e.review)return 'waiting for approval';if(e.startcoMissing)return 'no longer in StartCo';if(!expenseDeclared(e))return 'not declared (not in StartCo / e-Factura)';return 'marked not deductible';}
 /* ==== end order income ==== */
 function countsAsIncome(o){return state.settings.incomeCountsStatuses.includes(o.status);}
 // When the money arrived: the eMAG payout date once a statement was imported, else the order date.
@@ -1105,6 +1128,7 @@ let _chartW=0;window.addEventListener('resize',()=>{clearTimeout(window._rsz);wi
 let currentView='dashboard';
 const VIEWS={
   dashboard:['Dashboard','Income, expenses and profit overview'],
+  notifications:['Notifications','To do stays here until it is done; messages stay unread until you read them'],
   orders:['Orders','Track every order and its status'],
   products:['Products & Pricing','Define products and compute sale prices per platform'],
   inventory:['Inventory','LED candles and consumables stock'],
@@ -1133,9 +1157,50 @@ function syncYearSelector(){
 function render(){
   document.getElementById('topActions').innerHTML='';
   syncYearSelector();
-  ({dashboard:renderDashboard,orders:renderOrders,products:renderProducts,inventory:renderInventory,expenses:renderExpenses,taxes:renderTaxes,packaging:renderPackaging,platforms:renderPlatforms,settings:renderSettings}[currentView])();
+  ({dashboard:renderDashboard,notifications:renderNotifications,orders:renderOrders,products:renderProducts,inventory:renderInventory,expenses:renderExpenses,taxes:renderTaxes,packaging:renderPackaging,platforms:renderPlatforms,settings:renderSettings}[currentView])();
 }
 function topBtn(label,fn){const b=document.createElement('button');b.className='btn';b.textContent=label;b.onclick=fn;document.getElementById('topActions').appendChild(b);}
+
+/* ---- Notifications ---- */
+let inboxData=null;
+function inboxWhen(t){if(!t)return '';const d=new Date(t*1000);return d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'})+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});}
+const INBOX_HOW={approved:'approved',rejected:'rejected (not deductible)',collected:'collection recorded',dismissed:'dismissed',done:'done'};
+function todoCard(t){
+  const d=t.data||{};let acts='',extra='';
+  if(t.kind==='bill'){
+    acts=`<button class="btn" data-appr="${escapeHtml(d.expense)}">Approve</button><button class="btn ghost" data-rej="${escapeHtml(d.expense)}">Reject</button><button class="btn ghost" data-open-exp="${escapeHtml(d.expense)}">Open</button>`;
+  }else if(t.kind==='collect'){
+    extra=`<div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th class="num">Lei</th></tr></thead><tbody>${(d.invoices||[]).map(i=>`<tr><td>${escapeHtml(i.number)}</td><td>${escapeHtml(i.who||'')}</td><td class="num">${fmt(i.ron)}</td></tr>`).join('')}</tbody></table></div>`;
+    acts=`<button class="btn" data-collect="${escapeHtml(d.payout)}">Record the collection (${escapeHtml(roDate(d.date))})</button>`;
+  }else if(t.kind==='payout-due'){
+    acts=`<button class="btn" data-goto="orders">Go to Orders</button><button class="btn ghost" data-dismiss="${escapeHtml(t.id)}">Not now</button>`;
+  }
+  return `<div class="todo"><div class="tt">${escapeHtml(t.title)}</div><div class="td">${escapeHtml(t.detail||'')}</div>${extra}<div class="acts">${acts}<span class="hint" style="margin-left:auto;align-self:center">since ${escapeHtml(inboxWhen(t.created))}</span></div></div>`;
+}
+async function renderNotifications(){
+  document.getElementById('topActions').innerHTML='';
+  if(!HA_BUILD){content.innerHTML='<div class="panel"><div class="empty">Notifications live in the Home Assistant app.</div></div>';return;}
+  if(!inboxData)content.innerHTML='<div class="panel"><div class="empty">Loading…</div></div>';
+  try{inboxData=await haPost('inbox/list');}catch(e){inboxData={ok:false,error:'Could not reach the Atelier service.'};}
+  if(currentView!=='notifications')return;
+  const L=inboxData;if(!L.ok){content.innerHTML=`<div class="panel"><div class="empty">${escapeHtml(L.error||'Not available.')}</div></div>`;return;}
+  if(L.unread)topBtn('Mark all read',async()=>{await haPost('inbox/read',{all:true});renderNotifications();loadInboxCount();});
+  content.innerHTML=`
+  <div class="panel"><h2>To do <span class="hint">${L.tasks.length?L.tasks.length+' open · each one closes by itself once it is done':'nothing waiting'}</span></h2>
+    ${L.tasks.length?L.tasks.map(todoCard).join(''):'<div class="empty">All done. Bills to approve and eMAG collections to record show up here.</div>'}</div>
+  <div class="panel" style="padding:0"><h2 style="padding:18px 18px 6px">Messages <span class="hint">${L.unread?L.unread+' unread · click one to mark it read':'all read'}</span></h2>
+    ${L.messages.length?L.messages.map(m=>`<div class="msg${m.read?'':' unread'}" data-msg="${escapeHtml(m.id)}"><span class="mdot"></span><div style="min-width:0"><div class="mt">${escapeHtml(m.title)}</div><div class="mm">${escapeHtml(m.message)}</div></div><span class="mw">${escapeHtml(inboxWhen(m.at))}</span></div>`).join(''):'<div class="empty">No messages yet. Every phone notification from Atelier is kept here.</div>'}</div>
+  ${L.done.length?`<div class="panel"><h2>Done <span class="hint">last ${L.done.length}</span></h2><div class="tablewrap"><table><tbody>${L.done.map(t=>`<tr><td>${escapeHtml(t.title)}</td><td style="color:var(--muted)">${escapeHtml(INBOX_HOW[t.how]||t.how||'')}</td><td style="color:var(--muted);text-align:right">${escapeHtml(inboxWhen(t.resolved))}</td></tr>`).join('')}</tbody></table></div></div>`:''}`;
+  const act=async(path,body,msg)=>{let j;try{j=await haPost(path,body);}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}
+    if(!j.ok){toast(j.error||'Not done.');return;}if(msg)toast(typeof msg==='function'?msg(j):msg);await haPoll();renderNotifications();loadInboxCount();};
+  content.querySelectorAll('[data-appr]').forEach(b=>b.onclick=()=>{b.disabled=true;act('inbox/approve',{expense:b.dataset.appr,approve:true},'Bill approved');});
+  content.querySelectorAll('[data-rej]').forEach(b=>b.onclick=()=>openConfirm('Reject this bill? It stays in Expenses, marked not deductible, and does not count on the Taxes page.',()=>act('inbox/approve',{expense:b.dataset.rej,approve:false},'Bill rejected')));
+  content.querySelectorAll('[data-open-exp]').forEach(b=>b.onclick=()=>{const i=state.expenses.findIndex(e=>e.id===b.dataset.openExp);if(i<0){toast('That expense is no longer in Atelier');return;}expenseModal(i);});
+  content.querySelectorAll('[data-collect]').forEach(b=>b.onclick=()=>{b.disabled=true;act('inbox/collect',{payout:b.dataset.collect},j=>j.collected+' invoice'+(j.collected===1?'':'s')+' marked collected');});
+  content.querySelectorAll('[data-dismiss]').forEach(b=>b.onclick=()=>act('inbox/dismiss',{id:b.dataset.dismiss}));
+  content.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>setView(b.dataset.goto));
+  content.querySelectorAll('[data-msg]').forEach(r=>r.onclick=async()=>{if(!r.classList.contains('unread'))return;r.classList.remove('unread');await haPost('inbox/read',{ids:[r.dataset.msg]}).catch(()=>{});const m=(inboxData.messages||[]).find(x=>x.id===r.dataset.msg);if(m)m.read=true;loadInboxCount();});
+}
 
 /* ---- Dashboard ---- */
 function renderDashboard(){
@@ -1590,9 +1655,10 @@ function expenseModal(i){
       <label class="fld" style="grid-column:1/3">Notes<textarea id="e_notes" rows="2">${escapeHtml(e.notes||'')}</textarea></label>
       <div class="note" style="grid-column:1/3">${expenseDeclared(e)?'✅ Declared: in StartCo as <b>'+escapeHtml(e.startcoDoc||e.efactura)+'</b>.':e.startcoMissing?'⚠️ Was in StartCo as '+escapeHtml(e.startcoDoc)+' but StartCo no longer has it: not counted.':'⚠️ Not declared yet: it counts for tax only once it is in StartCo or e-Factura (linked by its document number).'}</div>
       <label class="pill" style="grid-column:1/3;justify-self:start"><input type="checkbox" id="e_ded" ${e.nonDeductible?'':'checked'}> Deductible for tax (counted on the Taxes page when declared)</label>
+      ${e.review?`<label class="pill" style="grid-column:1/3;justify-self:start"><input type="checkbox" id="e_appr"> <b>Approve this bill</b> (Atelier added it by itself; it counts only once approved)</label>`:''}
     </div>
     <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="e_save">Save</button></div>`);
-  document.getElementById('e_save').onclick=()=>{const obj={date:val('e_date'),item:val('e_item'),category:val('e_cat'),cost:+val('e_cost')||0,notes:val('e_notes')};if(!(e.emagInvoice))obj.docNumber=val('e_doc').trim();const _nd=!document.getElementById('e_ded').checked;if(_nd)obj.nonDeductible=true;if(i!=null){Object.assign(state.expenses[i],obj);if(!_nd)delete state.expenses[i].nonDeductible;}else state.expenses.push(obj);closeModal();save();renderExpenses();toast('Saved');};
+  document.getElementById('e_save').onclick=()=>{const obj={date:val('e_date'),item:val('e_item'),category:val('e_cat'),cost:+val('e_cost')||0,notes:val('e_notes')};if(!(e.emagInvoice))obj.docNumber=val('e_doc').trim();const _nd=!document.getElementById('e_ded').checked;if(_nd)obj.nonDeductible=true;if(i!=null){Object.assign(state.expenses[i],obj);if(!_nd)delete state.expenses[i].nonDeductible;const _ap=document.getElementById('e_appr');if(_ap&&_ap.checked){delete state.expenses[i].review;state.expenses[i].approved=Math.floor(Date.now()/1000);}}else state.expenses.push(obj);closeModal();save();renderExpenses();toast('Saved');};
 }
 
 /* ---- Platforms ---- */
@@ -2293,7 +2359,7 @@ window.setView=setView;window.closeModal=closeModal;
 new MutationObserver(()=>labelTables(content)).observe(content,{childList:true,subtree:true});
 const _bv=document.getElementById('brandVer');if(_bv){_bv.textContent='v'+APP_VERSION;_bv.onclick=showChangelog;}
 document.title='Side Business Tracker v'+APP_VERSION;
-(async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();if(HA_BUILD){anafCatchCallback();setInterval(haPoll,15000);loadServiceLights();setInterval(loadServiceLights,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)haPoll();});}})();
+(async function(){await loadInitial();setStorageUI();setView('dashboard');maybeDailyBackup();showReconnectPrompt();if(HA_BUILD){document.getElementById('navNotif').style.display='';anafCatchCallback();setInterval(haPoll,15000);loadServiceLights();setInterval(loadServiceLights,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)haPoll();});}})();
 </script>
 </body>
 </html>

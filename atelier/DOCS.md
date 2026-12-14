@@ -201,6 +201,30 @@ knows, on an order that is already Delivered, Returned or Cancelled, shows as **
 no courier history** (not an error) and is not checked again. Many AWBs added at once
 are checked in batches of 25 about half a minute apart, newest numbers first.
 
+## Notifications
+
+**Notifications** in the sidebar (🔔, with a red count) keeps two things:
+
+- **Messages**: every phone notification Atelier sends (new orders, returns, labels, stock, ANAF...)
+  is kept here too, newest first, unread until you click it or **Mark all read**. A newer message
+  of the same kind replaces the older one, as on the phone.
+- **To do**: work that needs you. It stays until the work is done and then closes by itself
+  (listed under **Done**), wherever you did it:
+  - **Approve the bill**: an expense Atelier added by itself (the eMAG invoices you tick when
+    importing a payout) waits for your approval and counts on the Taxes page only once approved.
+    **Approve**, **Reject** (kept, marked not deductible) or **Open** it; ticking **Approve this
+    bill** in the expense editor or deleting the expense closes it too. Expenses you add yourself
+    need no approval.
+  - **Record the collection of eMAG payout ...**: after a payout is imported, its orders' invoices
+    are listed with the amounts; **Record the collection** marks them collected (încasat) on the
+    payout date (shown as *collected* under the order's invoice in Orders). Orders in the payout
+    without an invoice are counted in the text; once they get one, the to-do comes back for them.
+    Payouts imported before 1.32.0 are left alone.
+  - **Import the latest eMAG payout**: no payout imported for 16 days while delivered eMAG orders
+    wait for one. Importing the payout closes it; **Not now** hides it until the next gap.
+
+A new to-do also sends one phone notification (several at once are summed up in one).
+
 ## eMAG payouts (paid dates)
 
 eMAG pays out about twice a month, and its API has no payout data, so Atelier reads eMAG's account statement export:

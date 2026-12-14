@@ -141,6 +141,8 @@ class DeclaredExpenseTests(unittest.TestCase):
         self.assertFalse(run("expenseCounted({docNumber:'FCT 1'})"))                 # typed, not linked yet
         self.assertFalse(run("expenseCounted({startcoDoc:'X',startcoMissing:true})"))
         self.assertFalse(run("expenseCounted({startcoDoc:'X',nonDeductible:true})"))
+        self.assertFalse(run("expenseCounted({startcoDoc:'X',review:true})"))          # waits for approval
+        self.assertEqual(run("expenseWhy({startcoDoc:'X',review:true})"), "waiting for approval")
         self.assertTrue(run("expenseCounted({efactura:'123'})"))
 
     def test_reason(self):

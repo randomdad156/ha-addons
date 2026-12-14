@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.32.0 (2026-12-14)
+
+- Notifications page (bell in the sidebar, with a red count): every phone notification from Atelier is kept there as a message, unread until you read it, and work that needs you stays as a to-do until it is done, then closes by itself. To-dos: bills to approve (eMAG invoices added by a payout import now wait for your approval and count on the Taxes page only once approved; Reject keeps them as not deductible), the collection to record after each eMAG payout (one click marks its invoices collected on the payout date), and a reminder to import the eMAG payout when none came for 16 days while delivered orders wait.
+
 ## 1.31.0 (2026-12-14)
 
 - StartCo connection removed: StartCo enables its API only on a paid plan, so the StartCo API key option, the StartCo light, the invoice settings and 🧾 button for StartCo invoices and Check in StartCo on Expenses are gone. Nothing in your data changes: the invoices and expense links copied from StartCo stay and still count on the Taxes page. Atelier will issue invoices itself with e-Factura.

@@ -25,6 +25,7 @@ import datetime
 import io
 import re
 import time
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -370,7 +371,7 @@ def apply(parsed, d, dates=None, expenses=None, now=None):
             d["expenses"].append({
                 "date": p["date"], "item": _invoice_item(r), "category": "eMAG fees", "cost": r["amount"],
                 "notes": "Paid by offset in eMAG payout %s (invoice date %s)." % (p["id"], r["date"]),
-                "emagInvoice": r["ref"]})
+                "emagInvoice": r["ref"], "id": uuid.uuid4().hex[:12], "review": True})
             added += 1
         rec = next((x for x in d["payouts"] if x.get("id") == p["id"]), None)
         if rec is None:
