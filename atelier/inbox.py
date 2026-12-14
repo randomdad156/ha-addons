@@ -8,6 +8,8 @@ was imported), the to-do is resolved.
 - bill:<expense id>     an expense Atelier added by itself (expense.review), waiting for approval
 - collect:<payout id>   an eMAG payout imported: record the collection of its orders' invoices
 - payout-due:<date>     no eMAG payout imported for a while and delivered orders wait for one
+- overdue:<order id>    an eMAG order's invoice not collected OVERDUE_DAYS after it was issued;
+                        it closes when the payout that pays the order is imported
 
 The file (/data/inbox.json) is separate from the Atelier data, so messages never clash with edits.
 """
@@ -23,6 +25,7 @@ from emag_sync import log
 MAX_MESSAGES = 300
 KEEP_DONE_DAYS = 60
 PAYOUT_GAP_DAYS = 16          # eMAG pays out about twice a month
+OVERDUE_DAYS = 30              # an invoice not collected by then gets a to-do
 WAITING = ("Delivered",)      # orders that wait for an eMAG payout
 TAG = "atelier-inbox"
 
@@ -120,8 +123,40 @@ def payout_due_tasks(d, today):
              "data": {"last": last.isoformat(), "waiting": len(waiting)}}]
 
 
+def overdue_tasks(d, today):
+    """One per eMAG order whose invoice is still not collected OVERDUE_DAYS after it was issued.
+    Cleared by the data: the payout import that pays the order (order.paid), the collection being
+    recorded (invoice.collected), a storno, or the order being cancelled."""
+    out = []
+    for o in d.get("orders") or []:
+        inv = o.get("invoice") or {}
+        if not o.get("emag") or not inv.get("number") or inv.get("collected") or inv.get("storno"):
+            continue
+        if (o.get("paid") or {}).get("date") or o.get("status") == "Cancelled":
+            continue
+        issued = _day(inv.get("date") or o.get("orderDate"))
+        if not issued:
+            continue
+        days = (today - issued).days
+        if days <= OVERDUE_DAYS:
+            continue
+        who = o.get("pointOfContact") or ""
+        returned = o.get("status") == "Returned"
+        out.append({"id": "overdue:%s" % o.get("id"), "kind": "overdue",
+                    "title": "Invoice %s not collected after %d days" % (inv["number"], days),
+                    "detail": "Issued %s%s, %s lei, eMAG order %s. %s" % (
+                        issued.isoformat(), " to " + who if who else "", _money(inv.get("ron")),
+                        (o.get("emag") or {}).get("id") or "",
+                        "The order was returned: cancel the invoice with a storno." if returned else
+                        "No eMAG payout paid it yet. Check the order in the eMAG portal, then import "
+                        "the payout that pays it (Orders > Import eMAG payout): this to-do closes by itself."),
+                    "data": {"order": o.get("id"), "number": inv["number"], "date": issued.isoformat(),
+                             "ron": inv.get("ron"), "who": who, "days": days, "returned": returned}})
+    return out
+
+
 def open_tasks(d, since, today):
-    return bill_tasks(d) + collect_tasks(d, since) + payout_due_tasks(d, today)
+    return bill_tasks(d) + collect_tasks(d, since) + payout_due_tasks(d, today) + overdue_tasks(d, today)
 
 
 # ---------- actions that resolve to-dos (they change the Atelier data) ----------
@@ -272,7 +307,7 @@ class Inbox:
         else:
             parts = []
             for k, label in (("bill", "bill%s to approve"), ("collect", "collection%s to record"),
-                             ("payout-due", "payout%s to import")):
+                             ("payout-due", "payout%s to import"), ("overdue", "invoice%s not collected")):
                 if kinds.get(k):
                     parts.append("%d %s" % (kinds[k], label % ("" if kinds[k] == 1 else "s")))
             title, msg = "Atelier: %d to do" % len(new), ", ".join(parts) + ". See Notifications in Atelier."
@@ -285,7 +320,7 @@ class Inbox:
         with self._lock:
             for t in self.state["tasks"]:
                 if t["id"] == task_id and not t.get("resolved"):
-                    if t["kind"] != "payout-due":
+                    if t["kind"] not in ("payout-due", "overdue"):
                         raise ValueError("This one closes by itself once it is done.")
                     t["resolved"] = int(self.clock())
                     t["how"] = "dismissed"

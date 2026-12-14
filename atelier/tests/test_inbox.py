@@ -137,6 +137,36 @@ class InboxTests(unittest.TestCase):
         self.store.d["orders"][3]["paid"] = {"date": "2027-02-01", "payout": "P2"}
         self.assertFalse([t for t in self.box.listing()["tasks"] if t["kind"] == "payout-due"])
 
+    def test_invoice_not_collected_after_30_days(self):
+        o = {"id": "o5", "status": "Delivered", "pointOfContact": "Cara", "emag": {"id": 5},
+             "invoice": {"number": "F-AV-20270003", "date": "2027-01-02", "ron": 40}}
+        self.store.d["orders"].append(o)
+        self.day[0] = datetime.date(2027, 2, 1)                # 30 days: not yet
+        self.assertFalse([t for t in self.box.listing()["tasks"] if t["kind"] == "overdue"])
+        self.day[0] = datetime.date(2027, 2, 2)
+        t = next(t for t in self.box.listing()["tasks"] if t["kind"] == "overdue")
+        self.assertEqual((t["id"], t["data"]["order"], t["data"]["days"]), ("overdue:o5", "o5", 31))
+        self.assertIn("F-AV-20270003", t["title"])
+        o["paid"] = {"date": "2027-02-01", "payout": "P2"}     # the payout file that pays it
+        L = self.box.listing()
+        self.assertNotIn("overdue:o5", self.ids(L))
+        self.assertEqual(next(x for x in L["done"] if x["id"] == "overdue:o5")["how"], "done")
+
+    def test_overdue_skips_storno_cancelled_and_local_orders(self):
+        self.day[0] = datetime.date(2027, 3, 1)
+        old = {"number": "F-AV-20270009", "date": "2027-01-02", "ron": 10}
+        self.store.d["orders"] += [
+            {"id": "s", "status": "Returned", "emag": {"id": 6}, "invoice": dict(old, storno={"number": "X"})},
+            {"id": "c", "status": "Cancelled", "emag": {"id": 7}, "invoice": dict(old)},
+            {"id": "l", "status": "Delivered", "invoice": dict(old)},                     # sold by hand
+            {"id": "k", "status": "Delivered", "emag": {"id": 8}, "invoice": dict(old, collected={"date": "x"})},
+            {"id": "r", "status": "Returned", "emag": {"id": 9}, "invoice": dict(old)}]
+        over = [t for t in self.box.listing()["tasks"] if t["kind"] == "overdue"]
+        self.assertEqual([t["data"]["order"] for t in over], ["r"])
+        self.assertIn("storno", over[0]["detail"])
+        self.box.dismiss("overdue:r")
+        self.assertNotIn("overdue:r", self.ids(self.box.listing()))
+
     def test_bills_cannot_be_dismissed(self):
         self.box.listing()
         with self.assertRaises(ValueError):

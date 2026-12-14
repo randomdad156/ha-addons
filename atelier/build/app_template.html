@@ -31,6 +31,7 @@ a{color:var(--accent)}
 .todo{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;padding:12px 14px;margin-bottom:10px}
 .todo .tt{font-weight:650}.todo .td{color:var(--muted);font-size:13px;margin-top:4px}
 .todo .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.todo[data-nav]{cursor:pointer}.todo[data-nav]:hover{border-color:var(--accent)}.todo tr[data-ord]{cursor:pointer}.todo tr[data-ord]:hover td{background:var(--line)}
 .todo table{margin-top:8px;font-size:12px}
 .msg{display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer}
 .msg:last-child{border-bottom:none}
@@ -235,10 +236,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.34.0';
+const APP_VERSION='1.35.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.35.0',date:'2026-12-14',notes:'New to-do: an eMAG order invoice not collected 30 days after it was issued (returned orders: cancel it with a storno). It closes by itself when you import the eMAG payout that pays the order. Clicking a to-do now opens what it is about: Orders filtered to just its invoice or the orders of the payout (also from 2025), the orders still waiting for a payout, or the bill. The filter shows as Only: ... in Orders, the x shows all orders again.'},
   {v:'1.34.0',date:'2026-12-14',notes:'Atelier issues its own invoices from 1 January 2027: the 🧾 button on an order shows the invoice it would get (lines from the eMAG order in its currency, delivery fee, voucher, buyer from the eMAG billing data) and issues it with the next number of the year (F-AV-20270001 ...). Print or save it as PDF, download the e-Factura XML (UBL CIUS-RO, checked against ANAF), ask ANAFs validator, or cancel it with a storno invoice. Optionally the invoice is issued by itself when the shipping label is made. Seller details in Settings > Invoices & taxes. Sending to ANAF comes with the ANAF connection. New expense type Cheltuială nedeductibilă (alta), for business payments the law does not allow to deduct (as in StartCo).'},
   {v:'1.33.0',date:'2026-12-14',notes:'Every expense gets a type for tax (art. 68 Codul fiscal) and counts only as far as the law allows: stocks, services and the like in full, a car at 50% (or a business share you set), protocol up to 2% of the base, pension, health insurance and sport up to their EUR caps, fixed assets from 5000 lei amortised over their useful life, sponsorship and taxes not at all. The Taxes page shows the deductible amount by type and the fiscal register splits fully and limited deductible expenses. From 2027 every approved expense with a document number counts for tax (Atelier keeps the books). PFA registers on the Taxes page, for the year shown: Registrul-jurnal de încasări și plăți (every collection and payment by date, cash or bank, with month and year totals), Registrul de evidență fiscală (gross income, deductible expenses by category, net income, the same figures as the D212) and Jurnal de vânzări (invoices issued). Each one prints (Save as PDF) or downloads as CSV for Excel. Expenses get a Supplier and Paid by (bank or cash) field, and PFA details a Name of the PFA for the register headers.'},
   {v:'1.32.0',date:'2026-12-14',notes:'Notifications page (bell in the sidebar, with a red count): every phone notification from Atelier is kept there as a message, unread until you read it, and work that needs you stays as a to-do until it is done, then closes by itself. To-dos: bills to approve (eMAG invoices added by a payout import now wait for your approval and count on the Taxes page only once approved; Reject keeps them as not deductible), the collection to record after each eMAG payout (one click marks its invoices collected on the payout date), and a reminder to import the eMAG payout when none came for 16 days while delivered orders wait.'},
@@ -1271,6 +1273,7 @@ const VIEWS={
   settings:['Settings','Rates, tax, Genius bands and data']
 };
 function setView(v){
+  if(v!=='orders'&&orderFilters.ids){orderFilters.ids=null;orderFilters.idsLabel='';}
   currentView=v;
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));
   document.getElementById('viewTitle').textContent=VIEWS[v][0];
@@ -1298,16 +1301,22 @@ let inboxData=null;
 function inboxWhen(t){if(!t)return '';const d=new Date(t*1000);return d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'})+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});}
 const INBOX_HOW={approved:'approved',rejected:'rejected (not deductible)',collected:'collection recorded',dismissed:'dismissed',done:'done'};
 function todoCard(t){
-  const d=t.data||{};let acts='',extra='';
+  const d=t.data||{};let acts='',extra='',nav=null;
   if(t.kind==='bill'){
     acts=`<button class="btn" data-appr="${escapeHtml(d.expense)}">Approve</button><button class="btn ghost" data-rej="${escapeHtml(d.expense)}">Reject</button><button class="btn ghost" data-open-exp="${escapeHtml(d.expense)}">Open</button>`;
   }else if(t.kind==='collect'){
-    extra=`<div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th class="num">Lei</th></tr></thead><tbody>${(d.invoices||[]).map(i=>`<tr><td>${escapeHtml(i.number)}</td><td>${escapeHtml(i.who||'')}</td><td class="num">${fmt(i.ron)}</td></tr>`).join('')}</tbody></table></div>`;
-    acts=`<button class="btn" data-collect="${escapeHtml(d.payout)}">Record the collection (${escapeHtml(roDate(d.date))})</button>`;
+    extra=`<div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Customer</th><th class="num">Lei</th></tr></thead><tbody>${(d.invoices||[]).map(i=>`<tr data-ord="${escapeHtml(i.order)}" title="Show this order"><td>${escapeHtml(i.number)}</td><td>${escapeHtml(i.who||'')}</td><td class="num">${fmt(i.ron)}</td></tr>`).join('')}</tbody></table></div>`;
+    acts=`<button class="btn" data-collect="${escapeHtml(d.payout)}">Record the collection (${escapeHtml(roDate(d.date))})</button><button class="btn ghost" data-showord>Show in Orders</button>`;
+    nav={ids:(d.invoices||[]).map(i=>i.order).concat(d.noInvoice||[]),label:'eMAG payout '+d.payout};
   }else if(t.kind==='payout-due'){
-    acts=`<button class="btn" data-goto="orders">Go to Orders</button><button class="btn ghost" data-dismiss="${escapeHtml(t.id)}">Not now</button>`;
+    acts=`<button class="btn" data-showord>Show the orders waiting</button><button class="btn ghost" data-dismiss="${escapeHtml(t.id)}">Not now</button>`;
+    nav={status:'Delivered',pay:'unpaid'};
+  }else if(t.kind==='overdue'){
+    acts=`<button class="btn" data-showord>Show in Orders</button><button class="btn ghost" data-inv-open="${escapeHtml(d.order)}">Open the invoice</button><button class="btn ghost" data-dismiss="${escapeHtml(t.id)}">Ignore</button>`;
+    nav={ids:[d.order],label:'Invoice '+d.number};
   }
-  return `<div class="todo"><div class="tt">${escapeHtml(t.title)}</div><div class="td">${escapeHtml(t.detail||'')}</div>${extra}<div class="acts">${acts}<span class="hint" style="margin-left:auto;align-self:center">since ${escapeHtml(inboxWhen(t.created))}</span></div></div>`;
+  if(t.kind==='bill')nav={expense:d.expense};
+  return `<div class="todo"${nav?` data-nav="${escapeHtml(JSON.stringify(nav))}"`:''}><div class="tt">${escapeHtml(t.title)}</div><div class="td">${escapeHtml(t.detail||'')}</div>${extra}<div class="acts">${acts}<span class="hint" style="margin-left:auto;align-self:center">since ${escapeHtml(inboxWhen(t.created))}</span></div></div>`;
 }
 async function renderNotifications(){
   document.getElementById('topActions').innerHTML='';
@@ -1319,7 +1328,7 @@ async function renderNotifications(){
   if(L.unread)topBtn('Mark all read',async()=>{await haPost('inbox/read',{all:true});renderNotifications();loadInboxCount();});
   content.innerHTML=`
   <div class="panel"><h2>To do <span class="hint">${L.tasks.length?L.tasks.length+' open · each one closes by itself once it is done':'nothing waiting'}</span></h2>
-    ${L.tasks.length?L.tasks.map(todoCard).join(''):'<div class="empty">All done. Bills to approve and eMAG collections to record show up here.</div>'}</div>
+    ${L.tasks.length?L.tasks.map(todoCard).join(''):'<div class="empty">All done. Bills to approve, eMAG collections to record and invoices not collected after 30 days show up here.</div>'}</div>
   <div class="panel" style="padding:0"><h2 style="padding:18px 18px 6px">Messages <span class="hint">${L.unread?L.unread+' unread · click one to mark it read':'all read'}</span></h2>
     ${L.messages.length?L.messages.map(m=>`<div class="msg${m.read?'':' unread'}" data-msg="${escapeHtml(m.id)}"><span class="mdot"></span><div style="min-width:0"><div class="mt">${escapeHtml(m.title)}</div><div class="mm">${escapeHtml(m.message)}</div></div><span class="mw">${escapeHtml(inboxWhen(m.at))}</span></div>`).join(''):'<div class="empty">No messages yet. Every phone notification from Atelier is kept here.</div>'}</div>
   ${L.done.length?`<div class="panel"><h2>Done <span class="hint">last ${L.done.length}</span></h2><div class="tablewrap"><table><tbody>${L.done.map(t=>`<tr><td>${escapeHtml(t.title)}</td><td style="color:var(--muted)">${escapeHtml(INBOX_HOW[t.how]||t.how||'')}</td><td style="color:var(--muted);text-align:right">${escapeHtml(inboxWhen(t.resolved))}</td></tr>`).join('')}</tbody></table></div></div>`:''}`;
@@ -1331,6 +1340,13 @@ async function renderNotifications(){
   content.querySelectorAll('[data-collect]').forEach(b=>b.onclick=()=>{b.disabled=true;act('inbox/collect',{payout:b.dataset.collect},j=>j.collected+' invoice'+(j.collected===1?'':'s')+' marked collected');});
   content.querySelectorAll('[data-dismiss]').forEach(b=>b.onclick=()=>act('inbox/dismiss',{id:b.dataset.dismiss}));
   content.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>setView(b.dataset.goto));
+  /* a to-do opens what it is about: its orders (filtered) or its bill */
+  content.querySelectorAll('.todo[data-nav]').forEach(c=>c.onclick=e=>{const nav=JSON.parse(c.dataset.nav);
+    const r=e.target.closest('tr[data-ord]');if(r){showOrders({ids:[r.dataset.ord],label:'Order from a to-do'});return;}
+    const b=e.target.closest('button');if(b&&!b.hasAttribute('data-showord'))return;
+    if(nav.expense){const i=state.expenses.findIndex(x=>x.id===nav.expense);if(i>=0)expenseModal(i);return;}
+    showOrders(nav);});
+  content.querySelectorAll('[data-inv-open]').forEach(b=>b.onclick=()=>{if(!state.orders.some(o=>o.id===b.dataset.invOpen)){toast('That order is no longer in Atelier');return;}invoiceDialog(b.dataset.invOpen);});
   content.querySelectorAll('[data-msg]').forEach(r=>r.onclick=async()=>{if(!r.classList.contains('unread'))return;r.classList.remove('unread');await haPost('inbox/read',{ids:[r.dataset.msg]}).catch(()=>{});const m=(inboxData.messages||[]).find(x=>x.id===r.dataset.msg);if(m)m.read=true;loadInboxCount();});
 }
 
@@ -1405,13 +1421,15 @@ function barChart(inc,exp){
 }
 
 /* ---- Orders ---- */
-let orderFilters={q:'',status:'',platform:'',month:'',pay:'',ret:'',sort:'orderDate',dir:-1};
+let orderFilters={q:'',status:'',platform:'',month:'',pay:'',ret:'',ids:null,idsLabel:'',sort:'orderDate',dir:-1};
+/* open Orders showing only some orders (from a to-do): ids (any year) and/or status / pay filters */
+function showOrders(nav){nav=nav||{};Object.assign(orderFilters,{q:'',status:nav.status||'',platform:'',month:'',pay:nav.pay||'',ret:'',ids:nav.ids&&nav.ids.length?nav.ids:null,idsLabel:nav.label||''});setView('orders');}
 function renderOrders(){document.getElementById('topActions').innerHTML='';
   topBtn('+ New order',()=>orderModal());
   if(HA_BUILD)topBtn('Import eMAG payout',()=>payoutPick());
   const statuses=['Pending','In Progress','Shipped','Delivered','Returned','Cancelled'];
-  let rows=ordersForYear();
   const f=orderFilters;
+  let rows=f.ids?state.orders.filter(o=>f.ids.includes(o.id)):ordersForYear();
   if(f.q)rows=rows.filter(o=>(orderLabel(o)+' '+o.pointOfContact+' '+(o.phone||'')+' '+o.notes).toLowerCase().includes(f.q.toLowerCase()));
   if(f.status)rows=rows.filter(o=>o.status===f.status);
   if(f.platform)rows=rows.filter(o=>o.platform===f.platform);
@@ -1430,6 +1448,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
     <select id="omonth"><option value="">All months</option>${MONTHS.map((m,i)=>`<option value="${i}" ${String(f.month)===String(i)?'selected':''}>${m}</option>`).join('')}</select>
     <select id="opay" title="Paid: eMAG paid it out (or a payment was recorded). Not paid: eMAG orders still waiting for their payout."><option value="">Paid & not paid</option><option value="paid" ${f.pay==='paid'?'selected':''}>Paid</option><option value="unpaid" ${f.pay==='unpaid'?'selected':''}>Not paid</option></select>
     <select id="oret" title="eMAG return requests (refunds, replacements)"><option value="">Returns: all orders</option><option value="open" ${f.ret==='open'?'selected':''}>Open return requests</option><option value="any" ${f.ret==='any'?'selected':''}>Any return request</option></select>
+    ${f.ids?`<span class="pill" style="background:var(--accent);color:#fff">Only: ${escapeHtml(f.idsLabel||f.ids.length+' orders')} <button class="iconbtn" id="oids" title="Show all orders" style="color:#fff">✕</button></span>`:''}
     <span class="pill">${rows.length} orders · ${money(sumTotal)}</span>
   </div>
   <div class="panel" style="padding:0">
@@ -1454,6 +1473,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   document.getElementById('omonth').onchange=e=>{f.month=e.target.value;renderOrders();};
   document.getElementById('opay').onchange=e=>{f.pay=e.target.value;renderOrders();};
   document.getElementById('oret').onchange=e=>{f.ret=e.target.value;renderOrders();};
+  {const x=document.getElementById('oids');if(x)x.onclick=()=>{f.ids=null;f.idsLabel='';renderOrders();};}
   content.querySelectorAll('[data-rma]').forEach(d=>d.onclick=()=>returnDialog(d.dataset.rma));
   content.querySelectorAll('[data-pay]').forEach(d=>d.onclick=()=>toast(d.dataset.pay));
   content.querySelectorAll('th[data-s]').forEach(th=>th.onclick=()=>{const s=th.dataset.s;if(f.sort===s)f.dir*=-1;else{f.sort=s;f.dir=1;}renderOrders();});
