@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.27.0 (2026-12-14)
+
+- New Packaging page for EPR (packaging placed on the market). Packaging kits in grams per material, picked per product; every shipped order counts as one parcel. Monthly kg per material for the AFM declaration (Romania), eMAG BG and HU listed apart, the yearly contribution estimate (2 lei per kg on the unmet recycling targets) and a Mark filed button. Once you set the first reporting month, a notification reminds you on the 18th, 23rd and 25th until the month is marked filed.
+
 ## 1.26.1 (2026-12-13)
 
 - Taxes: a rental contract that ends on its monthly payment day (for example 15.02 to 15.04) no longer counts an extra month of rent on the end date.

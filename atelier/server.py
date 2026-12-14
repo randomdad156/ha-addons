@@ -69,6 +69,7 @@ import auto_labels  # noqa: E402
 import startco  # noqa: E402
 import payouts  # noqa: E402
 import emag_stock  # noqa: E402
+import epr  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -444,6 +445,8 @@ if __name__ == "__main__":
     print("[startco] %s" % ("API key set" + ("" if INVOICES else ", but eMAG is not set up")
                             if STARTCO.configured() else "not set up (no API key)"), flush=True)
     TRACKER = tracking.start(STORE, NOTIFIER)
+    EPR = epr.Reminder(STORE, NOTIFIER, os.path.join(DATA_DIR, "epr.json"), now=hours.local)
+    threading.Thread(target=EPR.loop, name="epr-reminder", daemon=True).start()
     if label_printer.is_relay(PRINTER_DEVICE):
         print("Label printer: print relay at %s (%s)" % (PRINTER_DEVICE, "reachable" if PRESENCE.online()
                                                           else "not reachable now"), flush=True)

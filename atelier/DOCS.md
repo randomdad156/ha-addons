@@ -305,6 +305,31 @@ The minimum wage used is the one in force on 1 January of the income year (4,050
 and 2026); change it on the page for later years. These are general rules worked out by Atelier,
 not tax advice: check the figures against the form before filing.
 
+## Packaging (EPR)
+
+You pack your products yourself, so the boxes, tape and filler you ship are packaging you place on
+the market (Legea 249/2015). Romania has no small-producer threshold: a declaration to AFM
+(Fondul pentru mediu, filed on online.afm.ro) every month by the 25th of the next month, also
+when nothing is owed, with the yearly packaging contribution in the December one.
+
+- **Packaging kits:** what one parcel is packed in, in grams per material (paper & cardboard,
+  plastic, glass, steel, aluminium, wood). Weigh one complete kit. Each product picks its kit in
+  the product editor (Packaging kit); products without one use the default kit, and a pack without
+  one uses the biggest kit of its products. An order is one parcel, in the biggest kit among its products.
+- **Which orders count:** Shipped, Delivered and Returned orders (the parcel left), by order date.
+  Channels sold without packaging (default: Local) are left out. eMAG BG and HU orders are listed
+  apart: packaging sent abroad is registered in each country (Hungary: MOHU), not to AFM.
+- **Monthly table:** parcels and kg per material for each month, the due date, and a
+  **Mark filed** button (date, registration number).
+- **Yearly contribution (estimate):** paying AFM directly, without an OIREP: the AFM rate
+  (default 2 lei/kg) on the part of each recycling target you did not meet (defaults: paper &
+  cardboard 75%, plastic 50%, glass 70%, steel 70%, aluminium 50%, wood 25%). Rate and targets can
+  be changed. Confirm the figures with your accountant.
+- **Reminders:** set the first month you report (once you are registered on online.afm.ro). From
+  then on a notification comes on the 18th, the 23rd and the 25th, and once after the due date,
+  until the month is marked filed. Atelier does not file the declaration itself (AFM has no API;
+  it is signed with your qualified certificate on online.afm.ro).
+
 ## Invoices (StartCo)
 
 1. In StartCo, create an API key. In Home Assistant: Settings > Apps > Atelier >

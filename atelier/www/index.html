@@ -180,6 +180,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
       <button data-view="inventory"><span class="ico">🕯️</span><span class="lbl">Inventory</span></button>
       <button data-view="expenses"><span class="ico">💸</span><span class="lbl">Expenses</span></button>
       <button data-view="taxes"><span class="ico">🏛️</span><span class="lbl">Taxes</span></button>
+      <button data-view="packaging"><span class="ico">♻️</span><span class="lbl">Packaging</span></button>
       <button data-view="platforms"><span class="ico">🛒</span><span class="lbl">Platforms</span></button>
       <button data-view="settings"><span class="ico">⚙️</span><span class="lbl">Settings</span></button>
     </nav>
@@ -227,10 +228,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.26.1';
+const APP_VERSION='1.27.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.27.0',date:'2026-12-14',notes:'New Packaging page for EPR (packaging placed on the market). Packaging kits in grams per material, picked per product; every shipped order counts as one parcel. Monthly kg per material for the AFM declaration (Romania), eMAG BG and HU listed apart, the yearly contribution estimate (2 lei per kg on the unmet recycling targets) and a Mark filed button. Once you set the first reporting month, a notification reminds you on the 18th, 23rd and 25th until the month is marked filed.'},
   {v:'1.26.1',date:'2026-12-13',notes:'Taxes: a rental contract that ends on its monthly payment day (for example 15.02 to 15.04) no longer counts an extra month of rent on the end date.'},
   {v:'1.26.0',date:'2026-12-13',notes:'Taxes: only declared expenses count (in StartCo, so from e-Factura or added there by you). Atelier links expenses to StartCo by document number every hour (read only), marks the rest not declared, and the Taxes page compares declared income with declared expenses and lists what was left out.'},
   {v:'1.25.2',date:'2026-12-13',notes:'Stock: a separate Out of stock notification when a product reaches 0 on eMAG, even when it was already low.'},
@@ -769,6 +771,7 @@ function migrate(d){
   d.platforms=d.platforms||[];d.geniusBands=d.geniusBands||[];d.products=d.products||[];
   d.orders=d.orders||[];d.inventory=d.inventory||[];d.expenses=d.expenses||[];
   d.tax=(d.tax&&typeof d.tax==='object')?d.tax:{};d.tax.years=d.tax.years||{};d.tax.properties=d.tax.properties||[];d.tax.contracts=d.tax.contracts||[];d.tax.pfa=d.tax.pfa||{};
+  d.epr=eprFix(d.epr);
   d.platforms.forEach(p=>{if(p.pfa===undefined)p.pfa=/emag|trendyol|trendiol|olx/i.test(p.name);});
   if(d._shipUnit!=='kg'){d.shippingBands=[{min:0,max:3,fee:10.55,tva:0,totalFee:10.55},{min:3,max:4,fee:11.31,tva:0,totalFee:11.31},{min:4,max:5,fee:12.07,tva:0,totalFee:12.07},{min:5,max:6,fee:12.83,tva:0,totalFee:12.83},{min:6,max:7,fee:13.59,tva:0,totalFee:13.59},{min:7,max:8,fee:14.35,tva:0,totalFee:14.35},{min:8,max:9,fee:15.11,tva:0,totalFee:15.11},{min:9,max:12,fee:17.38,tva:0,totalFee:17.38},{min:12,max:15,fee:19.66,tva:0,totalFee:19.66},{min:15,max:20,fee:23.46,tva:0,totalFee:23.46},{min:20,max:25,fee:27.78,tva:0,totalFee:27.78},{min:25,max:30,fee:31.65,tva:0,totalFee:31.65},{min:30,max:31,fee:35.92,tva:0,totalFee:35.92}];d._shipUnit='kg';}
   if(d.shippingReducedBands===undefined)d.shippingReducedBands=[{min:0,max:39.99,fee:3,tva:0,totalFee:3},{min:40,max:49.99,fee:4,tva:0,totalFee:4},{min:50,max:74.99,fee:5,tva:0,totalFee:5},{min:75,max:124.99,fee:8,tva:0,totalFee:8}];
@@ -1052,6 +1055,64 @@ function d212Person(o){
 }
 /* ==== end D212 calc ==== */
 
+/* ==== EPR calc: packaging placed on the market (AFM declaration). Pure functions; tests/test_epr.py runs this block in node ==== */
+// [key, label, AFM recycling target %] (Legea 249/2015, Anexa 4; editable on the Packaging page)
+const EPR_MATERIALS=[['paper','Paper & cardboard',75],['plastic','Plastic',50],['glass','Glass',70],['metal','Steel / metal',70],['aluminium','Aluminium',50],['wood','Wood',25]];
+const EPR_SHIPPED=['Shipped','Delivered','Returned'];     // the parcel left with its packaging
+function eprDefaults(){return {kits:[{id:'kbox',name:'Shipping box 200×100×100 mm',parts:{paper:60,plastic:10}}],defaultKit:'kbox',startMonth:'',filed:{},rate:2,targets:{},noPackaging:['Local']};}
+function eprFix(e){
+  const d=eprDefaults();e=(e&&typeof e==='object')?e:{};
+  if(!Array.isArray(e.kits))e.kits=d.kits;
+  if(!e.defaultKit||!e.kits.some(k=>k.id===e.defaultKit))e.defaultKit=e.kits[0]?e.kits[0].id:'';
+  if(typeof e.startMonth!=='string')e.startMonth='';
+  if(!e.filed||typeof e.filed!=='object')e.filed={};
+  if(e.rate===undefined||e.rate===''||e.rate==null)e.rate=2;
+  if(!e.targets||typeof e.targets!=='object')e.targets={};
+  if(!Array.isArray(e.noPackaging))e.noPackaging=d.noPackaging;
+  return e;
+}
+function eprKitGrams(k){let g=0;for(const m of EPR_MATERIALS)g+=+(((k&&k.parts)||{})[m[0]])||0;return g;}
+// The product's own kit; a pack without one ships in the biggest kit of its products.
+function eprKitOf(p,products,e,depth){
+  if(!p)return null;
+  const own=e.kits.find(k=>k.id===p.eprKit);if(own)return own;
+  if(p.isPack&&(depth||0)<2){let best=null;for(const c of p.components||[]){const k=eprKitOf(products.find(x=>x.code===c.code),products,e,(depth||0)+1);if(k&&(!best||eprKitGrams(k)>eprKitGrams(best)))best=k;}return best;}
+  return null;
+}
+// One parcel per order, in the biggest kit among its products (the default kit when none has one).
+function eprOrderKit(o,products,e){
+  let best=null;
+  for(const it of o.items||[]){const k=eprKitOf(products.find(x=>x.name===it.product),products,e,0);if(k&&(!best||eprKitGrams(k)>eprKitGrams(best)))best=k;}
+  return best||e.kits.find(k=>k.id===e.defaultKit)||null;
+}
+function eprCountry(o){const c=o&&o.emag&&o.emag.country;return c?String(c).toUpperCase():'RO';}
+function eprShips(o,e){
+  if(EPR_SHIPPED.indexOf(o.status)<0)return false;
+  const pl=String(o.platform||'').toLowerCase();
+  return !(e.noPackaging||[]).some(n=>{n=String(n||'').trim().toLowerCase();return !!n&&(pl===n||pl.startsWith(n+' '));});
+}
+// {country: {'YYYY-MM': {parcels, g:{material: grams}}}} for the orders of a year (by order date)
+function eprMonths(orders,products,e,year){
+  const out={};
+  for(const o of orders||[]){
+    const d=String(o.orderDate||'');if(d.slice(0,4)!==String(year)||!eprShips(o,e))continue;
+    const k=eprOrderKit(o,products,e),c=eprCountry(o),mk=d.slice(0,7);
+    out[c]=out[c]||{};const b=out[c][mk]=out[c][mk]||{parcels:0,g:{}};b.parcels++;
+    if(k)for(const m of EPR_MATERIALS){const g=+((k.parts||{})[m[0]])||0;if(g)b.g[m[0]]=(b.g[m[0]]||0)+g;}
+  }
+  return out;
+}
+function eprSum(list){const s={parcels:0,g:{}};for(const b of list||[]){s.parcels+=b.parcels;for(const m in b.g)s.g[m]=(s.g[m]||0)+b.g[m];}return s;}
+function eprTarget(e,m){const t=(e.targets||{})[m];if(t!==undefined&&t!==''&&t!=null)return +t;const r=EPR_MATERIALS.find(x=>x[0]===m);return r?r[2]:0;}
+// Paying AFM directly (no OIREP, nothing recycled by you): rate lei/kg on the part of each target not met.
+function eprContribution(g,e){
+  const rate=+e.rate||0;
+  const rows=EPR_MATERIALS.map(m=>{const kg=(+g[m[0]]||0)/1000,t=eprTarget(e,m[0]);return {material:m[0],kg,target:t,owed:Math.round(kg*t/100*rate*100)/100};}).filter(r=>r.kg>0);
+  return {rows,total:Math.round(rows.reduce((a,r)=>a+r.owed,0)*100)/100};
+}
+function eprDue(k){const p=String(k).split('-').map(Number);const ny=p[1]===12?p[0]+1:p[0],nm=p[1]===12?1:p[1]+1;return ny+'-'+String(nm).padStart(2,'0')+'-25';}
+/* ==== end EPR calc ==== */
+
 /* ============ Rendering ============ */
 const content=document.getElementById('content');
 let currentView='dashboard';
@@ -1062,6 +1123,7 @@ const VIEWS={
   inventory:['Inventory','LED candles and consumables stock'],
   expenses:['Expenses','Every business expense'],
   taxes:['Taxes · D212','Declarația unică figures for the PFA and rental income'],
+  packaging:['Packaging · EPR','Packaging placed on the market, for the AFM declaration'],
   platforms:['Platforms','Selling channels, cuts and fees'],
   settings:['Settings','Rates, tax, Genius bands and data']
 };
@@ -1076,7 +1138,7 @@ function syncYearSelector(){
   const sel=document.getElementById('yearSel');if(!sel)return;
   const years=availableYears();
   if(viewYear!=='all'&&years.indexOf(viewYear)===-1)viewYear=currentYear();
-  const yearViews={dashboard:1,orders:1,expenses:1,taxes:1};
+  const yearViews={dashboard:1,orders:1,expenses:1,taxes:1,packaging:1};
   sel.style.display=yearViews[currentView]?'':'none';
   sel.innerHTML=years.map(y=>`<option value="${y}" ${viewYear===y?'selected':''}>${y}${y===currentYear()?' · current':' · archived'}</option>`).join('')+`<option value="all" ${viewYear==='all'?'selected':''}>All years</option>`;
   sel.onchange=()=>{viewYear=(sel.value==='all'?'all':+sel.value);render();};
@@ -1084,7 +1146,7 @@ function syncYearSelector(){
 function render(){
   document.getElementById('topActions').innerHTML='';
   syncYearSelector();
-  ({dashboard:renderDashboard,orders:renderOrders,products:renderProducts,inventory:renderInventory,expenses:renderExpenses,taxes:renderTaxes,platforms:renderPlatforms,settings:renderSettings}[currentView])();
+  ({dashboard:renderDashboard,orders:renderOrders,products:renderProducts,inventory:renderInventory,expenses:renderExpenses,taxes:renderTaxes,packaging:renderPackaging,platforms:renderPlatforms,settings:renderSettings}[currentView])();
 }
 function topBtn(label,fn){const b=document.createElement('button');b.className='btn';b.textContent=label;b.onclick=fn;document.getElementById('topActions').appendChild(b);}
 
@@ -1364,6 +1426,7 @@ function productModal(code){
         <button class="btn sm ghost" id="p_matadd" style="margin-top:8px">+ Add inventory material</button></div>
       <label class="fld">Packaging cost (${cur()})<input type="number" step="0.01" id="p_pkg" value="${p.packagingCost}"></label>
       <label class="fld">Packaging weight (g) <span style="font-weight:400;color:var(--muted)">(box + filling, for the label)</span><input type="number" step="1" min="0" id="p_pkgw" value="${p.packagingWeight!=null&&p.packagingWeight!==''?p.packagingWeight:''}" placeholder="blank = ${boxWeightDefault()} g"></label>
+      <label class="fld">Packaging kit (EPR) <span style="font-weight:400;color:var(--muted)">(materials for the AFM report)</span><select id="p_eprkit"><option value="">Default: ${escapeHtml((state.epr.kits.find(k=>k.id===state.epr.defaultKit)||{name:'none'}).name)}</option>${state.epr.kits.map(k=>`<option value="${escapeHtml(k.id)}" ${p.eprKit===k.id?'selected':''}>${escapeHtml(k.name)} (${fmt(eprKitGrams(k))} g)</option>`).join('')}</select></label>
       <label class="fld">Desired profit (${cur()})<input type="number" step="0.01" id="p_profit" value="${p.desiredProfit}" placeholder="blank = auto"></label>
       ${multiFamilies().map(fa=>`<label class="fld">${escapeHtml(fa[0])} tier<select class="p_tier" data-fam="${escapeHtml(fa[0])}">${fa[1].map(pl=>`<option ${resolvedChannelName(p,fa[0],fa[1])===pl.name?'selected':''}>${escapeHtml(pl.name)}</option>`).join('')}</select></label>`).join('')}
       <div class="note" style="grid-column:1/3">Channels come from the Platforms tab, grouped by name — pick a tier above for each multi-tier family (e.g. Emag, Trendyol). Single-name channels (Local, OLX, …) appear automatically, and channels with identical taxes are merged into one row.</div>
@@ -1392,7 +1455,7 @@ function productModal(code){
     const c=val('p_code').trim();if(!c){toast('Code required');return;}
     const tiers={};document.querySelectorAll('.p_tier').forEach(sel=>{tiers[sel.dataset.fam]=sel.value;});
     let dft=tiers['Emag'];if(!dft){for(const k in tiers){dft=tiers[k];break;}}if(!dft)dft=(state.platforms[0]?state.platforms[0].name:'');
-    const obj={code:c,name:val('p_name'),emagPartNumber:val('p_emag').trim(),packagingWeight:val('p_pkgw')===''?'':+val('p_pkgw'),materialWeight:+val('p_weight')||0,additionalMaterials:val('p_addmat'),buildTime:+val('p_build')||0,materialPricePerKg:+val('p_matcost')||0,materialCost:(+val('p_weight')||0)/1000*(+val('p_matcost')||0),additionalCost:+val('p_addcost')||0,materials:pmats.filter(m=>m.invId&&+m.qty>0),packagingCost:+val('p_pkg')||0,tiers:tiers,defaultPlatform:dft,desiredProfit:val('p_profit')===''?'':+val('p_profit'),geniusOverride:val('p_genius')===''?'':+val('p_genius')};
+    const obj={code:c,name:val('p_name'),eprKit:val('p_eprkit'),emagPartNumber:val('p_emag').trim(),packagingWeight:val('p_pkgw')===''?'':+val('p_pkgw'),materialWeight:+val('p_weight')||0,additionalMaterials:val('p_addmat'),buildTime:+val('p_build')||0,materialPricePerKg:+val('p_matcost')||0,materialCost:(+val('p_weight')||0)/1000*(+val('p_matcost')||0),additionalCost:+val('p_addcost')||0,materials:pmats.filter(m=>m.invId&&+m.qty>0),packagingCost:+val('p_pkg')||0,tiers:tiers,defaultPlatform:dft,desiredProfit:val('p_profit')===''?'':+val('p_profit'),geniusOverride:val('p_genius')===''?'':+val('p_genius')};
     if(code){if(c!==code&&state.products.some(x=>x.code===c)){toast('Code already exists');return;}Object.assign(state.products.find(x=>x.code===code),obj);if(c!==code)state.products.forEach(pp=>{(pp.components||[]).forEach(cm=>{if(cm.code===code)cm.code=c;});});}else{if(state.products.some(x=>x.code===c)){toast('Code exists');return;}state.products.push(obj);}
     closeModal();save();renderProducts();toast('Product saved');
   };
@@ -1814,6 +1877,113 @@ function taxPrint(y,who){
   f=document.createElement('iframe');f.id='taxPrintFrame';f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';document.body.appendChild(f);
   const d=f.contentWindow.document;d.open();d.write(taxSheetHtml(y,who));d.close();
   setTimeout(()=>{try{f.contentWindow.focus();f.contentWindow.print();}catch(e){toast('Could not open the print dialog: '+e.message);}},300);
+}
+
+/* ---- Packaging (EPR) ---- */
+function eprMonthLabel(k){const p=String(k).split('-').map(Number);return new Date(Date.UTC(p[0],p[1]-1,1)).toLocaleString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'});}
+function eprKg(g){return ((+g||0)/1000).toLocaleString('en-US',{minimumFractionDigits:3,maximumFractionDigits:3});}
+function eprDate(iso){return iso?String(iso).split('-').reverse().join('.'):'';}
+function eprThisMonth(){const t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0');}
+function renderPackaging(){
+  if(viewYear==='all'){content.innerHTML='<div class="panel"><div class="note">Pick a year at the top right: the AFM declarations are per month of one year.</div></div>';return;}
+  const y=viewYear,e=state.epr,rep=eprMonths(state.orders,state.products,e,y),ro=rep.RO||{},cur=eprThisMonth();
+  const months=[];for(let m=1;m<=12;m++)months.push(y+'-'+String(m).padStart(2,'0'));
+  const yr=eprSum(Object.values(ro));
+  const used=EPR_MATERIALS.filter(m=>(yr.g[m[0]]||0)>0||e.kits.some(k=>+((k.parts||{})[m[0]])>0));
+  const con=eprContribution(yr.g,e);
+  const kitUse={};state.products.forEach(p=>{if(p.eprKit)kitUse[p.eprKit]=(kitUse[p.eprKit]||0)+1;});
+  const status=k=>{
+    if(k>=cur)return '<span class="note">month not over</span>';
+    const f=e.filed[k];
+    if(f)return `✅ Filed ${escapeHtml(eprDate(f.date))}${f.ref?' · '+escapeHtml(f.ref):''} <button class="iconbtn" data-efile="${k}">✎</button>`;
+    if(!e.startMonth||k<e.startMonth)return '<span class="note">before reporting start</span>';
+    const late=new Date().toISOString().slice(0,10)>eprDue(k);
+    return `${late?'<span style="color:var(--danger)">⚠️ late</span> ':''}<button class="btn sm" data-efile="${k}">Mark filed</button>`;
+  };
+  const others=Object.keys(rep).filter(c=>c!=='RO').sort();
+  content.innerHTML=`
+  <div class="panel">
+    <h2>Romania · AFM monthly declaration <span class="hint">Declarație privind obligațiile la Fondul pentru mediu · ${y}</span></h2>
+    <div class="note">Parcels sent to Romanian buyers (eMAG RO, Trendyol, OLX, Vinted, ...) in each month, by order date, with the packaging kit of their products. One declaration per month, by the 25th of the next month, also when nothing is owed. ${e.startMonth?'Reporting starts with '+escapeHtml(eprMonthLabel(e.startMonth))+'.':'<b>Set the first month you report</b> (below) once you are registered on online.afm.ro: Atelier then reminds you every month until you mark it filed.'}</div>
+    <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Month</th><th class="num">Parcels</th>${used.map(m=>`<th class="num">${escapeHtml(m[1])} (kg)</th>`).join('')}<th class="num">Total (kg)</th><th>Due</th><th>Declaration</th></tr></thead><tbody>
+    ${months.map(k=>{const b=ro[k]||{parcels:0,g:{}};const tot=Object.values(b.g).reduce((a,v)=>a+v,0);return `<tr><td>${escapeHtml(eprMonthLabel(k))}</td><td class="num">${b.parcels}</td>${used.map(m=>`<td class="num">${eprKg(b.g[m[0]])}</td>`).join('')}<td class="num">${eprKg(tot)}</td><td>${escapeHtml(eprDate(eprDue(k)))}</td><td>${status(k)}</td></tr>`;}).join('')}
+    <tr><td><b>${y}</b></td><td class="num"><b>${yr.parcels}</b></td>${used.map(m=>`<td class="num"><b>${eprKg(yr.g[m[0]])}</b></td>`).join('')}<td class="num"><b>${eprKg(Object.values(yr.g).reduce((a,v)=>a+v,0))}</b></td><td colspan="2"></td></tr>
+    </tbody></table></div>
+  </div>
+
+  <div class="panel">
+    <h2>Yearly packaging contribution <span class="hint">goes in the December ${y} declaration, due ${escapeHtml(eprDate(eprDue(y+'-12')))}</span></h2>
+    <div class="breakdown">
+      ${con.rows.length?con.rows.map(r=>taxLn(escapeHtml((EPR_MATERIALS.find(m=>m[0]===r.material)||[0,r.material])[1])+': '+eprKg(r.kg*1000)+' kg × '+fmt(r.target)+'% target × '+fmt(+e.rate||0)+' lei/kg',r.owed)).join(''):taxLn('No packaging in '+y,0)}
+      ${taxLn('Contribution to the Fondul pentru mediu (estimate)',con.total,'total')}
+    </div>
+    <div class="note" style="margin-top:8px">Paying AFM directly, without an OIREP and without recycling anything yourself: ${fmt(+e.rate||0)} lei per kg on the part of each recycling target you did not meet. An estimate to confirm with your accountant; the rate and targets can be changed below.</div>
+  </div>
+
+  ${others.length?`<div class="panel"><h2>Other countries <span class="hint">eMAG ${others.join(' / ')} · ${y}</span></h2>
+    <div class="note">Packaging sent abroad is registered and reported in each country (Hungary: MOHU, oss.mohu.hu; Bulgaria: its own scheme), not to AFM. Atelier only adds up the figures.</div>
+    <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Country</th><th class="num">Parcels</th>${used.map(m=>`<th class="num">${escapeHtml(m[1])} (kg)</th>`).join('')}<th>By month</th></tr></thead><tbody>
+    ${others.map(c=>{const s=eprSum(Object.values(rep[c]));return `<tr><td>${escapeHtml(c)}</td><td class="num">${s.parcels}</td>${used.map(m=>`<td class="num">${eprKg(s.g[m[0]])}</td>`).join('')}<td class="wrap note">${Object.keys(rep[c]).sort().map(k=>escapeHtml(eprMonthLabel(k))+': '+rep[c][k].parcels).join(', ')}</td></tr>`;}).join('')}
+    </tbody></table></div></div>`:''}
+
+  <div class="panel">
+    <h2>Packaging kits <span class="hint">what one parcel is packed in</span></h2>
+    <div class="note">Weigh one complete parcel kit (box, tape, filler, bag) and split it by material. Each product can pick its kit in the product editor; products without one use the default. An order is one parcel, in the biggest kit among its products.</div>
+    <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Kit</th>${EPR_MATERIALS.map(m=>`<th class="num">${escapeHtml(m[1])} (g)</th>`).join('')}<th class="num">Total (g)</th><th class="num">Products</th><th></th></tr></thead><tbody>
+    ${e.kits.length?e.kits.map(k=>`<tr><td>${escapeHtml(k.name)}${k.id===e.defaultKit?' <span class="pill" style="font-size:10px;padding:1px 7px">default</span>':''}</td>${EPR_MATERIALS.map(m=>`<td class="num">${fmt(+((k.parts||{})[m[0]])||0)}</td>`).join('')}<td class="num">${fmt(eprKitGrams(k))}</td><td class="num">${(kitUse[k.id]||0)+(k.id===e.defaultKit?state.products.filter(p=>!e.kits.some(x=>x.id===p.eprKit)).length:0)}</td><td style="text-align:right"><button class="iconbtn" data-ekit="${escapeHtml(k.id)}">✎</button> <button class="iconbtn" data-ekdel="${escapeHtml(k.id)}">🗑</button></td></tr>`).join(''):`<tr><td colspan="${EPR_MATERIALS.length+4}" class="empty">No kits</td></tr>`}
+    </tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm ghost" id="ep_kadd">+ Add kit</button></div>
+  </div>
+
+  <div class="panel">
+    <h2>Reporting settings</h2>
+    <div class="grid2">
+      <label class="fld">First month you report to AFM<input type="month" id="ep_start" value="${escapeHtml(e.startMonth)}"><span class="note">Empty = no reminders. Reminders come on the 18th, 23rd and 25th until the month is marked filed.</span></label>
+      <label class="fld">AFM rate (lei per kg not recycled)<input type="number" step="0.01" min="0" id="ep_rate" value="${escapeHtml(e.rate)}"></label>
+      <label class="fld" style="grid-column:1/3">Channels sold without packaging (comma separated)<input id="ep_nopkg" value="${escapeHtml((e.noPackaging||[]).join(', '))}" placeholder="e.g. Local"><span class="note">Orders from these channels are handed over unpacked and are left out.</span></label>
+      ${EPR_MATERIALS.map(m=>`<label class="fld">${escapeHtml(m[1])} recycling target (%)<input type="number" step="1" min="0" max="100" class="ep_tgt" data-m="${m[0]}" value="${escapeHtml((e.targets||{})[m[0]]!=null?e.targets[m[0]]:'')}" placeholder="${m[2]}"></label>`).join('')}
+    </div>
+    <div class="actions"><button class="btn" id="ep_save">Save settings</button></div>
+  </div>`;
+  content.querySelectorAll('[data-efile]').forEach(b=>b.onclick=()=>eprFileModal(b.dataset.efile));
+  content.querySelectorAll('[data-ekit]').forEach(b=>b.onclick=()=>eprKitModal(b.dataset.ekit));
+  content.querySelectorAll('[data-ekdel]').forEach(b=>b.onclick=()=>{const id=b.dataset.ekdel;if(e.kits.length<2){toast('Keep at least one kit');return;}openConfirm('Delete this packaging kit? Its products go back to the default kit.',()=>{e.kits=e.kits.filter(k=>k.id!==id);state.products.forEach(p=>{if(p.eprKit===id)delete p.eprKit;});if(e.defaultKit===id)e.defaultKit=e.kits[0].id;save();renderPackaging();});});
+  document.getElementById('ep_kadd').onclick=()=>eprKitModal(null);
+  document.getElementById('ep_save').onclick=()=>{
+    const r=val('ep_rate').trim();if(r!==''&&!(+r>=0)){toast('Rate must be 0 or more');return;}
+    e.startMonth=val('ep_start');e.rate=r===''?2:+r;
+    e.noPackaging=val('ep_nopkg').split(',').map(x=>x.trim()).filter(Boolean);
+    const t={};document.querySelectorAll('.ep_tgt').forEach(i=>{if(i.value.trim()!=='')t[i.dataset.m]=+i.value;});e.targets=t;
+    save();renderPackaging();toast('Saved');};
+}
+function eprKitModal(id){
+  const e=state.epr,k=id?e.kits.find(x=>x.id===id):{name:'',parts:{}};if(!k)return;
+  openModal(`<h3>${id?'Edit':'New'} packaging kit</h3>
+    <div class="grid2">
+      <label class="fld" style="grid-column:1/3">Name<input id="ek_name" value="${escapeHtml(k.name)}" placeholder="e.g. Small box 200×100×100 mm"></label>
+      ${EPR_MATERIALS.map(m=>`<label class="fld">${escapeHtml(m[1])} (g)<input type="number" step="0.1" min="0" class="ek_g" data-m="${m[0]}" value="${(k.parts||{})[m[0]]!=null?escapeHtml(k.parts[m[0]]):''}" placeholder="0"></label>`).join('')}
+    </div>
+    <label class="pill" style="display:inline-block;margin-top:12px"><input type="checkbox" id="ek_def" ${id&&e.defaultKit===id?'checked':''}> Default kit (for products without one)</label>
+    <div class="note" style="margin-top:8px">Cardboard box and paper filler go under Paper & cardboard; tape, bubble wrap and plastic bags under Plastic.</div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="ek_save">Save</button></div>`);
+  document.getElementById('ek_save').onclick=()=>{
+    const name=val('ek_name').trim();if(!name){toast('Name the kit');return;}
+    const parts={};let bad=false;document.querySelectorAll('.ek_g').forEach(i=>{const v=i.value.trim();if(v==='')return;if(!(+v>=0))bad=true;else if(+v>0)parts[i.dataset.m]=+v;});
+    if(bad){toast('Weights must be 0 or more');return;}
+    let kit=k;if(id){k.name=name;k.parts=parts;}else{kit={id:'k'+uid(),name,parts};e.kits.push(kit);}
+    if(document.getElementById('ek_def').checked)e.defaultKit=kit.id;
+    closeModal();save();renderPackaging();};
+}
+function eprFileModal(k){
+  const e=state.epr,f=e.filed[k]||{};
+  openModal(`<h3>AFM declaration · ${escapeHtml(eprMonthLabel(k))}</h3>
+    <div class="grid2">
+      <label class="fld">Filed on<input type="date" id="ef_date" value="${escapeHtml(f.date||new Date().toISOString().slice(0,10))}"></label>
+      <label class="fld">Registration number (optional)<input id="ef_ref" value="${escapeHtml(f.ref||'')}"></label>
+    </div>
+    <div class="actions">${e.filed[k]?'<button class="btn ghost" id="ef_un">Not filed</button>':''}<button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="ef_save">Save</button></div>`);
+  document.getElementById('ef_save').onclick=()=>{const d=val('ef_date');if(!d){toast('Set the date');return;}e.filed[k]={date:d,ref:val('ef_ref').trim()};closeModal();save();renderPackaging();toast('Marked filed');};
+  const un=document.getElementById('ef_un');if(un)un.onclick=()=>{delete e.filed[k];closeModal();save();renderPackaging();};
 }
 
 function renderSettings(){
