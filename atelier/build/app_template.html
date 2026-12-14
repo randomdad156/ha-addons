@@ -222,10 +222,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.28.0';
+const APP_VERSION='1.29.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.29.0',date:'2026-12-14',notes:'Connect to ANAF (Settings, Invoices and taxes): Atelier can now connect to ANAF for e-Factura with your own registered application (client ID and secret in the add-on Configuration) and one certificate login. The access renews by itself and keeps the connection going; Check the connection asks ANAF for your e-Factura messages of the last day. PFA details get a CIF field. Nothing is uploaded yet.'},
   {v:'1.28.0',date:'2026-12-14',notes:'Settings is split into tabs (General, Pricing and fees, eMAG and shipping, Invoices and taxes, Data and backups); the last tab you used is remembered. The dashboard chart now uses the full width, with a lei scale and grid lines, the Net line that was missing, and values when you hover a bar. Settings, Invoices: a Send invoices to ANAF e-Factura from Atelier switch, off by default (nothing is sent yet: the ANAF connection comes next).'},
   {v:'1.27.0',date:'2026-12-14',notes:'New Packaging page for EPR (packaging placed on the market). Packaging kits in grams per material, picked per product; every shipped order counts as one parcel. Monthly kg per material for the AFM declaration (Romania), eMAG BG and HU listed apart, the yearly contribution estimate (2 lei per kg on the unmet recycling targets) and a Mark filed button. Once you set the first reporting month, a notification reminds you on the 18th, 23rd and 25th until the month is marked filed.'},
   {v:'1.26.1',date:'2026-12-13',notes:'Taxes: a rental contract that ends on its monthly payment day (for example 15.02 to 15.04) no longer counts an extra month of rent on the end date.'},
@@ -2081,6 +2082,7 @@ function renderSettings(){
   <div class="panel">
     <h2>PFA details for the D212 sheet</h2>
     <div class="grid2">
+      <label class="fld">CIF (fiscal code of the PFA)<input id="pf_cif" value="${escapeHtml((state.tax.pfa||{}).cif||'')}" placeholder="digits, without RO"></label>
       <label class="fld">Main activity (as on the D212)<input id="pf_act" value="${escapeHtml((state.tax.pfa||{}).activity||'')}" placeholder="CAEN code - activity name"></label>
       <label class="fld">Registered office<input id="pf_addr" value="${escapeHtml((state.tax.pfa||{}).address||'')}"></label>
       <label class="fld">Authorisation document number<input id="pf_doc" value="${escapeHtml((state.tax.pfa||{}).docNo||'')}" placeholder="registration certificate number"></label>
@@ -2124,6 +2126,7 @@ function renderSettings(){
       <div style="font-weight:650;margin-bottom:6px">ANAF e-Factura from Atelier <span class="hint">replaces StartCo</span></div>
       <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="efOn" ${(s.efactura||{}).enabled?'checked':''}> <b>Send invoices to ANAF e-Factura from Atelier</b></label>
       <div class="hint" id="efNote" style="margin-top:6px"></div>
+      <div id="anafPanel" class="note" style="margin-top:12px">Loading…</div>
     </div>
   </div>
   <div class="panel">
@@ -2148,7 +2151,7 @@ function renderSettings(){
     <div class="row" style="margin-bottom:12px"><button class="btn" id="b_now">Back up now</button></div>
     <div id="backupList" class="note">Loading…</div>
   </div>`;
-  {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
+  {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={cif:val('pf_cif').replace(/\D/g,''),activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
   document.getElementById('s_save').onclick=()=>{
     s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.productLowStock=val('s_plow')===''?3:Math.max(0,+val('s_plow')||0);s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;
     s.incomeCountsStatuses=[...document.querySelectorAll('.s_inc:checked')].map(c=>c.value);
@@ -2173,10 +2176,45 @@ function renderSettings(){
 }
 function efacturaNote(){
   const on=!!(state.settings.efactura||{}).enabled;
-  return (on?'<b>On</b>, but Atelier is not connected to ANAF yet, so nothing is sent: the connection (your one-time ANAF authorization with the certSIGN certificate) comes in the next version.':'<b>Off</b> (default). Atelier sends nothing to ANAF; StartCo keeps uploading your invoices.')
+  return (on?'<b>On</b>. Atelier does not issue invoices itself yet (that comes with its own invoice series), so nothing is uploaded for now; StartCo keeps uploading yours.':'<b>Off</b> (default). Atelier sends nothing to ANAF; StartCo keeps uploading your invoices.')
     +' When it is on and connected, Atelier uploads each invoice it issues to e-Factura within the 5-working-day limit and keeps the answer from ANAF.';
 }
+function anafWhen(t){return t?new Date(t*1000).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—';}
+async function loadAnafPanel(){
+  const el=document.getElementById('anafPanel');if(!el)return;
+  const st=await haPost('anaf/status').catch(()=>null);
+  if(!st||st.ok===false){el.innerHTML='<div class="note">Could not reach the Atelier service'+(st&&st.error?': '+escapeHtml(st.error):'')+'.</div>';return;}
+  const red=escapeHtml(st.redirect||'');
+  if(!st.configured){el.innerHTML=`<div style="font-weight:600;margin-bottom:6px">Connect Atelier to ANAF</div>
+    <ol style="margin:0 0 0 18px;padding:0;line-height:1.6">
+      <li>On anaf.ro: Servicii Online &gt; Înregistrare utilizatori &gt; <b>DEZVOLTATORI APLICAȚII</b> &gt; Înregistrare pentru API-uri (www.anaf.ro/InregOauth). Create the developer account (user, password, e-mail code; no certificate needed here) and sign in.</li>
+      <li>Editare profil Oauth &gt; Gestionare aplicații: a new application named e.g. <b>Atelier</b>, service <b>E-Factura</b>, callback URL exactly <code>${red}</code>, then <b>Generare Client ID</b>.</li>
+      <li>ANAF shows a <b>client ID</b> and a <b>client secret</b> (you can see them again later by clicking the application). In Home Assistant: Settings &gt; Apps &gt; Atelier &gt; Configuration, paste them into <b>ANAF client ID</b> and <b>ANAF client secret</b>, save and restart the app.</li>
+      <li>Come back here and click <b>Connect to ANAF</b>.</li></ol>`;return;}
+  if(!st.connected){el.innerHTML=`<div style="font-weight:600;margin-bottom:6px">Connect Atelier to ANAF</div>
+    <ol style="margin:0 0 8px 18px;padding:0;line-height:1.6">
+      <li>Start vToken (certSIGN) and sign in to it, so the certificate is in Windows. Then click <b>Connect to ANAF</b>: ANAF's login opens in a new tab. Pick your certificate, confirm the code on your phone.</li>
+      <li>ANAF then sends that tab to <code>${red}</code>. The page will <b>not load</b>, that is expected: copy the whole address from the address bar (it contains <code>code=</code>).</li>
+      <li>Paste it in the box below <b>right away</b>: ANAF accepts the code for only about 60 seconds. Atelier finishes as soon as you paste. Too slow? Just click Connect to ANAF again.</li></ol>
+    <div class="row" style="gap:8px;align-items:center"><button class="btn" id="anConnect">Connect to ANAF</button></div>
+    <div class="row" style="gap:8px;align-items:center;margin-top:8px"><input id="anReply" style="flex:1;min-width:240px" placeholder="${red}?code=..."><button class="btn ghost" id="anFinish">Finish</button></div>
+    <div class="hint" id="anOut" style="margin-top:6px">${st.lastError?escapeHtml(st.lastError):''}</div>`;
+    document.getElementById('anConnect').onclick=async()=>{const r=await haPost('anaf/authorize').catch(()=>null);if(!r||!r.ok){toast(r&&r.error?r.error:'Could not start');return;}window.open(r.url,'_blank','noopener');document.getElementById('anOut').textContent='ANAF login opened in a new tab. After approving, paste the address here.';};
+    document.getElementById('anReply').addEventListener('paste',()=>setTimeout(()=>{if(/code=/.test(val('anReply')))document.getElementById('anFinish').click();},50));
+    document.getElementById('anFinish').onclick=async()=>{const out=document.getElementById('anOut');out.textContent='Connecting…';const r=await haPost('anaf/connect',{reply:val('anReply')}).catch(()=>null);if(!r||r.ok===false){out.textContent=(r&&r.error)||'Could not reach the Atelier service.';return;}toast('Connected to ANAF');loadAnafPanel();};
+    return;}
+  const t=st.lastTest;
+  el.innerHTML=`<div>ANAF: <b style="color:var(--ok)">connected</b> <span class="hint">since ${anafWhen(st.connectedAt)} · access renews by itself (now until ${anafWhen(st.accessUntil)}), and each renewal extends the connection (now until ${anafWhen(st.refreshUntil)})</span></div>
+    ${t?`<div class="hint" style="margin-top:4px">Last check ${anafWhen(t.at)}: ${t.ok?'✅':'⚠️'} ${escapeHtml(t.detail||'')} (CIF ${escapeHtml(t.cif||'')})</div>`:''}
+    ${st.lastError?`<div class="hint" style="margin-top:4px;color:var(--danger)">${escapeHtml(st.lastError)}</div>`:''}
+    <div class="row" style="gap:8px;margin-top:10px"><button class="btn sm" id="anTest">Check the connection</button><button class="btn sm ghost" id="anRe">Connect again</button><button class="btn sm ghost" id="anOff">Disconnect</button></div>
+    <div class="hint" id="anOut" style="margin-top:6px"></div>`;
+  document.getElementById('anTest').onclick=async()=>{const out=document.getElementById('anOut');out.textContent='Asking ANAF…';const r=await haPost('anaf/test').catch(()=>null);if(!r||r.ok===false){out.textContent=(r&&r.error)||'Could not reach the Atelier service.';return;}toast('ANAF answered');loadAnafPanel();};
+  document.getElementById('anRe').onclick=()=>openConfirm('Connect to ANAF again? The current connection stays until the new one is finished.',async()=>{const r=await haPost('anaf/authorize').catch(()=>null);if(!r||!r.ok){toast(r&&r.error?r.error:'Could not start');return;}window.open(r.url,'_blank','noopener');openModal(`<h3>Finish the ANAF connection</h3><p class="note">After the certificate login ANAF sends the new tab to <code>${red}</code>, which does not load. Copy the whole address and paste it here right away (ANAF accepts it for about 60 seconds).</p><input id="anReply2" style="width:100%" placeholder="${red}?code=..."><div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="anFin2">Finish</button></div>`);document.getElementById('anFin2').onclick=async()=>{const r2=await haPost('anaf/connect',{reply:val('anReply2')}).catch(()=>null);if(!r2||r2.ok===false){toast((r2&&r2.error)||'Could not connect');return;}closeModal();toast('Connected to ANAF');loadAnafPanel();};});
+  document.getElementById('anOff').onclick=()=>openConfirm('Disconnect Atelier from ANAF? Atelier forgets its ANAF tokens; connecting again needs a certificate login.',async()=>{await haPost('anaf/disconnect').catch(()=>null);toast('Disconnected');loadAnafPanel();});
+}
 function bindEfactura(){
+  loadAnafPanel();
   const cb=document.getElementById('efOn'),n=document.getElementById('efNote');if(!cb)return;n.innerHTML=efacturaNote();
   cb.onchange=()=>{state.settings.efactura=Object.assign({},state.settings.efactura||{},{enabled:cb.checked});save();n.innerHTML=efacturaNote();toast(cb.checked?'e-Factura from Atelier turned on':'e-Factura from Atelier turned off');};
 }

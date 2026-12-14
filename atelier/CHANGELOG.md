@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.29.0 (2026-12-14)
+
+- Connect to ANAF (Settings, Invoices and taxes): Atelier can now connect to ANAF for e-Factura with your own registered application (client ID and secret in the add-on Configuration) and one certificate login. The access renews by itself and keeps the connection going; Check the connection asks ANAF for your e-Factura messages of the last day. PFA details get a CIF field. Nothing is uploaded yet.
+
 ## 1.28.0 (2026-12-14)
 
 - Settings is split into tabs (General, Pricing and fees, eMAG and shipping, Invoices and taxes, Data and backups); the last tab you used is remembered. The dashboard chart now uses the full width, with a lei scale and grid lines, the Net line that was missing, and values when you hover a bar. Settings, Invoices: a Send invoices to ANAF e-Factura from Atelier switch, off by default (nothing is sent yet: the ANAF connection comes next).

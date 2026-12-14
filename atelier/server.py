@@ -70,6 +70,7 @@ import startco  # noqa: E402
 import payouts  # noqa: E402
 import emag_stock  # noqa: E402
 import epr  # noqa: E402
+import anaf  # noqa: E402
 
 DATA_DIR = os.environ.get("ATELIER_DATA_DIR", "/data")
 DATA_FILE = os.path.join(DATA_DIR, "atelier-data.json")
@@ -274,6 +275,22 @@ def startco_status():
     return {"ok": True, "configured": False, "connection": {"state": "off"}}
 
 
+ANAF = None
+
+
+def need_anaf():
+    if not ANAF:
+        raise anaf.AnafError("The ANAF connection is not ready yet; try again in a moment.")
+    return ANAF
+
+
+def anaf_cif(body):
+    if body.get("cif"):
+        return body["cif"]
+    d = STORE.read()
+    return (((d or {}).get("tax") or {}).get("pfa") or {}).get("cif") if isinstance(d, dict) else None
+
+
 def need_labels():
     if not LABELS:
         raise emag_sync.EmagError("eMAG is not set up yet (Settings > Apps > Atelier > Configuration).")
@@ -309,6 +326,11 @@ ACTIONS = {
     "/startco/issue": lambda b: need_invoices().issue(int(b["order_id"]), b.get("country"), None,
                                                       bool(b.get("force"))),
     "/startco/upload": lambda b: dict(need_invoices().upload(int(b["order_id"]), b.get("country")), ok=True),
+    "/anaf/status": lambda b: need_anaf().status(),
+    "/anaf/authorize": lambda b: need_anaf().authorize_url(),
+    "/anaf/connect": lambda b: need_anaf().connect(b.get("reply")),
+    "/anaf/disconnect": lambda b: need_anaf().disconnect(),
+    "/anaf/test": lambda b: need_anaf().test(anaf_cif(b)),
     "/payouts/preview": lambda b: PAYOUTS.preview(b),
     "/payouts/apply": lambda b: PAYOUTS.apply(b),
     "/tracking/check": lambda b: (TRACKER.trigger() if TRACKER else None) or {"ok": bool(TRACKER)},
@@ -324,7 +346,7 @@ ACTIONS = {
 def run_action(name, body):
     try:
         return ACTIONS[name](body)
-    except (emag_sync.EmagError, label_printer.PrinterError, payouts.PayoutError) as e:
+    except (emag_sync.EmagError, label_printer.PrinterError, payouts.PayoutError, anaf.AnafError) as e:
         return {"ok": False, "error": str(e)}
     except (KeyError, ValueError, TypeError) as e:
         return {"ok": False, "error": "Bad request: %s" % e}
@@ -445,6 +467,11 @@ if __name__ == "__main__":
     print("[startco] %s" % ("API key set" + ("" if INVOICES else ", but eMAG is not set up")
                             if STARTCO.configured() else "not set up (no API key)"), flush=True)
     TRACKER = tracking.start(STORE, NOTIFIER)
+    ANAF = anaf.Anaf(_opts.get("anaf_client_id"), _opts.get("anaf_client_secret"), _opts.get("anaf_redirect_uri"),
+                     os.path.join(DATA_DIR, "anaf-token.json"), NOTIFIER)
+    threading.Thread(target=ANAF.loop, name="anaf-tokens", daemon=True).start()
+    print("[anaf] %s" % ("connected" if ANAF.connected() else "client ID set, not connected" if ANAF.configured()
+                         else "not set up (no client ID)"), flush=True)
     EPR = epr.Reminder(STORE, NOTIFIER, os.path.join(DATA_DIR, "epr.json"), now=hours.local)
     threading.Thread(target=EPR.loop, name="epr-reminder", daemon=True).start()
     if label_printer.is_relay(PRINTER_DEVICE):

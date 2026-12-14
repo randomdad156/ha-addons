@@ -339,8 +339,28 @@ printer), **Invoices & taxes** (invoices, e-Factura, PFA details) and **Data & b
 ## ANAF e-Factura from Atelier (being built)
 
 Settings > Invoices & taxes > Invoices has **Send invoices to ANAF e-Factura from Atelier**,
-off by default. While Atelier is not connected to ANAF nothing is sent, on or off; StartCo
-keeps uploading your invoices until you switch over.
+off by default. Atelier does not issue invoices itself yet, so nothing is uploaded, on or off;
+StartCo keeps uploading your invoices until you switch over.
+
+### Connect Atelier to ANAF (once)
+
+1. On anaf.ro: Servicii Online > Înregistrare utilizatori > **DEZVOLTATORI APLICAȚII** >
+   Înregistrare pentru API-uri (www.anaf.ro/InregOauth). Create the developer account (user,
+   password and a code by e-mail; no certificate needed) and sign in.
+2. Editare profil Oauth > Gestionare aplicații: a new application (e.g. "Atelier"), service
+   **E-Factura**, callback URL exactly `https://localhost/atelier-anaf`, then **Generare Client ID**.
+3. In Home Assistant: Settings > Apps > Atelier > Configuration, paste the **ANAF client ID** and
+   **ANAF client secret**, save and restart the app.
+4. In Atelier: Settings > Invoices & taxes, type your **CIF** in PFA details, start vToken
+   (certSIGN) and click **Connect to ANAF**. Log in with the certificate in the tab that opens.
+   ANAF then sends that tab to `https://localhost/atelier-anaf?code=...`, which does not load:
+   copy the address and paste it into Atelier straight away (ANAF accepts the code for about
+   60 seconds). **Check the connection** then asks ANAF for your e-Factura messages.
+
+The person who logs in needs SPV rights on the PFA's CIF (as for StartCo's e-Factura link).
+The tokens stay on the Home Assistant box (`/data/anaf-token.json`); the access (90 days) is
+renewed a week before it ends and each renewal brings a new 365-day refresh token, so the
+connection keeps going. A notification asks you to connect again if a renewal fails.
 
 ## Invoices (StartCo)
 

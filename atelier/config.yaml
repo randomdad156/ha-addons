@@ -1,5 +1,5 @@
 name: Atelier
-version: "1.28.0"
+version: "1.29.0"
 slug: atelier
 description: Atelier — side-business tracker, with data stored on your Home Assistant
 url: https://github.com/randomdad156/ha-addons
@@ -28,6 +28,9 @@ options:
   printer_device: /dev/usb/lp0
   printer_key: ""
   startco_api_key: ""
+  anaf_client_id: ""
+  anaf_client_secret: ""
+  anaf_redirect_uri: ""
 schema:
   emag_username: str?
   emag_password: password?
@@ -40,3 +43,6 @@ schema:
   printer_device: str?
   printer_key: password?
   startco_api_key: password?
+  anaf_client_id: str?
+  anaf_client_secret: password?
+  anaf_redirect_uri: str?
