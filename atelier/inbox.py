@@ -1,5 +1,6 @@
-"""Notifications page: every phone notification kept as a message (unread until read), plus to-dos
-that stay open until the work is done and then close by themselves.
+"""Notifications page: every phone notification kept as a message, plus to-dos that stay open until
+the work is done and then close by themselves. Only important messages (a new return, a problem
+that needs you) arrive unread and count; shipping updates and the like arrive already read.
 
 To-dos are worked out from the Atelier data on every check, so they need no bookkeeping of their
 own: when the condition is gone (the bill was approved, the invoices were collected, the payout
@@ -43,6 +44,21 @@ DEFAULT_REMINDERS = [          # seeded once, when the data has no reminders yet
               "BNR publishes it in the first days of January."},
 ]      # orders that wait for an eMAG payout
 TAG = "atelier-inbox"
+# Messages that raise the count on Notifications (the rest - shipping updates, new orders, stock,
+# labels made... - are kept on the page but arrive read). Matched on the title, as sent to the phone.
+IMPORTANT = ("return request", "order returned",                     # a new return on eMAG
+             "sync problem", "ANAF connection", "Label not made", "Check this order's label",
+             "Invoice not issued", "not acknowledged", "not found")   # something that needs you
+
+
+def important(title):
+    t = str(title or "").lower()
+    return any(k.lower() in t for k in IMPORTANT)
+
+
+def unread(msgs):
+    """Unread messages that count: the important ones only."""
+    return sum(1 for m in msgs if not m.get("read") and important(m.get("title")))
 
 
 def new_id():
@@ -374,6 +390,9 @@ class Inbox:
                 st.setdefault("messages", [])
                 st.setdefault("tasks", [])
                 st.setdefault("since", int(self.clock()))
+                for m in st["messages"]:      # kept from before: only important ones stay unread
+                    if not m.get("read") and not important(m.get("title")):
+                        m["read"] = True
                 return st
         except Exception:
             pass
@@ -394,7 +413,7 @@ class Inbox:
             if tag:   # a newer message with the same tag replaces the older one (as on the phone)
                 msgs[:] = [m for m in msgs if m.get("tag") != tag]
             msgs.append({"id": new_id(), "at": int(self.clock()), "title": str(title), "message": str(message),
-                         "tag": tag, "read": False})
+                         "tag": tag, "read": not important(title)})
             del msgs[:-MAX_MESSAGES]
             self._save()
 
@@ -530,12 +549,12 @@ class Inbox:
             closed = sorted([t for t in tasks if t.get("resolved")], key=lambda t: -t["resolved"])[:done]
             msgs = sorted(self.state["messages"], key=lambda m: -m.get("at", 0))
             return {"ok": True, "tasks": open_, "done": closed, "messages": msgs,
-                    "unread": sum(1 for m in msgs if not m.get("read")), "open": len(open_)}
+                    "unread": unread(msgs), "open": len(open_)}
 
     def counts(self):
         with self._lock:
             return {"ok": True, "open": sum(1 for t in self.state["tasks"] if not t.get("resolved")),
-                    "unread": sum(1 for m in self.state["messages"] if not m.get("read"))}
+                    "unread": unread(self.state["messages"])}
 
     def loop(self, every=120):
         while True:

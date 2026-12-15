@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.37.0 (2026-12-15)
+
+- Notifications count only what needs you: open to-dos (bills to approve, invoices to mark collected, reminders, VAT warnings) and unread returns and problems (eMAG sync, ANAF, labels or invoices not made). Shipping updates, new orders, stock and the like are still kept on the page but arrive read. The count in the sidebar is a bigger number, also on the phone.
+
 ## 1.36.0 (2026-12-14)
 
 - VAT limits on the Dashboard: invoices issued in the year against the 395,000 lei VAT exemption limit (art. 310), and sales to other EU countries (eMAG BG, HU) against the 10,000 EUR (46,337 lei) EU distance sales limit, this year and last. Notifications warns from 80%. Reminders (Settings > General): documents and deadlines with a date, repeating every year or month or once, shown as a to-do from N days before until you press Done (a repeating one moves to its next date). The D212 (25 May) and the BNR average EUR rate (10 January) are there already.

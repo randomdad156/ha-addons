@@ -26,7 +26,7 @@ a{color:var(--accent)}
 .nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:none;color:var(--muted);padding:10px 12px;border-radius:8px;font-size:14px}
 .nav button:hover{background:var(--panel2);color:var(--text)}
 .nav button.active{background:var(--accent);color:#fff;font-weight:600}
-.navcount{margin-left:auto;background:var(--danger);color:#fff;border-radius:10px;font-size:11px;font-weight:700;padding:1px 7px;min-width:18px;text-align:center}
+.navcount{margin-left:auto;background:var(--danger);color:#fff;border-radius:11px;font-size:12.5px;font-weight:700;line-height:20px;height:20px;padding:0 7px;min-width:22px;text-align:center;box-sizing:border-box;font-variant-numeric:tabular-nums}
 .navcount:empty{display:none}
 .todo{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;padding:12px 14px;margin-bottom:10px}
 .todo .tt{font-weight:650}.todo .td{color:var(--muted);font-size:13px;margin-top:4px}
@@ -148,6 +148,8 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
   .nav button{flex:1 1 0;min-width:48px;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;font-size:10px;text-align:center;border-radius:8px}
   .nav .ico{width:auto;font-size:18px;line-height:1}
   .nav button span.lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .nav button{position:relative}
+  .navcount{position:absolute;top:1px;left:calc(50% + 5px);margin:0;font-size:11px;line-height:17px;height:17px;min-width:18px;padding:0 5px}
   .main{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
   .topbar{padding:10px 12px;flex-wrap:wrap;gap:8px}
   .topbar h1{font-size:17px}
@@ -246,10 +248,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.36.0';
+const APP_VERSION='1.37.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.37.0',date:'2026-12-15',notes:'Notifications count only what needs you: open to-dos (bills to approve, invoices to mark collected, reminders, VAT warnings) and unread returns and problems (eMAG sync, ANAF, labels or invoices not made). Shipping updates, new orders, stock and the like are still kept on the page but arrive read. The count in the sidebar is a bigger number, also on the phone.'},
   {v:'1.36.0',date:'2026-12-14',notes:'VAT limits on the Dashboard: invoices issued in the year against the 395,000 lei VAT exemption limit (art. 310), and sales to other EU countries (eMAG BG, HU) against the 10,000 EUR (46,337 lei) EU distance sales limit, this year and last. Notifications warns from 80%. Reminders (Settings > General): documents and deadlines with a date, repeating every year or month or once, shown as a to-do from N days before until you press Done (a repeating one moves to its next date). The D212 (25 May) and the BNR average EUR rate (10 January) are there already.'},
   {v:'1.35.1',date:'2026-12-14',notes:'An invoice of 0 lei (a voucher paid the whole order) has nothing to collect: no overdue to-do, it does not count as waiting for an eMAG payout, and Orders shows no not-paid dot for it.'},
   {v:'1.35.0',date:'2026-12-14',notes:'New to-do: an eMAG order invoice not collected 30 days after it was issued (returned orders: cancel it with a storno). It closes by itself when you import the eMAG payout that pays the order. Clicking a to-do now opens what it is about: Orders filtered to just its invoice or the orders of the payout (also from 2025), the orders still waiting for a payout, or the bill. The filter shows as Only: ... in Orders, the x shows all orders again.'},
@@ -380,13 +383,13 @@ async function loadServiceLights(){
   setServiceLight('svcAnaf','ANAF',anafLight(an,Date.now()/1000));
   loadInboxCount();
 }
-/* the red count on Notifications: open to-dos + unread messages */
+/* the red count on Notifications: open to-dos + unread important messages (returns, problems) */
 async function loadInboxCount(){
   if(!HA_BUILD)return;
   let c=null;try{c=await haPost('inbox/counts');}catch(e){}
   const el=document.getElementById('navInbox');if(!el||!c||!c.ok)return;
   const n=(c.open||0)+(c.unread||0);el.textContent=n?String(n):'';
-  el.title=(c.open||0)+' to do, '+(c.unread||0)+' unread';
+  el.title=(c.open||0)+' to do, '+(c.unread||0)+' unread message'+((c.unread||0)===1?'':'s');
 }
 /* ANAF light: hidden until the client ID is set; amber while not connected or close to the end */
 function anafLight(an,now){
@@ -1321,7 +1324,7 @@ async function renderNotifications(){
   content.innerHTML=`
   <div class="panel"><h2>To do <span class="hint">${L.tasks.length?L.tasks.length+' open · each one closes by itself once it is done':'nothing waiting'}</span></h2>
     ${L.tasks.length?L.tasks.map(todoCard).join(''):'<div class="empty">All done. Bills to approve, eMAG collections to record, invoices not collected after 30 days, VAT limit warnings and your reminders show up here.</div>'}</div>
-  <div class="panel" style="padding:0"><h2 style="padding:18px 18px 6px">Messages <span class="hint">${L.unread?L.unread+' unread · click one to mark it read':'all read'}</span></h2>
+  <div class="panel" style="padding:0"><h2 style="padding:18px 18px 6px">Messages <span class="hint">${L.unread?L.unread+' unread · click one to mark it read':'all read'} · only returns and problems arrive unread; shipping updates and other news arrive read</span></h2>
     ${L.messages.length?L.messages.map(m=>`<div class="msg${m.read?'':' unread'}" data-msg="${escapeHtml(m.id)}"><span class="mdot"></span><div style="min-width:0"><div class="mt">${escapeHtml(m.title)}</div><div class="mm">${escapeHtml(m.message)}</div></div><span class="mw">${escapeHtml(inboxWhen(m.at))}</span></div>`).join(''):'<div class="empty">No messages yet. Every phone notification from Atelier is kept here.</div>'}</div>
   ${L.done.length?`<div class="panel"><h2>Done <span class="hint">last ${L.done.length}</span></h2><div class="tablewrap"><table><tbody>${L.done.map(t=>`<tr><td>${escapeHtml(t.title)}</td><td style="color:var(--muted)">${escapeHtml(INBOX_HOW[t.how]||t.how||'')}</td><td style="color:var(--muted);text-align:right">${escapeHtml(inboxWhen(t.resolved))}</td></tr>`).join('')}</tbody></table></div></div>`:''}`;
   const act=async(path,body,msg)=>{let j;try{j=await haPost(path,body);}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}

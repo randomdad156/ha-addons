@@ -251,9 +251,9 @@ class InboxTests(unittest.TestCase):
 
     def test_recorder_keeps_messages_unread_and_tags_replace(self):
         rec = inbox.Recorder(self.phone, self.box)
-        rec.send("Return", "Order 1", "rma-1")
-        rec.send("Return", "Order 1 again", "rma-1")
-        rec.send("Stock", "Low")
+        rec.send("New eMAG return request", "Order 1", "rma-1")
+        rec.send("New eMAG return request", "Order 1 again", "rma-1")
+        rec.send("eMAG sync problem", "Down")
         L = self.box.listing()
         self.assertEqual(L["unread"], 2)
         self.assertEqual([m["message"] for m in L["messages"]].count("Order 1"), 0)
@@ -263,10 +263,38 @@ class InboxTests(unittest.TestCase):
 
     def test_kept_across_restarts(self):
         self.box.listing()
-        self.box.add_message("A", "b")
+        self.box.add_message("eMAG order returned", "b")
         again = self.make()
         self.assertEqual(again.counts(), {"ok": True, "open": 2, "unread": 1})
         self.assertEqual(again.state["since"], 100)
+
+
+    def test_only_important_messages_count(self):
+        rec = inbox.Recorder(self.phone, self.box)
+        rec.send("eMAG shipping update", "Order 7: in transit", "emag-awb-7")
+        rec.send("New eMAG order #8", "Lamp", "emag-order-8")
+        rec.send("Low stock: Lamp", "2 left")
+        rec.send("New eMAG BG return request", "Order 9", "emag-rma-9")
+        L = self.box.listing()
+        self.assertEqual(len(L["messages"]), 4)                     # all kept on the page
+        self.assertEqual(L["unread"], 1)                            # only the return counts
+        self.assertEqual([m["title"] for m in L["messages"] if not m["read"]], ["New eMAG BG return request"])
+
+    def test_old_quiet_messages_become_read(self):
+        self.box.state["messages"] = [{"id": "a", "at": 1, "title": "eMAG shipping update", "message": "x", "read": False},
+                                      {"id": "b", "at": 2, "title": "eMAG order returned", "message": "y", "read": False}]
+        self.box._save()
+        again = self.make()
+        self.assertEqual({m["id"]: m["read"] for m in again.state["messages"]}, {"a": True, "b": False})
+        self.assertEqual(again.counts()["unread"], 1)
+
+    def test_important(self):
+        for t in ("New eMAG return request", "eMAG HU order returned", "eMAG sync problem", "Atelier: ANAF connection",
+                  "Label not made automatically", "Invoice not issued", "eMAG order #5 not found"):
+            self.assertTrue(inbox.important(t), t)
+        for t in ("eMAG shipping update", "eMAG order delivered", "Label made for #5", "Out of stock: Lamp",
+                  "eMAG sync working again", "eMAG refund finalized", "Atelier: 3 updates while closed"):
+            self.assertFalse(inbox.important(t), t)
 
 
 class PayoutReviewTests(unittest.TestCase):

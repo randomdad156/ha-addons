@@ -203,11 +203,16 @@ are checked in batches of 25 about half a minute apart, newest numbers first.
 
 ## Notifications
 
-**Notifications** in the sidebar (🔔, with a red count) keeps two things:
+**Notifications** in the sidebar (🔔, with a red number) keeps two things. The number counts only
+what needs you: the open to-dos plus the unread important messages.
 
 - **Messages**: every phone notification Atelier sends (new orders, returns, labels, stock, ANAF...)
-  is kept here too, newest first, unread until you click it or **Mark all read**. A newer message
-  of the same kind replaces the older one, as on the phone.
+  is kept here too, newest first. Only the important ones arrive unread and count: a new return
+  (return request, order returned) and problems (eMAG sync problem, ANAF connection, a label or an
+  invoice not made, an order not acknowledged or not found). They stay unread until you click them
+  or **Mark all read**. Shipping updates, new orders, deliveries, stock and the like arrive already
+  read: they are on the page but do not raise the number. A newer message of the same kind replaces
+  the older one, as on the phone.
 - **To do**: work that needs you. It stays until the work is done and then closes by itself
   (listed under **Done**), wherever you did it:
   - **Approve the bill**: an expense Atelier added by itself (the eMAG invoices you tick when
