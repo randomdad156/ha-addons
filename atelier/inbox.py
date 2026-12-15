@@ -47,6 +47,7 @@ TAG = "atelier-inbox"
 # Messages that raise the count on Notifications (the rest - shipping updates, new orders, stock,
 # labels made... - are kept on the page but arrive read). Matched on the title, as sent to the phone.
 IMPORTANT = ("return request", "order returned",                     # a new return on eMAG
+             "Low stock", "Out of stock",                         # stock running out on eMAG
              "sync problem", "ANAF connection", "Label not made", "Check this order's label",
              "Invoice not issued", "not acknowledged", "not found")   # something that needs you
 

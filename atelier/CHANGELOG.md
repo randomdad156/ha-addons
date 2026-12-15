@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.37.1 (2026-12-15)
+
+- Low stock and out of stock warnings count in the Notifications number again: they arrive unread, like returns and problems.
+
 ## 1.37.0 (2026-12-15)
 
 - Notifications count only what needs you: open to-dos (bills to approve, invoices to mark collected, reminders, VAT warnings) and unread returns and problems (eMAG sync, ANAF, labels or invoices not made). Shipping updates, new orders, stock and the like are still kept on the page but arrive read. The count in the sidebar is a bigger number, also on the phone.

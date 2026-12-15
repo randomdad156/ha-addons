@@ -248,10 +248,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.37.0';
+const APP_VERSION='1.37.1';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.37.1',date:'2026-12-15',notes:'Low stock and out of stock warnings count in the Notifications number again: they arrive unread, like returns and problems.'},
   {v:'1.37.0',date:'2026-12-15',notes:'Notifications count only what needs you: open to-dos (bills to approve, invoices to mark collected, reminders, VAT warnings) and unread returns and problems (eMAG sync, ANAF, labels or invoices not made). Shipping updates, new orders, stock and the like are still kept on the page but arrive read. The count in the sidebar is a bigger number, also on the phone.'},
   {v:'1.36.0',date:'2026-12-14',notes:'VAT limits on the Dashboard: invoices issued in the year against the 395,000 lei VAT exemption limit (art. 310), and sales to other EU countries (eMAG BG, HU) against the 10,000 EUR (46,337 lei) EU distance sales limit, this year and last. Notifications warns from 80%. Reminders (Settings > General): documents and deadlines with a date, repeating every year or month or once, shown as a to-do from N days before until you press Done (a repeating one moves to its next date). The D212 (25 May) and the BNR average EUR rate (10 January) are there already.'},
   {v:'1.35.1',date:'2026-12-14',notes:'An invoice of 0 lei (a voucher paid the whole order) has nothing to collect: no overdue to-do, it does not count as waiting for an eMAG payout, and Orders shows no not-paid dot for it.'},
@@ -1324,7 +1325,7 @@ async function renderNotifications(){
   content.innerHTML=`
   <div class="panel"><h2>To do <span class="hint">${L.tasks.length?L.tasks.length+' open · each one closes by itself once it is done':'nothing waiting'}</span></h2>
     ${L.tasks.length?L.tasks.map(todoCard).join(''):'<div class="empty">All done. Bills to approve, eMAG collections to record, invoices not collected after 30 days, VAT limit warnings and your reminders show up here.</div>'}</div>
-  <div class="panel" style="padding:0"><h2 style="padding:18px 18px 6px">Messages <span class="hint">${L.unread?L.unread+' unread · click one to mark it read':'all read'} · only returns and problems arrive unread; shipping updates and other news arrive read</span></h2>
+  <div class="panel" style="padding:0"><h2 style="padding:18px 18px 6px">Messages <span class="hint">${L.unread?L.unread+' unread · click one to mark it read':'all read'} · only returns, low or no stock and problems arrive unread; shipping updates and other news arrive read</span></h2>
     ${L.messages.length?L.messages.map(m=>`<div class="msg${m.read?'':' unread'}" data-msg="${escapeHtml(m.id)}"><span class="mdot"></span><div style="min-width:0"><div class="mt">${escapeHtml(m.title)}</div><div class="mm">${escapeHtml(m.message)}</div></div><span class="mw">${escapeHtml(inboxWhen(m.at))}</span></div>`).join(''):'<div class="empty">No messages yet. Every phone notification from Atelier is kept here.</div>'}</div>
   ${L.done.length?`<div class="panel"><h2>Done <span class="hint">last ${L.done.length}</span></h2><div class="tablewrap"><table><tbody>${L.done.map(t=>`<tr><td>${escapeHtml(t.title)}</td><td style="color:var(--muted)">${escapeHtml(INBOX_HOW[t.how]||t.how||'')}</td><td style="color:var(--muted);text-align:right">${escapeHtml(inboxWhen(t.resolved))}</td></tr>`).join('')}</tbody></table></div></div>`:''}`;
   const act=async(path,body,msg)=>{let j;try{j=await haPost(path,body);}catch(e){j={ok:false,error:'Could not reach the Atelier service.'};}

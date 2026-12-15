@@ -208,9 +208,9 @@ what needs you: the open to-dos plus the unread important messages.
 
 - **Messages**: every phone notification Atelier sends (new orders, returns, labels, stock, ANAF...)
   is kept here too, newest first. Only the important ones arrive unread and count: a new return
-  (return request, order returned) and problems (eMAG sync problem, ANAF connection, a label or an
+  (return request, order returned), low or no stock on eMAG (Low stock, Out of stock) and problems (eMAG sync problem, ANAF connection, a label or an
   invoice not made, an order not acknowledged or not found). They stay unread until you click them
-  or **Mark all read**. Shipping updates, new orders, deliveries, stock and the like arrive already
+  or **Mark all read**. Shipping updates, new orders, deliveries, stock put back and the like arrive already
   read: they are on the page but do not raise the number. A newer message of the same kind replaces
   the older one, as on the phone.
 - **To do**: work that needs you. It stays until the work is done and then closes by itself

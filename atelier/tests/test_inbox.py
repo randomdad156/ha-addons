@@ -277,8 +277,9 @@ class InboxTests(unittest.TestCase):
         rec.send("New eMAG BG return request", "Order 9", "emag-rma-9")
         L = self.box.listing()
         self.assertEqual(len(L["messages"]), 4)                     # all kept on the page
-        self.assertEqual(L["unread"], 1)                            # only the return counts
-        self.assertEqual([m["title"] for m in L["messages"] if not m["read"]], ["New eMAG BG return request"])
+        self.assertEqual(L["unread"], 2)                            # the return and the low stock count
+        self.assertEqual(sorted(m["title"] for m in L["messages"] if not m["read"]),
+                         ["Low stock: Lamp", "New eMAG BG return request"])
 
     def test_old_quiet_messages_become_read(self):
         self.box.state["messages"] = [{"id": "a", "at": 1, "title": "eMAG shipping update", "message": "x", "read": False},
@@ -290,9 +291,10 @@ class InboxTests(unittest.TestCase):
 
     def test_important(self):
         for t in ("New eMAG return request", "eMAG HU order returned", "eMAG sync problem", "Atelier: ANAF connection",
-                  "Label not made automatically", "Invoice not issued", "eMAG order #5 not found"):
+                  "Label not made automatically", "Invoice not issued", "eMAG order #5 not found",
+                  "Low stock: Lamp", "Out of stock: 2 products"):
             self.assertTrue(inbox.important(t), t)
-        for t in ("eMAG shipping update", "eMAG order delivered", "Label made for #5", "Out of stock: Lamp",
+        for t in ("eMAG shipping update", "eMAG order delivered", "Label made for #5", "Stock put back",
                   "eMAG sync working again", "eMAG refund finalized", "Atelier: 3 updates while closed"):
             self.assertFalse(inbox.important(t), t)
 
