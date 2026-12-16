@@ -31,7 +31,9 @@ SAMEDAY_URL = "https://api.sameday.ro/api/public/awb/%s/awb-history"
 SAMEDAY_PAGE = "https://sameday.ro/#awb=%s"
 PACKETA_PAGE = "https://tracking.packeta.com/en/Z%s"
 FAN_PAGE = "https://www.fancourier.ro/awb-tracking/?tracking=%s"
-COURIER_NAME = {"sameday": "Sameday", "packeta": "Packeta", "fan": "FAN Courier"}
+GLS_PAGE = "https://gls-group.com/%s/en/parcel-tracking/?match=%s"
+COURIER_NAME = {"sameday": "Sameday", "packeta": "Packeta", "fan": "FAN Courier", "gls": "GLS"}
+VIA_EMAG = ("fan", "gls")  # no open tracking (GLS needs a registered API account): follow eMAG's AWB statuses
 
 CHECK_EVERY_S = 30 * 60
 GIVE_UP_S = 45 * 86400
@@ -65,6 +67,25 @@ def courier_for(awb):
     return "packeta" if re.fullmatch(r"Z?\d{10}", awb or "") else "sameday"
 
 
+def courier_of(o, awb):
+    """The courier of an order's parcel: the one eMAG names in its AWB statuses when it is known
+    (a 10-digit GLS number would otherwise look like Packeta), else guessed from the number."""
+    for h in reversed((o.get("emag") or {}).get("awbHistory") or []):
+        name = str((h or {}).get("courier") or "").lower()
+        if not name:
+            continue
+        if "gls" in name:
+            return "gls"
+        if "fan" in name:
+            return "fan"
+        if "packeta" in name or "zasilkovna" in name:
+            return "packeta"
+        if "sameday" in name or "easybox" in name:
+            return "sameday"
+        break
+    return courier_for(awb)
+
+
 EMAG_DELIVERED = re.compile(r"(?<!ne)(?<!un)\b(livrat|delivered)", re.I)
 EMAG_RETURN = re.compile(r"refuz|refused|returnat|returned|retur", re.I)
 EMAG_CREATED = re.compile(r"\b(new|nou|creat|created|generat|inregistrat)\b", re.I)
@@ -72,8 +93,8 @@ EMAG_PICKUP = re.compile(r"(locker|easybox|fanbox|punct|pickup|ridicare).*(depus
                          r"(depus|disponibil|available|ready).*(locker|easybox|fanbox|punct|pickup)", re.I)
 
 
-def emag_summary(o):
-    """Tracking summary for a parcel eMAG follows (FAN Courier): from the AWB statuses eMAG reported."""
+def emag_summary(o, courier="FAN Courier"):
+    """Tracking summary for a parcel eMAG follows (FAN Courier, GLS): from the AWB statuses eMAG reported."""
     hist = [h for h in ((o.get("emag") or {}).get("awbHistory") or []) if isinstance(h, dict) and h.get("text")]
     events = [{"date": str(h.get("date") or ""), "stateId": None, "state": h["text"], "text": h["text"],
                "place": "", "reason": ""} for h in hist]
@@ -89,7 +110,7 @@ def emag_summary(o):
         kind = "pickup"
     else:
         kind = "transit"
-    return {"courier": "FAN Courier", "via": "eMAG", "stateId": None, "kind": kind,
+    return {"courier": courier, "via": "eMAG", "stateId": None, "kind": kind,
             "state": text or "AWB created, waiting for the courier", "text": text, "date": last.get("date") or "",
             "isReturn": is_return, "history": events[:MAX_HISTORY], "events": len(hist)}
 
@@ -211,7 +232,9 @@ def parse_packeta(payload):
             "date": events[0]["date"] if events else "", "isReturn": is_return, "history": events[:MAX_HISTORY]}
 
 
-def page_url(courier, awb):
+def page_url(courier, awb, country="ro"):
+    if courier == "gls":
+        return GLS_PAGE % ((country or "ro").upper(), awb)
     if courier == "fan":
         return FAN_PAGE % awb
     if courier == "packeta":
@@ -243,9 +266,9 @@ class Tracker:
         except (urllib.error.URLError, OSError) as e:
             raise TrackError("courier tracking unreachable (%s)" % e)
 
-    def fetch(self, awb):
+    def fetch(self, awb, courier=None):
         """Summary for an AWB, or None when the courier does not know the number."""
-        courier = courier_for(awb)
+        courier = courier or courier_for(awb)
         if courier == "packeta":
             page = self._get(PACKETA_PAGE % awb.lstrip("Z"), "text/html")
             if page is None:
@@ -274,7 +297,10 @@ class Tracker:
         t = o.get("tracking") or {}
         if clean_awb(t.get("number")) != awb or not t.get("checked"):
             return True       # new or changed number: check now, even for finished orders
-        if courier_for(awb) == "fan":   # followed through eMAG: look again whenever eMAG reported more
+        courier = courier_of(o, awb)
+        if t.get("courier") and t.get("courier") != COURIER_NAME[courier] and not t.get("archived"):
+            return True       # eMAG named another courier than the one guessed from the number
+        if courier in VIA_EMAG:   # followed through eMAG: look again whenever eMAG reported more
             n = len((o.get("emag") or {}).get("awbHistory") or [])
             return bool(t.get("error")) or (n != t.get("events") and not t.get("archived"))
         if t.get("error") and not t.get("archived") and o.get("status") in DONE_STATUSES:
@@ -297,16 +323,17 @@ class Tracker:
             todo = [(o.get("id"), order_awb(o), o) for o in due[:MAX_PER_RUN]]
             self.backlog = sum(1 for o in due[MAX_PER_RUN:] if fresh(o))
             for n, (oid, awb, o) in enumerate(todo):
-                if courier_for(awb) == "fan":
-                    info = emag_summary(o)      # no request to FAN Courier
-                    info["url"] = page_url("fan", awb)
+                courier = courier_of(o, awb)
+                if courier in VIA_EMAG:
+                    info = emag_summary(o, COURIER_NAME[courier])      # no request to the courier
+                    info["url"] = page_url(courier, awb, (o.get("emag") or {}).get("country"))
                     notes = []
                     self.store.mutate(lambda dd, i=oid, a=awb, r=info: self._apply(dd, i, a, r, now, notes))
                     continue
                 if n and self.gap:
                     time.sleep(self.gap)
                 try:
-                    info = self.fetch(awb)
+                    info = self.fetch(awb, courier)
                 except TrackError as e:
                     log("%s: %s" % (awb, e))
                     continue
@@ -327,17 +354,19 @@ class Tracker:
         old = o.get("tracking") or {}
         same = clean_awb(old.get("number")) == awb
         t = {"number": awb, "first": old.get("first") if same and old.get("first") else now, "checked": now}
-        name = COURIER_NAME.get(courier_for(awb), "Sameday")
+        courier = courier_of(o, awb)
+        name = COURIER_NAME.get(courier, "Sameday")
+        url = page_url(courier, awb, (o.get("emag") or {}).get("country"))
         if o.get("status") in DONE_STATUSES and (info is None or not info["history"]):
             # couriers forget parcels after a few months; the order is finished anyway
-            t.update({"courier": name, "archived": True, "final": True, "url": page_url(courier_for(awb), awb),
+            t.update({"courier": name, "archived": True, "final": True, "url": url,
                       "state": "Old AWB - %s no longer has its history" % name})
             o["tracking"] = t
             return True
         if info is None:
             misses = (old.get("misses") or 0) + 1 if same else 1
             t.update({"courier": name, "error": "The courier (%s) does not know this AWB number." % name,
-                      "misses": misses, "final": misses >= MAX_MISSES, "url": page_url(courier_for(awb), awb)})
+                      "misses": misses, "final": misses >= MAX_MISSES, "url": url})
             o["tracking"] = t
             return True
         t.update(info)
@@ -389,5 +418,5 @@ class Tracker:
 def start(store, notifier):
     tracker = Tracker(store, notifier)
     threading.Thread(target=tracker.loop, name="tracking", daemon=True).start()
-    log("courier tracking started (Sameday / eMAG Courier, Packeta)")
+    log("courier tracking started (Sameday / eMAG Courier, Packeta; FAN Courier and GLS through eMAG)")
     return tracker

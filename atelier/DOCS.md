@@ -202,10 +202,14 @@ delivered (for up to 45 days):
 - **FAN Courier** parcels (13-digit AWB numbers, e.g. FANbox lockers): FAN Courier has no
   open tracking service, so Atelier follows the AWB status eMAG reports for the label (read
   with each sync) instead; the history is shorter, and the link opens FAN Courier's page.
+- **GLS** parcels (eMAG Hungary "Pactic GLS" labels): GLS opens its tracking only to
+  registered API accounts, so these follow eMAG's AWB status too, like FAN Courier; the
+  link opens GLS's tracking page.
 
 It works with eMAG Courier / EasyBox AWBs ("4EMG..."), which Sameday carries, with
 Sameday AWBs, and with Packeta parcels (eMAG Hungary "Pactic Packeta" labels: 10-digit
-numbers, or Z + 10 digits); the courier is recognised from the number. Only the AWB number
+numbers, or Z + 10 digits). The courier is the one eMAG names in the label's status
+(GLS numbers are 10 digits too, like Packeta), otherwise it is recognised from the number. Only the AWB number
 is sent to the courier. A number the courier does not
 know is shown as "AWB not found" (checked three times, then left alone until you change it).
 

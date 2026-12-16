@@ -256,6 +256,56 @@ class FanCourierTests(unittest.TestCase):
         self.assertEqual(k("New - Awb created", "Nelivrat")["kind"], "transit")
 
 
+class GlsTests(unittest.TestCase):
+    """GLS has no open tracking: its 10-digit numbers look like Packeta, so the courier eMAG names wins
+    and the parcel follows eMAG's AWB statuses."""
+    GLS = "eMAG Pactic GLS Office Crossborder RO HU Courier"
+
+    def setUp(self):
+        self.store = MemStore({"orders": [
+            {"id": "g", "status": "In Progress", "items": [],
+             "emag": {"id": 701, "status": 4, "country": "hu", "awb": {"number": "3400000001", "pickup": True},
+                      "awbHistory": [{"date": "2026-12-16T19:57:54Z", "text": "New - Awb created", "courier": self.GLS}]}}]})
+        self.courier = FakeCourier()
+        self.t = tracking.Tracker(self.store, FakeNotifier(), urlopen=self.courier, clock=lambda: NOW)
+        self.t.gap = 0
+
+    def o(self):
+        return self.store.data["orders"][0]
+
+    def test_courier_named_by_emag(self):
+        h = lambda c: {"emag": {"awbHistory": [{"text": "x", "courier": c}]}}
+        self.assertEqual(tracking.courier_of(h(self.GLS), "3400000001"), "gls")
+        self.assertEqual(tracking.courier_of(h("eMAG Courier Locker FANBox"), "1"), "fan")
+        self.assertEqual(tracking.courier_of(h("eMAG Courier Locker EasyBox"), "1234567890"), "sameday")
+        self.assertEqual(tracking.courier_of(h("eMAG Courier XB Locker EasyBox RO-BG"), "4EMG1"), "sameday")
+        self.assertEqual(tracking.courier_of(h("Someone new"), "1234567890"), "packeta")   # unknown: by the number
+        self.assertEqual(tracking.courier_of({}, "1234567890"), "packeta")
+
+    def test_follows_emag_statuses_without_asking_anyone(self):
+        self.t.run_once()
+        t = self.o()["tracking"]
+        self.assertEqual(self.courier.calls, [])
+        self.assertEqual((t["courier"], t["kind"], t.get("error")), ("GLS", "created", None))
+        self.assertIn("gls-group.com/HU/", t["url"])
+        self.assertIn("3400000001", t["url"])
+        self.o()["emag"]["awbHistory"].append({"date": "2026-12-17T09:00:00Z", "text": "In tranzit", "courier": self.GLS})
+        self.t.run_once()
+        self.assertEqual(self.o()["status"], "Shipped")
+        self.o()["emag"]["awbHistory"].append({"date": "2026-12-18T09:00:00Z", "text": "Delivered", "courier": self.GLS})
+        self.t.run_once()
+        self.assertEqual((self.o()["status"], self.o()["tracking"]["kind"]), ("Delivered", "delivered"))
+
+    def test_wrong_packeta_guess_is_redone(self):
+        self.o()["tracking"] = {"number": "3400000001", "checked": NOW - 60, "courier": "Packeta",
+                                "error": "The courier (Packeta) does not know this AWB number.", "misses": 3, "final": True}
+        self.assertTrue(self.t.due(self.o(), NOW))
+        self.t.run_once()
+        t = self.o()["tracking"]
+        self.assertEqual((t["courier"], t.get("error")), ("GLS", None))
+        self.assertEqual(self.courier.calls, [])
+
+
 class PacketaTests(unittest.TestCase):
     def setUp(self):
         self.store = MemStore({"orders": [{"id": "h", "status": "In Progress", "pointOfContact": "Client H", "items": [],

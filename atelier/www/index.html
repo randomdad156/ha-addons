@@ -249,10 +249,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.42.0';
+const APP_VERSION='1.43.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.43.0',date:'2026-12-16',notes:'Parcel tracking knows GLS (eMAG Hungary Pactic GLS labels): its 10-digit numbers were taken for Packeta and showed AWB not found. Atelier now uses the courier eMAG names for the label and follows GLS parcels through the AWB statuses eMAG reports (GLS has no open tracking), like FAN Courier; the link opens GLS tracking.'},
   {v:'1.42.0',date:'2026-12-16',notes:'A returned or cancelled order whose invoice has no storno stays red (the invoice still counts as income for ANAF) until the storno is added: issue it in StartCo, then open the order (Edit) and fill in Storno number and Storno date under the StartCo invoice. The dot says which invoice needs it.'},
   {v:'1.41.0',date:'2026-12-16',notes:'Orders: every order now has a payment dot, in two colours only. Red while money is still expected (an eMAG order waiting for its payout), green when nothing more is owed: paid, paid and refunded, returned or cancelled before it was paid, a voucher paid it all, paid on the spot, or a 2025 order from before payouts were tracked. Click the dot to see which. The grey dot and orders without a dot are gone.'},
   {v:'1.40.0',date:'2026-12-16',notes:'StartCo invoices can be typed into the order editor: invoice number, date and amount in lei (blank amount = what the customer pays). Atelier has no link to StartCo, so after you issue an invoice there, open the order (Edit) and type it in; a blank number removes it. The 15 invoices StartCo issued on 12 December were copied onto their orders.'},
@@ -1549,7 +1550,7 @@ function orderModal(id){
       <label class="fld">Phone<input id="f_phone" type="tel" value="${escapeHtml(o.phone||'')}"></label>
       ${HA_BUILD?`<label class="fld">eMAG order # <span style="font-weight:400;color:var(--muted)">(links this order to eMAG)</span><input id="f_emagId" inputmode="numeric" value="${o.emag&&o.emag.id?o.emag.id:''}" placeholder="blank = not an eMAG order" ${o.emag&&o.emag.awb?'disabled':''}></label>
       <label class="fld">eMAG country<select id="f_emagCountry" ${o.emag&&o.emag.awb?'disabled':''}>${['ro','bg','hu'].map(c=>`<option value="${c}" ${emCountry(o.emag)===c?'selected':''}>eMAG ${c.toUpperCase()}</option>`).join('')}</select></label>
-      <label class="fld" style="grid-column:1/3">AWB number <span style="font-weight:400;color:var(--muted)">(follows the parcel with the courier - eMAG Courier / Sameday, Packeta)</span><input id="f_awb" value="${escapeHtml(orderAwb(o))}" placeholder="e.g. 4EMG…" ${o.emag&&o.emag.awb?'disabled':''}></label>`:''}
+      <label class="fld" style="grid-column:1/3">AWB number <span style="font-weight:400;color:var(--muted)">(follows the parcel with the courier - eMAG Courier / Sameday, Packeta, FAN Courier, GLS)</span><input id="f_awb" value="${escapeHtml(orderAwb(o))}" placeholder="e.g. 4EMG…" ${o.emag&&o.emag.awb?'disabled':''}></label>`:''}
       <div style="grid-column:1/3"><div style="font-size:12px;font-weight:500;margin-bottom:6px">Items</div>
         <div id="f_items" style="display:flex;flex-direction:column;gap:8px"></div>
         <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><button type="button" class="btn sm ghost" id="f_addItem">+ Add item</button><span class="note" id="f_ototal"></span></div>

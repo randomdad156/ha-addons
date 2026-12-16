@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.43.0 (2026-12-16)
+
+- Parcel tracking knows GLS (eMAG Hungary Pactic GLS labels): its 10-digit numbers were taken for Packeta and showed AWB not found. Atelier now uses the courier eMAG names for the label and follows GLS parcels through the AWB statuses eMAG reports (GLS has no open tracking), like FAN Courier; the link opens GLS tracking.
+
 ## 1.42.0 (2026-12-16)
 
 - A returned or cancelled order whose invoice has no storno stays red (the invoice still counts as income for ANAF) until the storno is added: issue it in StartCo, then open the order (Edit) and fill in Storno number and Storno date under the StartCo invoice. The dot says which invoice needs it.
