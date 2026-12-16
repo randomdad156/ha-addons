@@ -112,6 +112,24 @@ a computer*): Atelier checks every 30 seconds whether the computer with the prin
 answers. While it is off or asleep it counts as outside working hours, exactly as above.
 It works on its own (no hours set) or together with the hours.
 
+### Printer light
+
+The **Printer** light in the sidebar (under eMAG and ANAF) shows the label printer on your
+computer:
+
+- **green**: the computer is on, the print relay runs and the printer answers;
+- **red**: the computer is on but the printer does not answer (switched off, out of
+  Bluetooth range) - or the print relay does not answer while Home Assistant says the computer is on
+  (the relay's watchdog starts it again within 5 minutes);
+- **grey**: the computer is off or asleep.
+
+The print relay checks the printer every minute by connecting to it (nothing is printed).
+To tell a stopped relay from a computer that is off, set **Computer in Home Assistant** in
+**Settings > Label printer** to any entity of that computer, e.g. a System Bridge sensor
+(`sensor.<computer>_load`): when it is unavailable the computer counts as off. Without it, a
+relay that does not answer shows grey. Hover the light to see why, click it to open the
+printer settings.
+
 ### Labels waiting to print
 
 A label that cannot print right away - the computer is off or asleep, the printer is off,

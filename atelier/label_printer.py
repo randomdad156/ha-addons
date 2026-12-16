@@ -197,8 +197,10 @@ def _relay_call(device, path, data=None, key="", timeout=WRITE_TIMEOUT_S, urlope
 def status(device=DEFAULT_DEVICE, key=""):
     if is_relay(device):
         try:
-            _relay_call(device, "/status", key=key, timeout=4)
-            return {"device": device, "relay": True, "connected": True, "writable": True}
+            r = _relay_call(device, "/status", key=key, timeout=4) or {}
+            printer = str(r.get("printer") or "ready")   # an older relay does not check the printer
+            return {"device": device, "relay": True, "connected": True, "writable": True,
+                    "printer": printer, "printer_ready": printer == "ready", "checked": r.get("checked")}
         except PrinterError as e:
             return {"device": device, "relay": True, "connected": False, "writable": False, "error": str(e)}
     exists = os.path.exists(device)
@@ -207,6 +209,31 @@ def status(device=DEFAULT_DEVICE, key=""):
         "connected": exists,
         "writable": exists and os.access(device, os.W_OK),
     }
+
+
+def light(st, computer_on=None):
+    """The Printer light in the Atelier sidebar.
+    st: status() of the printer; computer_on: what Home Assistant says about the computer with the
+    print relay (True / False / None = not set up or unknown).
+    green ok: the relay answers and the printer is ready (USB: the printer is there);
+    red error: the computer is on but the printer is not connected, or the relay does not answer;
+    grey idle: the computer is off or asleep."""
+    st = st or {}
+    if not st.get("relay"):
+        if st.get("connected"):
+            return {"state": "ok", "detail": "USB printer connected"}
+        return {"state": "error", "label": "not found", "detail": "No USB printer on the Home Assistant box"}
+    if st.get("connected"):
+        if st.get("printer_ready", True):
+            return {"state": "ok", "detail": "Computer on, print relay running, printer ready"}
+        return {"state": "error", "label": "not connected",
+                "detail": "The computer is on but the printer does not answer: %s" % st.get("printer")}
+    if computer_on:
+        return {"state": "error", "label": "relay stopped",
+                "detail": "The computer is on but the print relay does not answer (its watchdog starts it again "
+                          "within 5 minutes): %s" % (st.get("error") or "")}
+    return {"state": "idle", "label": "PC off",
+            "detail": "The computer with the printer is off or asleep. Labels wait and print when it is back."}
 
 
 def send(data, device=DEFAULT_DEVICE, timeout=WRITE_TIMEOUT_S, key=""):

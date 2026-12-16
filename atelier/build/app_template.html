@@ -208,6 +208,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
       <div class="stat"><span class="dotmini" id="storDot"></span><span id="storLabel">In-memory</span></div>
       <div class="stat svc" id="svcEmag" style="display:none" onclick="setView('settings')"><span class="dotmini"></span><span class="svcLbl">eMAG</span></div>
       <div class="stat svc" id="svcAnaf" style="display:none" onclick="openSettingsTab('invoices')"><span class="dotmini"></span><span class="svcLbl">ANAF</span></div>
+      <div class="stat svc" id="svcPrinter" style="display:none" onclick="openSettingsTab('emag')"><span class="dotmini"></span><span class="svcLbl">Printer</span></div>
       <button id="btnConnect">Connect data file</button>
       <button id="btnExport">Export backup</button>
       <button id="btnImport">Import backup</button>
@@ -239,10 +240,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.38.0';
+const APP_VERSION='1.39.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.39.0',date:'2026-12-16',notes:'Printer light in the sidebar, next to eMAG and ANAF: green when the computer is on and the printer answers, red when the computer is on but the printer does not answer (off or out of Bluetooth range) or the print relay is stopped, grey when the computer is off or asleep. The print relay now checks the printer every minute (update it on the computer). To tell a stopped relay from a computer that is off, choose an entity of the computer in Settings > Label printer (e.g. from System Bridge).'},
   {v:'1.38.0',date:'2026-12-16',notes:'If labels wait 30 minutes because the printer does not answer (computer asleep, print relay stopped, printer off or out of Bluetooth range), you get one Labels waiting for the printer notification, counted in the Notifications number. Labels held back only by working hours do not raise it.'},
   {v:'1.37.1',date:'2026-12-15',notes:'Low stock and out of stock warnings count in the Notifications number again: they arrive unread, like returns and problems.'},
   {v:'1.37.0',date:'2026-12-15',notes:'Notifications count only what needs you: open to-dos (bills to approve, invoices to mark collected, reminders, VAT warnings) and unread returns and problems (eMAG sync, ANAF, labels or invoices not made). Shipping updates, new orders, stock and the like are still kept on the page but arrive read. The count in the sidebar is a bigger number, also on the phone.'},
@@ -360,13 +362,14 @@ function setStorageUI(){
   else if(pendingHandle){dot.className='dotmini save';lbl.textContent='Disconnected — reconnect';if(btn)btn.textContent='Reconnect data file';}
   else{dot.className='dotmini';lbl.textContent='Browser storage';if(btn)btn.textContent=(FSA?'Connect data file':'(File save N/A)');}
 }
-/* Connection lights under Home Assistant: one per outside service (eMAG, ANAF).
-   conn = {state: ok|error|starting|off, detail}; red when the service cannot be reached. */
+/* Connection lights under Home Assistant: one per outside service (eMAG, ANAF, Printer).
+   conn = {state: ok|error|warn|idle|starting|off, detail}; red when the service cannot be reached,
+   grey (idle) when it is simply switched off (the computer with the printer). */
 function setServiceLight(id,name,conn){
   const el=document.getElementById(id);if(!el)return;
   if(!conn||conn.state==='off'){el.style.display='none';return;}
   el.style.display='';
-  el.querySelector('.dotmini').className='dotmini'+(conn.state==='ok'?' on':conn.state==='error'?' err':conn.state==='warn'?' save':'');
+  el.querySelector('.dotmini').className='dotmini'+(conn.state==='ok'?' on':conn.state==='error'?' err':conn.state==='warn'?' save':'');   /* idle: grey */
   el.querySelector('.svcLbl').textContent=name+(conn.label?' - '+conn.label:conn.state==='error'?' - not reachable':conn.state==='starting'?' - connecting':'');
   el.title=name+': '+(conn.detail||conn.state);
 }
@@ -376,6 +379,8 @@ async function loadServiceLights(){
   setServiceLight('svcEmag','eMAG',st?(st.configured?st.connection:{state:'off'}):{state:'error',detail:'Atelier service did not answer'});
   let an=null;try{const r=await fetch('anaf/status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store'});if(r.ok)an=await r.json();}catch(e){}
   setServiceLight('svcAnaf','ANAF',anafLight(an,Date.now()/1000));
+  let pl=null;try{pl=await haPost('printer/light');}catch(e){}
+  setServiceLight('svcPrinter','Printer',pl&&pl.ok?pl:{state:'error',detail:'Atelier service did not answer'});
   loadInboxCount();
 }
 /* the red count on Notifications: open to-dos + unread important messages (returns, problems) */
@@ -622,7 +627,8 @@ async function loadPrintQueue(){
 async function loadPrinterPanel(){
   const el=document.getElementById('printerPanel');if(!el)return;
   let st;try{const r=await fetch('printer/status',{cache:'no-store'});st=await r.json();}catch(e){el.innerHTML='<div class="note">Could not reach the printer service.</div>';return;}
-  el.innerHTML=`<div class="note" style="margin-bottom:10px">Printer: <b>${st.connected?'connected':(st.relay?'not reachable':'not found')}</b> <span class="hint">${st.relay?'on your computer, over Bluetooth &middot; ':''}${escapeHtml(st.device||'')}</span></div>
+  el.innerHTML=`<div class="note" style="margin-bottom:10px">Printer: <b>${st.connected?(st.printer_ready===false?'computer on, printer not connected':'connected'):(st.relay?'not reachable':'not found')}</b> <span class="hint">${st.relay?'on your computer, over Bluetooth &middot; ':''}${escapeHtml(st.device||'')}</span></div>
+    ${st.connected&&st.printer_ready===false?`<div class="note" style="margin-bottom:10px">The printer ${escapeHtml(st.printer||'')}. Switch it on or bring it in Bluetooth range; labels made meanwhile wait below.</div>`:''}
     ${st.connected?'':(st.relay?`<div class="note" style="margin-bottom:10px">${escapeHtml(st.error||'')} Labels made meanwhile wait below and print by themselves when it is back.</div>`:'<div class="note" style="margin-bottom:10px">Plug the label printer into a USB port of the Home Assistant box, switch it on, then restart the Atelier app (Settings &rarr; Apps &rarr; Atelier &rarr; Restart). Or print through a computer it is paired with over Bluetooth: see the Atelier documentation (print relay).</div>')}
     <div class="row"><button class="btn ghost" id="printTest" ${st.connected||st.relay?'':'disabled'}>Print test label</button><button class="btn ghost" id="printTestPdf" ${st.connected||st.relay?'':'disabled'}>Print test PDF</button></div>
     <div class="note" id="printResult" style="margin-top:8px"></div>
@@ -2541,6 +2547,7 @@ function renderSettings(){
   <div class="panel">
     <h2>Label printer <span class="hint">USB &middot; 4&times;6 thermal</span></h2>
     <div id="printerPanel" class="note">Loading…</div>
+    <div class="row" style="margin-top:12px;align-items:flex-end"><label class="fld" style="flex:1">Computer in Home Assistant <span style="font-weight:400">optional, for the Printer light: an entity of the computer with the print relay, e.g. sensor.my_pc_load (System Bridge). Unavailable = the computer is off.</span><input id="pc_ent" placeholder="sensor.my_pc_load" value="${escapeHtml(s.printerComputer||'')}"></label><button class="btn ghost" id="pc_save">Save</button></div>
   </div>
 `:''}
   <div class="panel">
@@ -2565,6 +2572,7 @@ function renderSettings(){
    content.querySelectorAll('[data-rem-edit]').forEach(b=>b.onclick=()=>reminderModal(b.dataset.remEdit));
    content.querySelectorAll('[data-rem-del]').forEach(b=>b.onclick=()=>{const r=(state.reminders||[]).find(x=>x.id===b.dataset.remDel);if(!r)return;
      openConfirm('Delete the reminder "'+r.title+'"?',()=>{state.reminders=state.reminders.filter(x=>x!==r);save();renderSettings();});});}
+  {const _pc=document.getElementById('pc_save');if(_pc)_pc.onclick=()=>{state.settings.printerComputer=val('pc_ent').trim();save();toast('Saved');setTimeout(loadServiceLights,1500);};}
   {const _pf=document.getElementById('pf_save');if(_pf)_pf.onclick=()=>{state.tax.pfa={name:val('pf_name').trim(),cif:val('pf_cif').replace(/\D/g,''),activity:val('pf_act').trim(),address:val('pf_addr').trim(),docNo:val('pf_doc').trim(),docDate:val('pf_docd').trim()};save();toast('PFA details saved');};}
   document.getElementById('s_save').onclick=()=>{
     s.currency=val('s_cur')||'RON';s.profitPerHour=+val('s_pph')||0;s.pfaTaxRate=+val('s_pfa')||0;s.lowStockThreshold=+val('s_low')||0;s.productLowStock=val('s_plow')===''?3:Math.max(0,+val('s_plow')||0);s.shippingThreshold=+val('s_thr')||125;s.shippingMaxKg=+val('s_maxkg')||10;

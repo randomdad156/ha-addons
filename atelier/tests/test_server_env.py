@@ -40,5 +40,51 @@ class ContainerEnvTests(unittest.TestCase):
         self.assertEqual(env, {})
 
 
+class ComputerOnTests(unittest.TestCase):
+    """The Printer light asks Home Assistant whether the computer with the print relay is on."""
+
+    def ask(self, state):
+        seen = []
+
+        class Resp:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return self.body
+
+        def urlopen(req, timeout=None):
+            seen.append(req.full_url)
+            return Resp(('{"state": "%s"}' % state).encode())
+
+        server._PC.update(at=0, on=None, entity=None)
+        old = os.environ.get("SUPERVISOR_TOKEN")
+        os.environ["SUPERVISOR_TOKEN"] = "tok"
+        try:
+            return server.computer_on_ha("sensor.pc_load", urlopen=urlopen), seen
+        finally:
+            if old is None:
+                os.environ.pop("SUPERVISOR_TOKEN", None)
+            else:
+                os.environ["SUPERVISOR_TOKEN"] = old
+
+    def test_states(self):
+        on, seen = self.ask("4.5")
+        self.assertTrue(on)
+        self.assertEqual(seen, ["http://supervisor/core/api/states/sensor.pc_load"])
+        self.assertFalse(self.ask("unavailable")[0])
+        self.assertFalse(self.ask("not_home")[0])
+        self.assertIsNone(self.ask("unknown")[0])
+
+    def test_not_set_up(self):
+        self.assertIsNone(server.computer_on_ha(""))
+
+
 if __name__ == "__main__":
     unittest.main()

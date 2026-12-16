@@ -48,6 +48,49 @@ class RelayTests(unittest.TestCase):
         self.assertFalse(st["connected"])
         self.assertIn("key", st["error"])
 
+    def test_printer_check_in_status(self):
+        check = relay.PrinterCheck("COM9", opener=lambda port: None, clock=lambda: 50.0)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), relay.make_handler({"key": "k3y", "port": "COM9"},
+                                                                       lambda port, data: None, check))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        url = "http://127.0.0.1:%d" % srv.server_address[1]
+        check.run_once()
+        st = label_printer.status(url, "k3y")
+        self.assertEqual((st["connected"], st["printer_ready"], st["checked"]), (True, True, 50.0))
+
+        def off(port):
+            raise OSError(5, "The semaphore timeout period has expired.")
+        check.opener = off
+        check.run_once()
+        st = label_printer.status(url, "k3y")
+        self.assertTrue(st["connected"])
+        self.assertFalse(st["printer_ready"])
+        self.assertIn("semaphore", st["printer"])
+
+    def test_printer_check_skips_while_printing(self):
+        calls = []
+        check = relay.PrinterCheck("COM9", opener=calls.append)
+        with relay._lock:
+            check.run_once()
+        self.assertEqual(calls, [])
+        self.assertEqual(check.printer, "not checked yet")
+
+    def test_a_print_updates_the_check(self):
+        check = relay.PrinterCheck("COM9", opener=lambda port: None)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), relay.make_handler({"key": "k3y", "port": "COM9"},
+                                                                       lambda port, data: None, check))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        label_printer.send(b"X", "http://127.0.0.1:%d" % srv.server_address[1], key="k3y")
+        self.assertEqual(check.printer, "ready")
+
+    def test_old_relay_status_counts_as_ready(self):
+        st = label_printer.status(self.url, "k3y")
+        self.assertTrue(st["printer_ready"])
+
     def test_wrong_key_prints_nothing(self):
         with self.assertRaises(label_printer.PrinterError) as e:
             label_printer.send(b"X", self.url, key="nope")
@@ -146,6 +189,23 @@ class PrintFileTests(unittest.TestCase):
         finally:
             pfile.message, relay.load_config = old
         self.assertIn("only PDF files", shown[0])
+
+
+
+class LightTests(unittest.TestCase):
+    def test_states(self):
+        light = label_printer.light
+        relay_ok = {"relay": True, "connected": True, "printer_ready": True}
+        self.assertEqual(light(relay_ok)["state"], "ok")
+        bad = light({"relay": True, "connected": True, "printer_ready": False, "printer": "not reachable"})
+        self.assertEqual((bad["state"], bad["label"]), ("error", "not connected"))
+        down = {"relay": True, "connected": False, "error": "timed out"}
+        self.assertEqual(light(down, True)["label"], "relay stopped")
+        self.assertEqual(light(down, True)["state"], "error")
+        self.assertEqual(light(down, False)["state"], "idle")
+        self.assertEqual(light(down, None)["state"], "idle")       # no computer entity set
+        self.assertEqual(light({"connected": True})["state"], "ok")  # USB
+        self.assertEqual(light({"connected": False})["state"], "error")
 
 
 if __name__ == "__main__":

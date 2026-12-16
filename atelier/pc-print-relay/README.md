@@ -31,6 +31,11 @@ The computer has to be on and awake, and within Bluetooth range of the printer,
 when a label prints; otherwise Atelier says the printer is not reachable and the
 label can be reprinted later. The relay only accepts requests carrying the key.
 
+Every minute (and after each label) the relay checks the printer by opening its COM port,
+which connects to it over Bluetooth without printing anything, and reports the result to
+Atelier for its Printer light. After updating the relay, run `install.ps1` again (or restart
+the relay) so the new version runs.
+
 ## Printing PDFs from the computer
 
 Windows does not list the label printer in print dialogs (it is only a Bluetooth serial

@@ -25,6 +25,8 @@ Routes (any ingress prefix):
   POST .../emag/couriers|addresses           eMAG courier accounts / pickup addresses ({country})
 """
 import json, os, sys, time, threading
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # The add-on base image starts this program through s6, which can leave it with an empty
@@ -187,6 +189,40 @@ def require_open(what, body):
             raise emag_sync.EmagError(str(e))
 
 
+_PC = {"at": 0, "on": None}
+
+
+def computer_on_ha(entity=None, urlopen=urllib.request.urlopen):
+    """What Home Assistant says about the computer with the print relay (Settings > Label printer,
+    an entity of that computer, e.g. from System Bridge): True / False / None (not set, unknown).
+    unavailable or not_home = off. Cached for 30 s."""
+    if entity is None:
+        entity = str(((STORE.read() or {}).get("settings") or {}).get("printerComputer") or "").strip()
+    if not entity:
+        return None
+    if time.time() - _PC["at"] < 30 and _PC.get("entity") == entity:
+        return _PC["on"]
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    on = None
+    if token:
+        try:
+            req = urllib.request.Request("http://supervisor/core/api/states/" + urllib.parse.quote(entity),
+                                         headers={"Authorization": "Bearer " + token})
+            with urlopen(req, timeout=5) as r:
+                state = str(json.loads(r.read()).get("state") or "")
+            on = None if state == "unknown" else state not in ("unavailable", "not_home")
+        except Exception as e:
+            print("[printer] could not read %s from Home Assistant: %r" % (entity, e), flush=True)
+    _PC.update(at=time.time(), on=on, entity=entity)
+    return on
+
+
+def printer_light():
+    st = label_printer.status(PRINTER_DEVICE, PRINTER_KEY)
+    out = label_printer.light(st, computer_on_ha() if st.get("relay") and not st.get("connected") else None)
+    return dict(out, ok=True)
+
+
 def raw_send(data):
     return label_printer.send(data, PRINTER_DEVICE, key=PRINTER_KEY)
 
@@ -295,6 +331,7 @@ ACTIONS = {
         printer_send(label_printer.pdf_to_label(label_printer.sample_pdf()), "Test PDF", bool(b.get("force"))),
         ok=True),
     "/printer/queue": lambda b: queue_status(),
+    "/printer/light": lambda b: printer_light(),
     "/emag/auto-labels": lambda b: {"ok": True, "waiting": AUTO.summary() if AUTO else []},
     "/printer/queue/clear": lambda b: dict(queue_status(), removed=QUEUE.clear(b.get("id")) if QUEUE else 0),
     "/printer/queue/print": lambda b: print_waiting_now(),

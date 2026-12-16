@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.39.0 (2026-12-16)
+
+- Printer light in the sidebar, next to eMAG and ANAF: green when the computer is on and the printer answers, red when the computer is on but the printer does not answer (off or out of Bluetooth range) or the print relay is stopped, grey when the computer is off or asleep. The print relay now checks the printer every minute (update it on the computer). To tell a stopped relay from a computer that is off, choose an entity of the computer in Settings > Label printer (e.g. from System Bridge).
+
 ## 1.38.0 (2026-12-16)
 
 - If labels wait 30 minutes because the printer does not answer (computer asleep, print relay stopped, printer off or out of Bluetooth range), you get one Labels waiting for the printer notification, counted in the Notifications number. Labels held back only by working hours do not raise it.
