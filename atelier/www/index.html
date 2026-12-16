@@ -183,7 +183,7 @@ label.fld input,label.fld select,label.fld textarea{color:var(--text);width:100%
 .actrow{display:flex;align-items:center;justify-content:flex-end;gap:4px}
 .payslot{flex:none;width:18px;margin-right:auto;padding-right:8px;display:flex}
 .paydot{display:inline-block;flex:none;width:10px;height:10px;border-radius:50%;cursor:help}
-.paydot.paid{background:var(--ok)} .paydot.unpaid{background:var(--danger)} .paydot.refunded{background:var(--muted)}
+.paydot.paid{background:var(--ok)} .paydot.unpaid{background:var(--danger)}
 .ordnote{color:var(--muted);font-size:11px;margin-top:2px;line-height:1.35}
 .ordnote a{color:inherit}
 </style>
@@ -249,10 +249,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.40.0';
+const APP_VERSION='1.41.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.41.0',date:'2026-12-16',notes:'Orders: every order now has a payment dot, in two colours only. Red while money is still expected (an eMAG order waiting for its payout), green when nothing more is owed: paid, paid and refunded, returned or cancelled before it was paid, a voucher paid it all, paid on the spot, or a 2025 order from before payouts were tracked. Click the dot to see which. The grey dot and orders without a dot are gone.'},
   {v:'1.40.0',date:'2026-12-16',notes:'StartCo invoices can be typed into the order editor: invoice number, date and amount in lei (blank amount = what the customer pays). Atelier has no link to StartCo, so after you issue an invoice there, open the order (Edit) and type it in; a blank number removes it. The 15 invoices StartCo issued on 12 December were copied onto their orders.'},
   {v:'1.39.0',date:'2026-12-16',notes:'Printer light in the sidebar, next to eMAG and ANAF: green when the computer is on and the printer answers, red when the computer is on but the printer does not answer (off or out of Bluetooth range) or the print relay is stopped, grey when the computer is off or asleep. The print relay now checks the printer every minute (update it on the computer). To tell a stopped relay from a computer that is off, choose an entity of the computer in Settings > Label printer (e.g. from System Bridge).'},
   {v:'1.38.0',date:'2026-12-16',notes:'If labels wait 30 minutes because the printer does not answer (computer asleep, print relay stopped, printer off or out of Bluetooth range), you get one Labels waiting for the printer notification, counted in the Notifications number. Labels held back only by working hours do not raise it.'},
@@ -975,14 +976,17 @@ function manualInvoice(prev,number,date,ron,pays,taken){
   const keep=prev&&prev.number===n?prev:{};
   return Object.assign({},keep,{number:n,date:String(date),ron:Math.round(v*100)/100,source:'StartCo'});}
 function chargesLine(o){const c=o.charges||{},inv=orderInvoice(o),out=[];if(+c.shipping)out.push('+'+fmt(c.shipping)+' delivery');if(+c.voucher)out.push(fmt(c.voucher)+' voucher');if(inv)out.push('🧾 '+escapeHtml(inv.number)+(inv.ron!=null&&inv.ron!==''?' · '+fmt(inv.ron):'')+(inv.collected?' · collected '+escapeHtml(roDate(inv.collected.date)):''));return out.length?'<div style="color:var(--muted);font-size:11px">'+out.join('<br>')+'</div>':'';}
-/* paid: an eMAG payout (or a collection) recorded the money. Only eMAG orders wait for a payout:
-   other orders are paid on the spot and get no dot unless a payment was recorded. */
-function payState(o){const p=o.paid;if(p&&p.date)return p.refund?'refunded':'paid';
-  if(!o.emag||['Cancelled','Returned'].includes(o.status))return '';
-  const i=o.invoice;if(i&&i.number&&i.ron!=null&&i.ron!==''&&Math.abs(+i.ron)<0.005)return '';   /* 0 lei: a voucher paid it all, no payout comes */
-  return 'unpaid';}
-function payDot(o){const st=payState(o);if(!st)return '';const p=o.paid||{};
-  const t=st==='unpaid'?'Not paid yet':(st==='refunded'?'Paid '+roDate(p.date)+', refunded'+(p.refund&&p.refund.date?' '+roDate(p.refund.date):''):'Paid '+roDate(p.date))+(p.payout?' · eMAG payout '+p.payout:'');
+/* Two states only: 'unpaid' (red) while money is still expected - an eMAG order waiting for its payout -
+   and 'paid' (green) when nothing more is owed. payWhy says which case it is (the dot's tooltip). */
+function payWhy(o){const p=o.paid;
+  if(p&&p.date)return (p.refund?'Paid '+roDate(p.date)+', refunded'+(p.refund.date?' '+roDate(p.refund.date):'')+': nothing more is owed':'Paid '+roDate(p.date))+(p.payout?' · eMAG payout '+p.payout:'');
+  if(o.status==='Cancelled')return 'Cancelled: nothing to collect';
+  if(o.status==='Returned')return 'Returned before it was paid: nothing to collect';
+  const i=o.invoice;if(i&&i.number&&i.ron!=null&&i.ron!==''&&Math.abs(+i.ron)<0.005)return 'A voucher paid it all: nothing to collect';
+  if(!o.emag)return /emag|trend/i.test(o.platform||'')?'Paid by '+o.platform+' (before Atelier tracked payouts)':'Paid on the spot'+(o.platform?' ('+o.platform+')':'');
+  return '';}
+function payState(o){return payWhy(o)?'paid':'unpaid';}
+function payDot(o){const st=payState(o),t=payWhy(o)||'Not paid yet: waiting for the eMAG payout';
   return `<span class="paydot ${st}" role="img" tabindex="0" title="${escapeHtml(t)}" aria-label="${escapeHtml(t)}" data-pay="${escapeHtml(t)}"></span>`;}
 /* eMAG return requests (order.rma, kept by the eMAG sync). Open: new, acknowledged, received. */
 function returnOpen(o){const r=o.rma;return !!(r&&[2,3,6].includes(+r.status));}
@@ -1470,7 +1474,7 @@ function renderOrders(){document.getElementById('topActions').innerHTML='';
   if(f.status)rows=rows.filter(o=>o.status===f.status);
   if(f.platform)rows=rows.filter(o=>o.platform===f.platform);
   if(f.month!=='')rows=rows.filter(o=>monthOf(o.orderDate)==+f.month);
-  if(f.pay==='paid')rows=rows.filter(o=>['paid','refunded'].includes(payState(o)));
+  if(f.pay==='paid')rows=rows.filter(o=>payState(o)==='paid');
   if(f.pay==='unpaid')rows=rows.filter(o=>payState(o)==='unpaid');
   if(f.ret==='open')rows=rows.filter(returnOpen);
   if(f.ret==='any')rows=rows.filter(o=>!!o.rma);

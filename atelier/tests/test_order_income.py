@@ -93,12 +93,14 @@ class PaidDotTests(unittest.TestCase):
     def test_states(self):
         cases = {
             "{emag:{id:1},status:'Delivered',paid:{date:'2026-12-08',payout:'P1'}}": "paid",
-            "{emag:{id:1},status:'Returned',paid:{date:'2026-12-08',refund:{date:'2026-12-10'}}}": "refunded",
+            "{emag:{id:1},status:'Returned',paid:{date:'2026-12-08',refund:{date:'2026-12-10'}}}": "paid",
             "{emag:{id:1},status:'Delivered'}": "unpaid",
             "{emag:{id:1},status:'Shipped'}": "unpaid",
-            "{emag:{id:1},status:'Returned'}": "",       # nothing to collect
-            "{emag:{id:1},status:'Cancelled'}": "",
-            "{platform:'Vinted',status:'Delivered'}": "",  # paid on the spot, no payout to wait for
+            "{emag:{id:1},status:'Returned'}": "paid",       # nothing to collect
+            "{emag:{id:1},status:'Cancelled'}": "paid",
+            "{emag:{id:1},status:'Delivered',invoice:{number:'X',ron:0}}": "paid",   # voucher paid it all
+            "{platform:'Vinted',status:'Delivered'}": "paid",  # paid on the spot
+            "{platform:'Emag 21',status:'Delivered'}": "paid",  # 2025, before payouts were tracked
             "{platform:'Local',status:'Delivered',paid:{date:'2026-12-01'}}": "paid",
         }
         for order, want in cases.items():
@@ -109,8 +111,13 @@ class PaidDotTests(unittest.TestCase):
         self.assertIn('class="paydot paid"', dot)
         self.assertIn("Paid 08.12.2026", dot)
         self.assertIn("P1", dot)
+        self.assertIn('class="paydot unpaid"', run("payDot({emag:{id:1},status:'Delivered'})"))
         self.assertIn("Not paid yet", run("payDot({emag:{id:1},status:'Delivered'})"))
-        self.assertEqual(run("payDot({platform:'OLX',status:'Delivered'})"), "")
+        self.assertIn("refunded 10.12.2026", run("payDot({emag:{id:1},status:'Returned',paid:{date:'2026-12-08',refund:{date:'2026-12-10'}}})"))
+        self.assertIn("Paid on the spot (OLX)", run("payDot({platform:'OLX',status:'Delivered'})"))
+        self.assertIn("before Atelier", run("payDot({platform:'Emag 21',status:'Delivered'})"))
+        self.assertIn("Returned before", run("payDot({emag:{id:1},status:'Returned'})"))
+        self.assertIn("voucher", run("payDot({emag:{id:1},status:'Delivered',invoice:{number:'X',ron:0}})"))
 
 
 @unittest.skipUnless(NODE, "node is not installed")

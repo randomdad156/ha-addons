@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.41.0 (2026-12-16)
+
+- Orders: every order now has a payment dot, in two colours only. Red while money is still expected (an eMAG order waiting for its payout), green when nothing more is owed: paid, paid and refunded, returned or cancelled before it was paid, a voucher paid it all, paid on the spot, or a 2025 order from before payouts were tracked. Click the dot to see which. The grey dot and orders without a dot are gone.
+
 ## 1.40.0 (2026-12-16)
 
 - StartCo invoices can be typed into the order editor: invoice number, date and amount in lei (blank amount = what the customer pays). Atelier has no link to StartCo, so after you issue an invoice there, open the order (Edit) and type it in; a blank number removes it. The 15 invoices StartCo issued on 12 December were copied onto their orders.

@@ -320,11 +320,12 @@ request in the eMAG portal) and the add-on log lists it so it can be added.
 
 ## Paid or not
 
-In Orders, a dot before each order's buttons shows whether the money came in: **green** paid
-(eMAG paid it out, or a payment was recorded), **red** an eMAG order still waiting for its payout,
-**grey** paid and then refunded. Click the dot for the date and the payout. Orders from other
-platforms are paid on the spot and get no dot; nor do returned or cancelled orders with nothing to
-collect. The **Paid / Not paid** filter at the top lists only those orders.
+In Orders, every order has a dot before its buttons. **Red**: money is still expected, an eMAG
+order waiting for its payout. **Green**: nothing more is owed, which is one of: paid (eMAG paid it
+out, or a payment was recorded); paid and then refunded; returned or cancelled before it was paid;
+a voucher paid it all (0 lei invoice); paid on the spot (other platforms); a 2025 order from before
+Atelier tracked payouts. Click the dot to see which, with the date and the payout.
+The **Paid / Not paid** filter at the top lists only those orders.
 
 ## Delivery fees, vouchers and invoices
 
