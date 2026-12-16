@@ -240,10 +240,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.39.0';
+const APP_VERSION='1.40.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.40.0',date:'2026-12-16',notes:'StartCo invoices can be typed into the order editor: invoice number, date and amount in lei (blank amount = what the customer pays). Atelier has no link to StartCo, so after you issue an invoice there, open the order (Edit) and type it in; a blank number removes it. The 15 invoices StartCo issued on 12 December were copied onto their orders.'},
   {v:'1.39.0',date:'2026-12-16',notes:'Printer light in the sidebar, next to eMAG and ANAF: green when the computer is on and the printer answers, red when the computer is on but the printer does not answer (off or out of Bluetooth range) or the print relay is stopped, grey when the computer is off or asleep. The print relay now checks the printer every minute (update it on the computer). To tell a stopped relay from a computer that is off, choose an entity of the computer in Settings > Label printer (e.g. from System Bridge).'},
   {v:'1.38.0',date:'2026-12-16',notes:'If labels wait 30 minutes because the printer does not answer (computer asleep, print relay stopped, printer off or out of Bluetooth range), you get one Labels waiting for the printer notification, counted in the Notifications number. Labels held back only by working hours do not raise it.'},
   {v:'1.37.1',date:'2026-12-15',notes:'Low stock and out of stock warnings count in the Notifications number again: they arrive unread, like returns and problems.'},
@@ -981,6 +982,18 @@ function orderPays(o){return orderTotal(o)+orderCharges(o);}
 function orderInvoice(o){const i=o.invoice;if(i&&i.number)return i;const e=o.emag&&o.emag.invoice;if(e&&e.number&&(e.currency||'RON')==='RON'&&e.total!=null)return {number:(e.series?e.series+' ':'')+e.number,ron:+e.total};return null;}
 /* Income from an order: the invoice amount when there is one, else products + delivery fee - vouchers. */
 function orderIncome(o){const i=orderInvoice(o);return i&&i.ron!=null&&i.ron!==''?+i.ron:orderPays(o);}
+/* A StartCo invoice typed in the order editor (StartCo has no link to Atelier). Returns the new order.invoice,
+   null when the number is blank (no invoice), or {error}. A blank amount takes what the customer pays (pays).
+   Same number as before keeps the rest of it (storno, collected...); Atelier's own invoices are not edited here. */
+function manualInvoice(prev,number,date,ron,pays,taken){
+  if(prev&&prev.source==='Atelier')return {error:'This invoice was issued by Atelier.'};
+  const n=String(number||'').trim().replace(/\s+/g,' ');if(!n)return null;
+  if((taken||[]).indexOf(n)!==-1)return {error:'Invoice '+n+' is already on another order.'};
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date||'')))return {error:'Add the invoice date.'};
+  const raw=String(ron==null?'':ron).trim().replace(',','.'),v=raw===''?+pays:+raw;
+  if(!isFinite(v)||v<0)return {error:'The invoice amount must be a number of lei, 0 or more.'};
+  const keep=prev&&prev.number===n?prev:{};
+  return Object.assign({},keep,{number:n,date:String(date),ron:Math.round(v*100)/100,source:'StartCo'});}
 function chargesLine(o){const c=o.charges||{},inv=orderInvoice(o),out=[];if(+c.shipping)out.push('+'+fmt(c.shipping)+' delivery');if(+c.voucher)out.push(fmt(c.voucher)+' voucher');if(inv)out.push('🧾 '+escapeHtml(inv.number)+(inv.ron!=null&&inv.ron!==''?' · '+fmt(inv.ron):'')+(inv.collected?' · collected '+escapeHtml(roDate(inv.collected.date)):''));return out.length?'<div style="color:var(--muted);font-size:11px">'+out.join('<br>')+'</div>':'';}
 /* paid: an eMAG payout (or a collection) recorded the money. Only eMAG orders wait for a payout:
    other orders are paid on the spot and get no dot unless a payment was recorded. */
@@ -1550,7 +1563,12 @@ function orderModal(id){
       </div>
       <label class="fld">Delivery fee charged (${cur()})<input type="number" step="0.01" min="0" id="f_ship" value="${+ch.shipping?ch.shipping:''}" placeholder="0"></label>
       <label class="fld">Voucher / discount (${cur()})<input type="number" step="0.01" min="0" id="f_disc" value="${+ch.voucher?Math.abs(ch.voucher):''}" placeholder="0"></label>
-      ${inv0?`<div class="note" style="grid-column:1/3">🧾 Invoice <b>${escapeHtml(inv0.number)}</b>${inv0.date?' of '+escapeHtml(roDate(inv0.date)):''}${inv0.ron!=null&&inv0.ron!==''?' · '+money(inv0.ron):''}${inv0.currency&&inv0.currency!=='RON'&&inv0.total!=null?' ('+fmt(inv0.total)+' '+escapeHtml(inv0.currency)+')':''}. The Taxes page counts the invoice amount.</div>`:''}
+      ${!(ex&&ex.invoice&&ex.invoice.source==='Atelier')?`<div style="grid-column:1/3;font-size:12px;font-weight:500;margin-top:4px">🧾 StartCo invoice <span style="font-weight:400;color:var(--muted)">(type it in after you issue it in StartCo; blank number = no invoice)</span></div>
+      <label class="fld">Invoice number<input id="f_invNo" value="${escapeHtml(ex&&ex.invoice&&ex.invoice.number||'')}" placeholder="e.g. F-AV-20260165"></label>
+      <label class="fld">Invoice date<input type="date" id="f_invDate" value="${escapeHtml(ex&&ex.invoice&&ex.invoice.date||new Date().toISOString().slice(0,10))}"></label>
+      <label class="fld">Invoice amount (lei) <span style="font-weight:400;color:var(--muted)">(blank = what the customer pays)</span><input type="number" step="0.01" min="0" id="f_invRon" value="${ex&&ex.invoice&&ex.invoice.ron!=null&&ex.invoice.ron!==''?ex.invoice.ron:''}"></label>
+      <div class="note fld" style="align-self:end">The Taxes page counts the invoice amount.${ex&&ex.invoice&&ex.invoice.storno?' Cancelled by '+escapeHtml(ex.invoice.storno.number)+'.':''}</div>`:''}
+      ${inv0&&ex.invoice&&ex.invoice.source==='Atelier'?`<div class="note" style="grid-column:1/3">🧾 Invoice <b>${escapeHtml(inv0.number)}</b>${inv0.date?' of '+escapeHtml(roDate(inv0.date)):''}${inv0.ron!=null&&inv0.ron!==''?' · '+money(inv0.ron):''}${inv0.currency&&inv0.currency!=='RON'&&inv0.total!=null?' ('+fmt(inv0.total)+' '+escapeHtml(inv0.currency)+')':''}. The Taxes page counts the invoice amount.</div>`:''}
       <label class="fld" style="grid-column:1/3">Notes<textarea id="f_notes" rows="2">${escapeHtml(o.notes||'')}</textarea></label>
     </div>
     <div class="actions">
@@ -1585,6 +1603,13 @@ function orderModal(id){
     const obj={platform:val('f_platform'),orderDate:val('f_orderDate'),status:val('f_status'),pointOfContact:val('f_contact'),phone:val('f_phone').trim(),notes:val('f_notes'),items:items.map(i=>({product:i.product,quantity:+i.quantity||1,itemSellPrice:+i.itemSellPrice||0}))};
     const ship=Math.round((+val('f_ship')||0)*100)/100,disc=Math.round(Math.abs(+val('f_disc')||0)*100)/100;
     if((ex&&ex.charges)||ship||disc)obj.charges={shipping:ship,voucher:disc?-disc:0};
+    if(document.getElementById('f_invNo')){
+      const pays=obj.items.reduce((s,i)=>s+i.itemSellPrice*i.quantity,0)+ship-disc;
+      const taken=state.orders.filter(x=>x.id!==id&&x.invoice&&x.invoice.number).map(x=>x.invoice.number);
+      const inv=manualInvoice(ex&&ex.invoice,val('f_invNo'),val('f_invDate'),val('f_invRon'),pays,taken);
+      if(inv&&inv.error){toast(inv.error);return;}
+      if(inv)obj.invoice=inv;else if(ex&&ex.invoice)obj.invoice=null;
+    }
     let relinked=false;
     if(HA_BUILD&&document.getElementById('f_emagId')&&!(o.emag&&o.emag.awb)){
       const eid=parseInt(String(val('f_emagId')).replace(/\D/g,''),10),ec=val('f_emagCountry')||'ro';
@@ -1599,7 +1624,7 @@ function orderModal(id){
       const awb=String(val('f_awb')).replace(/[^0-9A-Za-z]/g,'').toUpperCase(),cur0=((o.tracking||{}).number||'').replace(/[^0-9A-Za-z]/g,'').toUpperCase();
       if(awb!==cur0){obj.tracking=awb?{number:awb}:null;retrack=!!awb;}
     }
-    if(id){const t=state.orders.find(x=>x.id===id);Object.assign(t,obj);if(t.emag===null)delete t.emag;if(t.tracking===null)delete t.tracking;}else{if(obj.emag===null)delete obj.emag;if(obj.tracking===null)delete obj.tracking;obj.id=uid();obj.createdAt=Date.now();state.orders.push(obj);obj.items.forEach(it=>{const _pr=productByName(it.product);if(_pr&&_pr.materials&&_pr.materials.length){_pr.materials.forEach(m=>{const _it=invById(m.invId);if(_it)_it.qty=Math.max(0,(+_it.qty||0)-(+m.qty||0)*(+it.quantity||0));});}});}
+    if(id){const t=state.orders.find(x=>x.id===id);Object.assign(t,obj);if(t.invoice===null)delete t.invoice;if(t.emag===null)delete t.emag;if(t.tracking===null)delete t.tracking;}else{if(obj.emag===null)delete obj.emag;if(obj.tracking===null)delete obj.tracking;obj.id=uid();obj.createdAt=Date.now();state.orders.push(obj);obj.items.forEach(it=>{const _pr=productByName(it.product);if(_pr&&_pr.materials&&_pr.materials.length){_pr.materials.forEach(m=>{const _it=invById(m.invId);if(_it)_it.qty=Math.max(0,(+_it.qty||0)-(+m.qty||0)*(+it.quantity||0));});}});}
     closeModal();save();renderOrders();toast(relinked?'Order saved - linking to eMAG…':'Order saved');
     if(relinked)setTimeout(()=>{fetch('emag/sync',{method:'POST'}).catch(()=>{});},2500);
     if(retrack)setTimeout(()=>{fetch('tracking/check',{method:'POST'}).catch(()=>{});setTimeout(haPoll,6000);},2500);

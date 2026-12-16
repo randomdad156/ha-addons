@@ -44,6 +44,27 @@ class OrderIncomeTests(unittest.TestCase):
         self.assertAlmostEqual(run("orderIncome({%s,charges:{shipping:12.99},invoice:{number:'F-AV-20269002',"
                                    "ron:50.1}})" % ITEMS), 50.1)
 
+    def test_manual_invoice_typed_in(self):
+        inv = run("manualInvoice(null,' F-AV-20269001 ','2026-12-12','36,6',40,[])")
+        self.assertEqual(inv, {"number": "F-AV-20269001", "date": "2026-12-12", "ron": 36.6, "source": "StartCo"})
+        self.assertEqual(run("manualInvoice(null,'X 1','2026-12-12','',32.94,[]).ron"), 32.94)   # blank = customer pays
+        self.assertEqual(run("manualInvoice(null,'X 1','2026-12-12','0',32.94,[]).ron"), 0)     # voucher paid it all
+
+    def test_manual_invoice_blank_number_means_none(self):
+        self.assertIsNone(run("manualInvoice({number:'X 1',ron:5,source:'StartCo'},'  ','2026-12-12','5',5,[])"))
+
+    def test_manual_invoice_keeps_storno_only_for_the_same_number(self):
+        prev = "{number:'X 1',ron:5,source:'StartCo',storno:{number:'X 2'}}"
+        self.assertEqual(run("manualInvoice(%s,'X 1','2026-12-12','6',5,[]).storno.number" % prev), "X 2")
+        self.assertNotIn("storno", run("manualInvoice(%s,'X 3','2026-12-12','6',5,[])" % prev))
+
+    def test_manual_invoice_errors(self):
+        self.assertIn("another order", run("manualInvoice(null,'X 1','2026-12-12','5',5,['X 1']).error"))
+        self.assertIn("date", run("manualInvoice(null,'X 1','','5',5,[]).error"))
+        self.assertIn("0 or more", run("manualInvoice(null,'X 1','2026-12-12','-3',5,[]).error"))
+        self.assertIn("0 or more", run("manualInvoice(null,'X 1','2026-12-12','abc',5,[]).error"))
+        self.assertIn("Atelier", run("manualInvoice({number:'F-AV-20270001',source:'Atelier'},'X','2027-01-02','1',1,[]).error"))
+
     def test_invoice_without_lei_amount_falls_back(self):
         self.assertAlmostEqual(run("orderIncome({%s,invoice:{number:'X 1',ron:''}})" % ITEMS), 35.76)
 

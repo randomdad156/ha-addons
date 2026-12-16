@@ -337,6 +337,12 @@ price, with the invoice number when the order has an invoice (🧾).
 Income (Dashboard, the Orders total, Taxes) is the **invoice amount** when the order has an
 invoice, otherwise products + delivery fee − voucher: the amount the customer paid.
 
+**StartCo invoices (2026)**: Atelier has no link to StartCo, so after you issue an invoice there,
+open the order (**Edit**) and fill in **🧾 StartCo invoice**: the invoice number (e.g.
+`F-AV-20260165`), its date and the amount in lei (leave it blank for what the customer pays; 0
+when a voucher paid it all). Clearing the number removes the invoice. A number already on another
+order is refused. Invoices Atelier issues itself (from 2027) are not edited here.
+
 ## Declared expenses
 
 For the D212 only what ANAF sees counts. An expense is **declared** when it is in StartCo
