@@ -292,7 +292,7 @@ class InboxTests(unittest.TestCase):
     def test_important(self):
         for t in ("New eMAG return request", "eMAG HU order returned", "eMAG sync problem", "Atelier: ANAF connection",
                   "Label not made automatically", "Invoice not issued", "eMAG order #5 not found",
-                  "Low stock: Lamp", "Out of stock: 2 products"):
+                  "Low stock: Lamp", "Out of stock: 2 products", "Labels waiting for the printer"):
             self.assertTrue(inbox.important(t), t)
         for t in ("eMAG shipping update", "eMAG order delivered", "Label made for #5", "Stock put back",
                   "eMAG sync working again", "eMAG refund finalized", "Atelier: 3 updates while closed"):

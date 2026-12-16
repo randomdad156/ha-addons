@@ -118,7 +118,11 @@ A label that cannot print right away - the computer is off or asleep, the printe
 or it is outside working hours - is not lost: it waits in Atelier (kept across restarts)
 and prints by itself, in order, as soon as it can. **Settings > Label printer** lists the
 waiting labels, with **Print them now** and buttons to remove them. You get one
-notification when waiting labels have printed. Labels still waiting after 14 days are
+notification when waiting labels have printed. If labels that could print (in working
+hours, or sent with **Print now**) wait 30 minutes because the printer does not answer
+(computer asleep or off, print relay stopped, printer off or out of Bluetooth range), you get
+one **Labels waiting for the printer** notification; it counts in the Notifications number.
+Labels held back only by working hours do not raise it. Labels still waiting after 14 days are
 dropped (reprint the AWB from its order if needed).
 
 ## Vacation mode
@@ -208,7 +212,7 @@ what needs you: the open to-dos plus the unread important messages.
 
 - **Messages**: every phone notification Atelier sends (new orders, returns, labels, stock, ANAF...)
   is kept here too, newest first. Only the important ones arrive unread and count: a new return
-  (return request, order returned), low or no stock on eMAG (Low stock, Out of stock) and problems (eMAG sync problem, ANAF connection, a label or an
+  (return request, order returned), low or no stock on eMAG (Low stock, Out of stock) and problems (eMAG sync problem, ANAF connection, labels waiting for the printer, a label or an
   invoice not made, an order not acknowledged or not found). They stay unread until you click them
   or **Mark all read**. Shipping updates, new orders, deliveries, stock put back and the like arrive already
   read: they are on the page but do not raise the number. A newer message of the same kind replaces

@@ -8,6 +8,9 @@ A label is queued instead of printed when:
   - the printer is not reachable (computer off / asleep / printer off), or
   - it is outside working hours and the label was not explicitly forced.
 A print error that waiting cannot fix (e.g. a wrong relay key) is raised as before.
+If labels that could print (working hours, or forced) stay stuck because the printer does not
+answer for STUCK_ALERT_MIN minutes, one notification says so; it repeats only after the queue has
+emptied (the "printed N waiting labels" notice says it is back).
 """
 import base64
 import json
@@ -20,6 +23,8 @@ from label_printer import PrinterError
 
 MAX_WAITING = 100
 KEEP_DAYS = 14             # a label nobody printed in two weeks is dropped
+STUCK_ALERT_MIN = 30       # warn when labels that could print have waited this long for the printer
+STUCK_TITLE = "Labels waiting for the printer"
 
 
 def log(msg):
@@ -34,6 +39,8 @@ class PrintQueue:
         self.gate = gate              # hours.Gate or None
         self.notifier = notifier
         self.clock = clock
+        self.stuck_since = None       # when labels that could print started waiting for the printer
+        self.stuck_alerted = False
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self.items = self._load()
@@ -111,10 +118,14 @@ class PrintQueue:
                 self._save()
                 for i in old:
                     log("dropped after %d days: %s" % (KEEP_DAYS, i["what"]))
-            if not self.items or not self.reachable():
+            if not self.items:
+                self.stuck_since, self.stuck_alerted = None, False
                 return 0
             gate_open = ignore_hours or self._gate_open()
-            while self.items:
+            blocked = False           # a label that may print now could not
+            if not self.reachable():
+                blocked = gate_open or bool(self.items[0].get("force"))
+            while self.items and not blocked:
                 item = self.items[0]
                 if not (gate_open or item.get("force")):
                     break
@@ -122,15 +133,44 @@ class PrintQueue:
                     self.send(base64.b64decode(item["data"]))
                 except PrinterError as e:
                     log("still not printing %s: %s" % (item["what"], e))
+                    blocked = True
                     break
                 printed.append(self.items.pop(0)["what"])
                 self._save()
+            alert = self._check_stuck(blocked, printed, now)
+        if alert and self.notifier:
+            try:
+                self.notifier.send(*alert)
+            except Exception as e:
+                log("stuck alert failed: %r" % e)
         if printed:
             log("printed %d waiting label(s)" % len(printed))
             if self.notifier:
                 self.notifier.send("Atelier: printed %d waiting label(s)" % len(printed), "\n".join(printed),
                                    "atelier-print-queue")
         return len(printed)
+
+    def _check_stuck(self, blocked, printed, now):
+        """Track how long printable labels wait for the printer; returns the alert to send, once."""
+        if not self.items:
+            self.stuck_since, self.stuck_alerted = None, False
+            return None
+        if not blocked or printed:
+            self.stuck_since = None   # it printed, or the labels only wait for working hours
+            return None
+        if self.stuck_since is None:
+            self.stuck_since = now
+            return None
+        mins = (now - self.stuck_since) / 60
+        if self.stuck_alerted or mins < STUCK_ALERT_MIN:
+            return None
+        self.stuck_alerted = True
+        n = len(self.items)
+        log("labels stuck for %d min, alert sent" % mins)
+        return (STUCK_TITLE, "%d label%s waiting for %d minutes: the printer does not answer. Check that the "
+                "computer with the print relay is on and awake and the printer is on and in Bluetooth range. "
+                "They print by themselves once it is back." % (n, "" if n == 1 else "s", mins),
+                "atelier-print-stuck")
 
     def wake(self):
         self._wake.set()

@@ -85,6 +85,50 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.notes.sent[0][0], "Atelier: printed 2 waiting label(s)")
         self.assertIn("AWB 1", self.notes.sent[0][1])
 
+    def test_alerts_once_when_labels_are_stuck(self):
+        self.p.on = False
+        self.q.submit(b"A", "AWB 1")
+        self.q.flush()                                   # starts the clock
+        self.now[0] += 29 * 60
+        self.q.flush()
+        self.assertEqual(self.notes.sent, [])
+        self.now[0] += 2 * 60
+        self.q.flush()
+        self.assertEqual([n[0] for n in self.notes.sent], [print_queue.STUCK_TITLE])
+        self.assertIn("1 label waiting for 31 minutes", self.notes.sent[0][1])
+        self.now[0] += 60 * 60
+        self.q.flush()
+        self.assertEqual(len(self.notes.sent), 1)        # only once
+        self.p.on = True
+        self.q.flush()
+        self.assertEqual(self.notes.sent[-1][0], "Atelier: printed 1 waiting label(s)")
+        # stuck again later: a new alert
+        self.p.on = False
+        self.q.submit(b"B", "AWB 2")
+        self.q.flush()
+        self.now[0] += 31 * 60
+        self.q.flush()
+        self.assertEqual([n[0] for n in self.notes.sent].count(print_queue.STUCK_TITLE), 2)
+
+    def test_send_errors_count_as_stuck(self):
+        self.p.on = False
+        self.q.submit(b"A", "AWB 1")
+        self.p.on = True
+        self.p.error = PrinterError("not reachable over Bluetooth", retry=True)
+        self.q.flush()
+        self.now[0] += 31 * 60
+        self.q.flush()
+        self.assertEqual([n[0] for n in self.notes.sent], [print_queue.STUCK_TITLE])
+
+    def test_no_alert_for_labels_held_by_working_hours(self):
+        self.gate.is_open = False
+        self.assertTrue(self.q.submit(b"A", "AWB 1")["queued"])
+        self.p.on = False
+        self.q.flush()
+        self.now[0] += 5 * 3600
+        self.q.flush()
+        self.assertEqual(self.notes.sent, [])
+
     def test_survives_a_restart(self):
         self.p.on = False
         self.q.submit(b"A", "AWB 1")

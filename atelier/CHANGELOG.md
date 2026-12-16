@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.38.0 (2026-12-16)
+
+- If labels wait 30 minutes because the printer does not answer (computer asleep, print relay stopped, printer off or out of Bluetooth range), you get one Labels waiting for the printer notification, counted in the Notifications number. Labels held back only by working hours do not raise it.
+
 ## 1.37.1 (2026-12-15)
 
 - Low stock and out of stock warnings count in the Notifications number again: they arrive unread, like returns and problems.

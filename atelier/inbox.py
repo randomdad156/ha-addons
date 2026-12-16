@@ -48,6 +48,7 @@ TAG = "atelier-inbox"
 # labels made... - are kept on the page but arrive read). Matched on the title, as sent to the phone.
 IMPORTANT = ("return request", "order returned",                     # a new return on eMAG
              "Low stock", "Out of stock",                         # stock running out on eMAG
+             "Labels waiting for the printer",                    # the printer does not answer
              "sync problem", "ANAF connection", "Label not made", "Check this order's label",
              "Invoice not issued", "not acknowledged", "not found")   # something that needs you
 
