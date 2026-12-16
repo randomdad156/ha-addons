@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.44.0 (2026-12-17)
+
+- After each label the printer is checked again for 2.5 minutes. The print relay only knows it handed the label to the printer over Bluetooth, so if the printer drops off right after, the label may not have come out: one Label may not have printed notification names the AWB, so you can check and press Reprint on the order.
+
 ## 1.43.0 (2026-12-16)
 
 - Parcel tracking knows GLS (eMAG Hungary Pactic GLS labels): its 10-digit numbers were taken for Packeta and showed AWB not found. Atelier now uses the courier eMAG names for the label and follows GLS parcels through the AWB statuses eMAG reports (GLS has no open tracking), like FAN Courier; the link opens GLS tracking.

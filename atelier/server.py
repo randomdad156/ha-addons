@@ -233,6 +233,14 @@ def printer_reachable():
     return label_printer.status(PRINTER_DEVICE, PRINTER_KEY)["connected"]
 
 
+def printer_ready_now():
+    """For the check after a print: True ready, False the printer (or the relay) dropped off, None unknown."""
+    if not label_printer.is_relay(PRINTER_DEVICE):
+        return None
+    st = label_printer.status(PRINTER_DEVICE, PRINTER_KEY)
+    return bool(st.get("connected") and st.get("printer_ready", True))
+
+
 def printer_send(data, what="label", force=False):
     """Print now, or keep the label in the queue: {"printed": True, ...} or {"queued": True, ...}."""
     with _print_lock:
@@ -472,7 +480,7 @@ if __name__ == "__main__":
     threading.Thread(target=INBOX.loop, name="inbox", daemon=True).start()
     threading.Thread(target=NOTIFIER.loop, name="held-notifications", daemon=True).start()
     QUEUE = print_queue.PrintQueue(os.path.join(DATA_DIR, "print-queue.json"), raw_send, printer_reachable,
-                                   GATE, NOTIFIER)
+                                   GATE, NOTIFIER, printer_ready=printer_ready_now)
     threading.Thread(target=QUEUE.loop, name="print-queue", daemon=True).start()
     SYNC = emag_sync.start(STORE, DATA_DIR, NOTIFIER, GATE)
     if SYNC:

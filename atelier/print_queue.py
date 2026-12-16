@@ -11,6 +11,9 @@ A print error that waiting cannot fix (e.g. a wrong relay key) is raised as befo
 If labels that could print (working hours, or forced) stay stuck because the printer does not
 answer for STUCK_ALERT_MIN minutes, one notification says so; it repeats only after the queue has
 emptied (the "printed N waiting labels" notice says it is back).
+The relay only says it handed a label to the printer's Bluetooth port, not that paper came out. So for
+RECHECK_S seconds after each print the printer is asked again; if it drops off in that time the label
+may have been lost, and one notification says to check it and use Reprint.
 """
 import base64
 import json
@@ -25,6 +28,8 @@ MAX_WAITING = 100
 KEEP_DAYS = 14             # a label nobody printed in two weeks is dropped
 STUCK_ALERT_MIN = 30       # warn when labels that could print have waited this long for the printer
 STUCK_TITLE = "Labels waiting for the printer"
+RECHECK_S = 150            # watch the printer this long after a print (the relay checks it every minute)
+RECHECK_TITLE = "Label may not have printed"
 
 
 def log(msg):
@@ -32,7 +37,7 @@ def log(msg):
 
 
 class PrintQueue:
-    def __init__(self, path, send, reachable, gate=None, notifier=None, clock=time.time):
+    def __init__(self, path, send, reachable, gate=None, notifier=None, clock=time.time, printer_ready=None):
         self.path = path
         self.send = send              # bytes -> int, raises PrinterError
         self.reachable = reachable    # () -> bool
@@ -41,6 +46,8 @@ class PrintQueue:
         self.clock = clock
         self.stuck_since = None       # when labels that could print started waiting for the printer
         self.stuck_alerted = False
+        self.printer_ready = printer_ready  # () -> True / False (dropped off) / None (unknown), or None
+        self.watching = []            # labels just printed: [{"what", "at"}]
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self.items = self._load()
@@ -104,6 +111,7 @@ class PrintQueue:
                 if getattr(e, "retry", False):
                     return self._enqueue(data, what, force, str(e))
                 raise
+            self._watch(what)
             return {"printed": True, "bytes": n}
 
     def flush(self, ignore_hours=False):
@@ -137,6 +145,7 @@ class PrintQueue:
                     break
                 printed.append(self.items.pop(0)["what"])
                 self._save()
+                self._watch(printed[-1])
             alert = self._check_stuck(blocked, printed, now)
         if alert and self.notifier:
             try:
@@ -172,6 +181,41 @@ class PrintQueue:
                 "They print by themselves once it is back." % (n, "" if n == 1 else "s", mins),
                 "atelier-print-stuck")
 
+    # ---------- after printing ----------
+    def _watch(self, what):
+        if self.printer_ready is not None:
+            self.watching.append({"what": what, "at": self.clock()})
+
+    def recheck(self):
+        """Ask the printer again while labels were printed in the last RECHECK_S seconds. If it has dropped
+        off, those labels may not have come out: one notification for them. Returns the labels warned about."""
+        with self._lock:
+            if not self.watching:
+                return []
+            now = self.clock()
+            try:
+                ready = self.printer_ready()
+            except Exception as e:
+                log("recheck failed: %r" % e)
+                ready = None
+            if ready is False:
+                lost = [w["what"] for w in self.watching]
+                self.watching = []
+            else:
+                self.watching = [w for w in self.watching if now - w["at"] < RECHECK_S]
+                return []
+        log("printer dropped off right after printing: %s" % ", ".join(lost))
+        if self.notifier:
+            try:
+                self.notifier.send(RECHECK_TITLE, "%s: the printer dropped off right after %s sent, so %s may not "
+                                   "have printed. If nothing came out, turn the printer on (in Bluetooth range) "
+                                   "and press Reprint on the order." % (
+                                       ", ".join(lost), "it was" if len(lost) == 1 else "they were",
+                                       "it" if len(lost) == 1 else "they"), "atelier-print-recheck")
+            except Exception as e:
+                log("recheck alert failed: %r" % e)
+        return lost
+
     def wake(self):
         self._wake.set()
 
@@ -183,3 +227,7 @@ class PrintQueue:
                 self.flush()
             except Exception as e:      # never let the thread die
                 log("flush failed: %r" % e)
+            try:
+                self.recheck()
+            except Exception as e:
+                log("recheck failed: %r" % e)

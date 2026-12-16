@@ -143,6 +143,11 @@ one **Labels waiting for the printer** notification; it counts in the Notificati
 Labels held back only by working hours do not raise it. Labels still waiting after 14 days are
 dropped (reprint the AWB from its order if needed).
 
+After each label the printer is checked again for 2.5 minutes. The print relay only knows it
+handed the label to the printer over Bluetooth, so if the printer drops off in that time the
+label may not have come out: one **Label may not have printed** notification names the AWB.
+If nothing came out, turn the printer on (in Bluetooth range) and press **Reprint** on the order.
+
 ## Vacation mode
 
 **Settings > Vacation mode > Start vacation** sets the stock of every eMAG listing (all

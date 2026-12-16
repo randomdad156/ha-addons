@@ -236,5 +236,75 @@ class ComputerHoursTests(unittest.TestCase):
         self.assertEqual(seen, [True, False, True])
 
 
+
+class RecheckTests(unittest.TestCase):
+    """After a print the printer is asked again for a while: dropping off then means the label may be lost."""
+
+    def setUp(self):
+        self.p = Printer()
+        self.notes = FakeNotifier()
+        self.now = [1000.0]
+        self.ready = [True]
+        self.q = print_queue.PrintQueue(None, self.p.send, lambda: self.p.on, Gate(), self.notes,
+                                        clock=lambda: self.now[0], printer_ready=lambda: self.ready[0])
+
+    def test_printer_staying_on_says_nothing(self):
+        self.q.submit(b"A", "AWB 1")
+        for _ in range(6):
+            self.now[0] += 30
+            self.assertEqual(self.q.recheck(), [])
+        self.assertEqual(self.q.watching, [])
+        self.assertEqual(self.notes.sent, [])
+
+    def test_drop_right_after_a_print_warns_once(self):
+        self.q.submit(b"A", "AWB 4EMG1")
+        self.now[0] += 30
+        self.assertEqual(self.q.recheck(), [])
+        self.now[0] += 45
+        self.ready[0] = False
+        self.assertEqual(self.q.recheck(), ["AWB 4EMG1"])
+        self.assertEqual(len(self.notes.sent), 1)
+        title, msg, tag = self.notes.sent[0]
+        self.assertEqual(title, print_queue.RECHECK_TITLE)
+        self.assertIn("AWB 4EMG1", msg)
+        self.assertIn("Reprint", msg)
+        self.now[0] += 30
+        self.assertEqual(self.q.recheck(), [])
+        self.assertEqual(len(self.notes.sent), 1)
+
+    def test_drop_after_the_window_is_not_blamed_on_the_label(self):
+        self.q.submit(b"A", "AWB 1")
+        self.now[0] += print_queue.RECHECK_S + 1
+        self.q.recheck()
+        self.ready[0] = False
+        self.now[0] += 30
+        self.assertEqual(self.q.recheck(), [])
+        self.assertEqual(self.notes.sent, [])
+
+    def test_unknown_status_keeps_watching(self):
+        self.ready[0] = None
+        self.q.submit(b"A", "AWB 1")
+        self.now[0] += 30
+        self.assertEqual(self.q.recheck(), [])
+        self.assertEqual(len(self.q.watching), 1)
+
+    def test_labels_from_the_queue_are_watched_too(self):
+        self.p.on = False
+        self.q.submit(b"A", "AWB 1")
+        self.q.submit(b"B", "AWB 2")
+        self.p.on = True
+        self.q.flush()
+        self.ready[0] = False
+        self.now[0] += 60
+        self.assertEqual(self.q.recheck(), ["AWB 1", "AWB 2"])
+        self.assertIn("they were", self.notes.sent[-1][1])
+
+    def test_without_a_status_source_nothing_is_watched(self):
+        q = print_queue.PrintQueue(None, self.p.send, lambda: True, Gate(), self.notes)
+        q.submit(b"A", "AWB 1")
+        self.assertEqual(q.watching, [])
+        self.assertEqual(q.recheck(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

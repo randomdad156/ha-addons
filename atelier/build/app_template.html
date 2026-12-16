@@ -240,10 +240,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.43.0';
+const APP_VERSION='1.44.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.44.0',date:'2026-12-17',notes:'After each label the printer is checked again for 2.5 minutes. The print relay only knows it handed the label to the printer over Bluetooth, so if the printer drops off right after, the label may not have come out: one Label may not have printed notification names the AWB, so you can check and press Reprint on the order.'},
   {v:'1.43.0',date:'2026-12-16',notes:'Parcel tracking knows GLS (eMAG Hungary Pactic GLS labels): its 10-digit numbers were taken for Packeta and showed AWB not found. Atelier now uses the courier eMAG names for the label and follows GLS parcels through the AWB statuses eMAG reports (GLS has no open tracking), like FAN Courier; the link opens GLS tracking.'},
   {v:'1.42.0',date:'2026-12-16',notes:'A returned or cancelled order whose invoice has no storno stays red (the invoice still counts as income for ANAF) until the storno is added: issue it in StartCo, then open the order (Edit) and fill in Storno number and Storno date under the StartCo invoice. The dot says which invoice needs it.'},
   {v:'1.41.0',date:'2026-12-16',notes:'Orders: every order now has a payment dot, in two colours only. Red while money is still expected (an eMAG order waiting for its payout), green when nothing more is owed: paid, paid and refunded, returned or cancelled before it was paid, a voucher paid it all, paid on the spot, or a 2025 order from before payouts were tracked. Click the dot to see which. The grey dot and orders without a dot are gone.'},
