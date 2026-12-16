@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.42.0 (2026-12-16)
+
+- A returned or cancelled order whose invoice has no storno stays red (the invoice still counts as income for ANAF) until the storno is added: issue it in StartCo, then open the order (Edit) and fill in Storno number and Storno date under the StartCo invoice. The dot says which invoice needs it.
+
 ## 1.41.0 (2026-12-16)
 
 - Orders: every order now has a payment dot, in two colours only. Red while money is still expected (an eMAG order waiting for its payout), green when nothing more is owed: paid, paid and refunded, returned or cancelled before it was paid, a voucher paid it all, paid on the spot, or a 2025 order from before payouts were tracked. Click the dot to see which. The grey dot and orders without a dot are gone.

@@ -321,7 +321,8 @@ request in the eMAG portal) and the add-on log lists it so it can be added.
 ## Paid or not
 
 In Orders, every order has a dot before its buttons. **Red**: money is still expected, an eMAG
-order waiting for its payout. **Green**: nothing more is owed, which is one of: paid (eMAG paid it
+order waiting for its payout; or a returned / cancelled order whose invoice has no **storno** yet
+(the invoice still counts as income for ANAF until it is cancelled). **Green**: nothing more is owed, which is one of: paid (eMAG paid it
 out, or a payment was recorded); paid and then refunded; returned or cancelled before it was paid;
 a voucher paid it all (0 lei invoice); paid on the spot (other platforms); a 2025 order from before
 Atelier tracked payouts. Click the dot to see which, with the date and the payout.
@@ -342,7 +343,8 @@ invoice, otherwise products + delivery fee − voucher: the amount the customer 
 open the order (**Edit**) and fill in **🧾 StartCo invoice**: the invoice number (e.g.
 `F-AV-20260165`), its date and the amount in lei (leave it blank for what the customer pays; 0
 when a voucher paid it all). Clearing the number removes the invoice. A number already on another
-order is refused. Invoices Atelier issues itself (from 2027) are not edited here.
+order is refused. After a return, issue the storno in StartCo and add its **Storno number** and
+**Storno date** here: the order's dot turns green. Invoices Atelier issues itself (from 2027) are not edited here.
 
 ## Declared expenses
 

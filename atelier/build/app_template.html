@@ -240,10 +240,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.41.0';
+const APP_VERSION='1.42.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.42.0',date:'2026-12-16',notes:'A returned or cancelled order whose invoice has no storno stays red (the invoice still counts as income for ANAF) until the storno is added: issue it in StartCo, then open the order (Edit) and fill in Storno number and Storno date under the StartCo invoice. The dot says which invoice needs it.'},
   {v:'1.41.0',date:'2026-12-16',notes:'Orders: every order now has a payment dot, in two colours only. Red while money is still expected (an eMAG order waiting for its payout), green when nothing more is owed: paid, paid and refunded, returned or cancelled before it was paid, a voucher paid it all, paid on the spot, or a 2025 order from before payouts were tracked. Click the dot to see which. The grey dot and orders without a dot are gone.'},
   {v:'1.40.0',date:'2026-12-16',notes:'StartCo invoices can be typed into the order editor: invoice number, date and amount in lei (blank amount = what the customer pays). Atelier has no link to StartCo, so after you issue an invoice there, open the order (Edit) and type it in; a blank number removes it. The 15 invoices StartCo issued on 12 December were copied onto their orders.'},
   {v:'1.39.0',date:'2026-12-16',notes:'Printer light in the sidebar, next to eMAG and ANAF: green when the computer is on and the printer answers, red when the computer is on but the printer does not answer (off or out of Bluetooth range) or the print relay is stopped, grey when the computer is off or asleep. The print relay now checks the printer every minute (update it on the computer). To tell a stopped relay from a computer that is off, choose an entity of the computer in Settings > Label printer (e.g. from System Bridge).'},
@@ -986,19 +987,27 @@ function orderIncome(o){const i=orderInvoice(o);return i&&i.ron!=null&&i.ron!=='
 /* A StartCo invoice typed in the order editor (StartCo has no link to Atelier). Returns the new order.invoice,
    null when the number is blank (no invoice), or {error}. A blank amount takes what the customer pays (pays).
    Same number as before keeps the rest of it (storno, collected...); Atelier's own invoices are not edited here. */
-function manualInvoice(prev,number,date,ron,pays,taken){
+function manualInvoice(prev,number,date,ron,pays,taken,stornoNo,stornoDate){
   if(prev&&prev.source==='Atelier')return {error:'This invoice was issued by Atelier.'};
   const n=String(number||'').trim().replace(/\s+/g,' ');if(!n)return null;
   if((taken||[]).indexOf(n)!==-1)return {error:'Invoice '+n+' is already on another order.'};
   if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date||'')))return {error:'Add the invoice date.'};
   const raw=String(ron==null?'':ron).trim().replace(',','.'),v=raw===''?+pays:+raw;
   if(!isFinite(v)||v<0)return {error:'The invoice amount must be a number of lei, 0 or more.'};
-  const keep=prev&&prev.number===n?prev:{};
-  return Object.assign({},keep,{number:n,date:String(date),ron:Math.round(v*100)/100,source:'StartCo'});}
+  const keep=prev&&prev.number===n?prev:{},r=Math.round(v*100)/100;
+  const out=Object.assign({},keep,{number:n,date:String(date),ron:r,source:'StartCo'});delete out.storno;
+  const sn=String(stornoNo||'').trim().replace(/\s+/g,' ');
+  if(sn){if(sn===n)return {error:'The storno has its own number, not the invoice number.'};
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(String(stornoDate||'')))return {error:'Add the storno date.'};
+    out.storno=Object.assign({},keep.storno&&keep.storno.number===sn?keep.storno:{},{number:sn,date:String(stornoDate),ron:-r});}
+  return out;}
+/* A returned or cancelled order whose invoice is not cancelled yet: it needs a storno (the invoice still counts as income for ANAF). */
+function needsStorno(o){const i=o.invoice;return ['Returned','Cancelled'].includes(o.status)&&!!(i&&i.number)&&!i.storno&&!i.part&&!(i.ron!=null&&i.ron!==''&&Math.abs(+i.ron)<0.005);}
 function chargesLine(o){const c=o.charges||{},inv=orderInvoice(o),out=[];if(+c.shipping)out.push('+'+fmt(c.shipping)+' delivery');if(+c.voucher)out.push(fmt(c.voucher)+' voucher');if(inv)out.push('🧾 '+escapeHtml(inv.number)+(inv.ron!=null&&inv.ron!==''?' · '+fmt(inv.ron):'')+(inv.collected?' · collected '+escapeHtml(roDate(inv.collected.date)):''));return out.length?'<div style="color:var(--muted);font-size:11px">'+out.join('<br>')+'</div>':'';}
 /* Two states only: 'unpaid' (red) while money is still expected - an eMAG order waiting for its payout -
-   and 'paid' (green) when nothing more is owed. payWhy says which case it is (the dot's tooltip). */
+   or a returned / cancelled order whose invoice still needs a storno, and 'paid' (green) when nothing more is owed. payWhy says which case it is (the dot's tooltip). */
 function payWhy(o){const p=o.paid;
+  if(needsStorno(o))return '';
   if(p&&p.date)return (p.refund?'Paid '+roDate(p.date)+', refunded'+(p.refund.date?' '+roDate(p.refund.date):'')+': nothing more is owed':'Paid '+roDate(p.date))+(p.payout?' · eMAG payout '+p.payout:'');
   if(o.status==='Cancelled')return 'Cancelled: nothing to collect';
   if(o.status==='Returned')return 'Returned before it was paid: nothing to collect';
@@ -1006,7 +1015,7 @@ function payWhy(o){const p=o.paid;
   if(!o.emag)return /emag|trend/i.test(o.platform||'')?'Paid by '+o.platform+' (before Atelier tracked payouts)':'Paid on the spot'+(o.platform?' ('+o.platform+')':'');
   return '';}
 function payState(o){return payWhy(o)?'paid':'unpaid';}
-function payDot(o){const st=payState(o),t=payWhy(o)||'Not paid yet: waiting for the eMAG payout';
+function payDot(o){const st=payState(o),t=payWhy(o)||(needsStorno(o)?o.status+': invoice '+o.invoice.number+' needs a storno (issue it in StartCo, then add it to the order)':'Not paid yet: waiting for the eMAG payout');
   return `<span class="paydot ${st}" role="img" tabindex="0" title="${escapeHtml(t)}" aria-label="${escapeHtml(t)}" data-pay="${escapeHtml(t)}"></span>`;}
 /* eMAG return requests (order.rma, kept by the eMAG sync). Open: new, acknowledged, received. */
 function returnOpen(o){const r=o.rma;return !!(r&&[2,3,6].includes(+r.status));}
@@ -1571,7 +1580,9 @@ function orderModal(id){
       <label class="fld">Invoice number<input id="f_invNo" value="${escapeHtml(ex&&ex.invoice&&ex.invoice.number||'')}" placeholder="e.g. F-AV-20260165"></label>
       <label class="fld">Invoice date<input type="date" id="f_invDate" value="${escapeHtml(ex&&ex.invoice&&ex.invoice.date||new Date().toISOString().slice(0,10))}"></label>
       <label class="fld">Invoice amount (lei) <span style="font-weight:400;color:var(--muted)">(blank = what the customer pays)</span><input type="number" step="0.01" min="0" id="f_invRon" value="${ex&&ex.invoice&&ex.invoice.ron!=null&&ex.invoice.ron!==''?ex.invoice.ron:''}"></label>
-      <div class="note fld" style="align-self:end">The Taxes page counts the invoice amount.${ex&&ex.invoice&&ex.invoice.storno?' Cancelled by '+escapeHtml(ex.invoice.storno.number)+'.':''}</div>`:''}
+      <div class="note fld" style="align-self:end">The Taxes page counts the invoice amount.</div>
+      <label class="fld">Storno number <span style="font-weight:400;color:var(--muted)">(the invoice that cancels it, after a return)</span><input id="f_stoNo" value="${escapeHtml(ex&&ex.invoice&&ex.invoice.storno&&ex.invoice.storno.number||'')}" placeholder="blank = not cancelled"></label>
+      <label class="fld">Storno date<input type="date" id="f_stoDate" value="${escapeHtml(ex&&ex.invoice&&ex.invoice.storno&&ex.invoice.storno.date||new Date().toISOString().slice(0,10))}"></label>`:''}
       ${inv0&&ex.invoice&&ex.invoice.source==='Atelier'?`<div class="note" style="grid-column:1/3">🧾 Invoice <b>${escapeHtml(inv0.number)}</b>${inv0.date?' of '+escapeHtml(roDate(inv0.date)):''}${inv0.ron!=null&&inv0.ron!==''?' · '+money(inv0.ron):''}${inv0.currency&&inv0.currency!=='RON'&&inv0.total!=null?' ('+fmt(inv0.total)+' '+escapeHtml(inv0.currency)+')':''}. The Taxes page counts the invoice amount.</div>`:''}
       <label class="fld" style="grid-column:1/3">Notes<textarea id="f_notes" rows="2">${escapeHtml(o.notes||'')}</textarea></label>
     </div>
@@ -1610,7 +1621,7 @@ function orderModal(id){
     if(document.getElementById('f_invNo')){
       const pays=obj.items.reduce((s,i)=>s+i.itemSellPrice*i.quantity,0)+ship-disc;
       const taken=state.orders.filter(x=>x.id!==id&&x.invoice&&x.invoice.number).map(x=>x.invoice.number);
-      const inv=manualInvoice(ex&&ex.invoice,val('f_invNo'),val('f_invDate'),val('f_invRon'),pays,taken);
+      const inv=manualInvoice(ex&&ex.invoice,val('f_invNo'),val('f_invDate'),val('f_invRon'),pays,taken,val('f_stoNo'),val('f_stoDate'));
       if(inv&&inv.error){toast(inv.error);return;}
       if(inv)obj.invoice=inv;else if(ex&&ex.invoice)obj.invoice=null;
     }

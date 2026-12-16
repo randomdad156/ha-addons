@@ -53,10 +53,14 @@ class OrderIncomeTests(unittest.TestCase):
     def test_manual_invoice_blank_number_means_none(self):
         self.assertIsNone(run("manualInvoice({number:'X 1',ron:5,source:'StartCo'},'  ','2026-12-12','5',5,[])"))
 
-    def test_manual_invoice_keeps_storno_only_for_the_same_number(self):
-        prev = "{number:'X 1',ron:5,source:'StartCo',storno:{number:'X 2'}}"
-        self.assertEqual(run("manualInvoice(%s,'X 1','2026-12-12','6',5,[]).storno.number" % prev), "X 2")
-        self.assertNotIn("storno", run("manualInvoice(%s,'X 3','2026-12-12','6',5,[])" % prev))
+    def test_manual_invoice_storno(self):
+        prev = "{number:'X 1',ron:5,source:'StartCo',storno:{number:'X 2',date:'2026-12-01',ron:-5,note:'k'}}"
+        st = run("manualInvoice(%s,'X 1','2026-12-12','6',5,[],'X 2','2026-12-02').storno" % prev)
+        self.assertEqual(st, {"number": "X 2", "date": "2026-12-02", "ron": -6, "note": "k"})   # same storno keeps the rest
+        self.assertNotIn("storno", run("manualInvoice(%s,'X 1','2026-12-12','6',5,[],'','')" % prev))   # cleared
+        self.assertEqual(run("manualInvoice(null,'X 1','2026-12-12','6',5,[],'X 3','2026-12-14').storno.ron"), -6)
+        self.assertIn("own number", run("manualInvoice(null,'X 1','2026-12-12','6',5,[],'X 1','2026-12-14').error"))
+        self.assertIn("storno date", run("manualInvoice(null,'X 1','2026-12-12','6',5,[],'X 3','').error"))
 
     def test_manual_invoice_errors(self):
         self.assertIn("another order", run("manualInvoice(null,'X 1','2026-12-12','5',5,['X 1']).error"))
@@ -97,6 +101,11 @@ class PaidDotTests(unittest.TestCase):
             "{emag:{id:1},status:'Delivered'}": "unpaid",
             "{emag:{id:1},status:'Shipped'}": "unpaid",
             "{emag:{id:1},status:'Returned'}": "paid",       # nothing to collect
+            "{emag:{id:1},status:'Returned',invoice:{number:'X',ron:9}}": "unpaid",                      # needs a storno
+            "{emag:{id:1},status:'Returned',invoice:{number:'X',ron:9,storno:{number:'Y'}}}": "paid",
+            "{emag:{id:1},status:'Returned',invoice:{number:'X',ron:9},paid:{date:'2026-12-08',refund:{date:'2026-12-10'}}}": "unpaid",
+            "{emag:{id:1},status:'Cancelled',invoice:{number:'X',ron:9}}": "unpaid",
+            "{emag:{id:1},status:'Returned',invoice:{number:'X',ron:0}}": "paid",                        # 0 lei: nothing to cancel
             "{emag:{id:1},status:'Cancelled'}": "paid",
             "{emag:{id:1},status:'Delivered',invoice:{number:'X',ron:0}}": "paid",   # voucher paid it all
             "{platform:'Vinted',status:'Delivered'}": "paid",  # paid on the spot
@@ -118,6 +127,7 @@ class PaidDotTests(unittest.TestCase):
         self.assertIn("before Atelier", run("payDot({platform:'Emag 21',status:'Delivered'})"))
         self.assertIn("Returned before", run("payDot({emag:{id:1},status:'Returned'})"))
         self.assertIn("voucher", run("payDot({emag:{id:1},status:'Delivered',invoice:{number:'X',ron:0}})"))
+        self.assertIn("X needs a storno", run("payDot({emag:{id:1},status:'Returned',invoice:{number:'X',ron:9}})"))
 
 
 @unittest.skipUnless(NODE, "node is not installed")
