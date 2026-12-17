@@ -412,6 +412,53 @@ class SyncTests(unittest.TestCase):
         self.assertIn("eMAG sync working again", self.notes.titles())
         self.assertIsNone(s.state["last_error"])
 
+    def test_emag_outage_notifies_once_after_a_while(self):
+        s = self.make()
+        self.assertTrue(s.run_once())
+        before = len(self.notes.titles())
+        for i, err in enumerate(["eMAG HTTP 502 on /order/read: <html>bad gateway</html>",
+                                 "eMAG HTTP 504 on /order/read: <!DOCTYPE HTML>",
+                                 "Unexpected error: TimeoutError('The read operation timed out')",
+                                 "eMAG HTTP 502 on /order/read: { \"message\": \"upstream\" }"]):
+            self.client.fail = err
+            self.assertFalse(s.run_once())
+            self.clock[0] += 300                               # 4 failures = 15 minutes: nothing yet
+        self.assertEqual(len(self.notes.titles()), before)
+        for _ in range(4):                                     # past 20 minutes: one notification
+            self.client.fail = "eMAG HTTP 502 on /order/read: <html>x</html>"
+            self.assertFalse(s.run_once())
+            self.clock[0] += 300
+        new = self.notes.titles()[before:]
+        self.assertEqual(new, ["eMAG sync problem"])
+        self.assertIn("on eMAG's side", self.notes.sent[-1][1])
+        self.assertNotIn("<html>", self.notes.sent[-1][1])
+        self.client.fail = None
+        self.assertTrue(s.run_once())
+        self.assertEqual(self.notes.titles()[-1], "eMAG sync working again")
+
+    def test_short_emag_blip_says_nothing(self):
+        s = self.make()
+        self.assertTrue(s.run_once())
+        before = len(self.notes.titles())
+        self.client.fail = "eMAG HTTP 502 on /order/read: <html>x</html>"
+        self.assertFalse(s.run_once())
+        self.clock[0] += 300
+        self.client.fail = None
+        self.assertTrue(s.run_once())
+        self.assertEqual(len(self.notes.titles()), before)     # no problem, so no "working again" either
+
+    def test_problem_to_act_on_after_an_outage_still_notifies(self):
+        s = self.make()
+        self.assertTrue(s.run_once())
+        before = len(self.notes.titles())
+        self.client.fail = "eMAG HTTP 502 on /order/read: x"
+        self.assertFalse(s.run_once())
+        self.client.fail = "eMAG refused the call (HTTP 403): your IP is probably not whitelisted yet"
+        self.assertFalse(s.run_once())
+        self.assertFalse(s.run_once())
+        self.assertEqual(self.notes.titles()[before:], ["eMAG sync problem"])
+        self.assertIn("HTTP 403", self.notes.sent[-1][1])
+
     def test_state_survives_restart(self):
         s = self.make()
         self.run_cycle(s)

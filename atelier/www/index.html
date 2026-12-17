@@ -249,10 +249,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.46.0';
+const APP_VERSION='1.47.0';
 const HA_BUILD=true;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.47.0',date:'2026-12-17',notes:'eMAG outages no longer flood you with notifications: when eMAG itself has trouble (HTTP 502/503/504, timeouts, cannot be reached), you get one eMAG sync problem notification only if it lasts 20 minutes, whatever the error text, and one working again when it is back. Problems you must fix (login, IP whitelist) still notify at once.'},
   {v:'1.46.0',date:'2026-12-17',notes:'The AFM packaging reminder now says where to file: https://online.afm.ro (eTAX, signed with your certificate). The Packaging page links to it too.'},
   {v:'1.45.0',date:'2026-12-17',notes:'The Printer light no longer turns red for a single missed check: the Bluetooth printer often drops for about a minute and comes back by itself. It shows not connected only when two checks in a row fail (about two minutes); the check after each label still reacts to a single drop.'},
   {v:'1.44.0',date:'2026-12-17',notes:'After each label the printer is checked again for 2.5 minutes. The print relay only knows it handed the label to the printer over Bluetooth, so if the printer drops off right after, the label may not have come out: one Label may not have printed notification names the AWB, so you can check and press Reprint on the order.'},

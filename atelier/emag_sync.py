@@ -56,6 +56,11 @@ REFUND_TYPES = (3, 4, 5)
 DELIVERED_RE = re.compile(r"(?<!ne)(?<!un)\b(livrat|delivered|доставен|kézbesítve)", re.I)
 REFUSED_RE = re.compile(r"refuz|refused|returnat|returned|retur", re.I)
 
+# eMAG's own trouble (its gateway answers 5xx, it times out, or it cannot be reached): it fixes itself,
+# so one notification only once it has lasted this long, and one per outage whatever the error text.
+OUTAGE_NOTIFY_MIN = 20
+OUTAGE_RE = re.compile(r"HTTP 5\d\d|timed out|TimeoutError|Could not reach eMAG|Temporary failure|Try again|"
+                       r"Connection (reset|refused|aborted)|RemoteDisconnected|Bad Gateway|Service Unavailable", re.I)
 ORDER_OVERLAP_S = 3 * 3600      # re-read a 3 h window so time-zone drift never loses changes
 FIRST_RUN_LOOKBACK_S = 3 * 86400
 RMA_LOOKBACK_S = 60 * 86400
@@ -394,6 +399,13 @@ def line_key(line):
 
 
 OFFER_BATCH = 50   # eMAG bulk save limit
+
+
+def short_error(msg):
+    """The error without eMAG's HTML page: 'eMAG HTTP 502 on /order/read: <html>...' -> 'eMAG HTTP 502 on /order/read'."""
+    m = str(msg or "")
+    head = m.split(":")[0].strip() if re.match(r"eMAG HTTP \d{3}", m) else m.strip()
+    return head[:120]
 
 
 def offer_stock(of):
@@ -750,8 +762,10 @@ class Sync:
                              "Atelier is now watching your eMAG orders. %d open order(s) found; existing "
                              "orders were not imported (add them by hand if missing) - every new order "
                              "from now on is imported automatically." % n_open, "emag-connected")
-            if st.get("last_error"):
+            if st.get("last_error") and st.get("error_notified"):
                 self._notify("eMAG sync working again", "The connection to eMAG is back.", "emag-error")
+            st["error_notified"] = None
+            st["error_since"] = None
             st["initialized"] = True
             st["last_ok"] = now
             st["last_error"] = None
@@ -760,11 +774,28 @@ class Sync:
             return True
 
     def _fail(self, msg):
+        """Report a failed sync. A problem to act on (key, IP whitelist, ...) notifies at once and again when
+        it changes. eMAG's own outage (5xx, timeouts) notifies once it has lasted OUTAGE_NOTIFY_MIN minutes,
+        once per outage; "working again" follows only when a problem was notified."""
         log("%s sync failed: %s" % (self.label, msg))
-        if msg != self.state.get("last_error"):
+        st, now = self.state, self.clock()
+        outage = bool(OUTAGE_RE.search(msg or ""))
+        if not st.get("last_error") or not st.get("error_since"):
+            st["error_since"] = now
+        if outage:
+            mins = (now - st["error_since"]) / 60
+            if st.get("error_notified") != "outage" and mins >= OUTAGE_NOTIFY_MIN:
+                since = time.strftime("%H:%M", time.localtime(st["error_since"]))
+                self._notify("eMAG sync problem",
+                             "eMAG is not answering properly since %s (%s). This is on eMAG's side: Atelier keeps "
+                             "trying every few minutes and picks up any orders made meanwhile once it is back."
+                             % (since, short_error(msg)), "emag-error")
+                st["error_notified"] = "outage"
+        elif msg != st.get("last_error") or st.get("error_notified") != msg:
             self._notify("eMAG sync problem", msg, "emag-error")
-        self.state["last_error"] = msg
-        self.state["last_error_at"] = self.clock()
+            st["error_notified"] = msg
+        st["last_error"] = msg
+        st["last_error_at"] = now
         self._save_state()
 
     def _prune(self, now):

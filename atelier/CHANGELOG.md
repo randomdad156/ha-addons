@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.47.0 (2026-12-17)
+
+- eMAG outages no longer flood you with notifications: when eMAG itself has trouble (HTTP 502/503/504, timeouts, cannot be reached), you get one eMAG sync problem notification only if it lasts 20 minutes, whatever the error text, and one working again when it is back. Problems you must fix (login, IP whitelist) still notify at once.
+
 ## 1.46.0 (2026-12-17)
 
 - The AFM packaging reminder now says where to file: https://online.afm.ro (eTAX, signed with your certificate). The Packaging page links to it too.

@@ -45,7 +45,9 @@ Settings. It refreshes every minute.
    Selling on emag.bg or emag.hu too? Check the same page in those seller portals
    (marketplace.emag.bg, marketplace.emag.hu) and add the IP there if it is not listed.
    If your provider changes that IP, the sync stops until you update the whitelist; you
-   get an "eMAG sync problem" notification.
+   get an "eMAG sync problem" notification. When eMAG itself has trouble (its servers answer
+   502/503/504, time out or cannot be reached), you hear about it only if it lasts 20 minutes,
+   once per outage, and "working again" when it is back; orders made meanwhile are picked up then.
 3. **Configuration tab** of this app:
    - `emag_username` / `emag_password`: your eMAG API login.
    - `emag_countries`: the marketplaces you sell on (`ro`, `bg`, `hu`; all three by
