@@ -207,6 +207,27 @@ class LightTests(unittest.TestCase):
         self.assertEqual(light({"connected": True})["state"], "ok")  # USB
         self.assertEqual(light({"connected": False})["state"], "error")
 
+    def test_one_missed_check_stays_green(self):
+        b = label_printer.Blips()
+        light = label_printer.light
+        ok = {"relay": True, "connected": True, "printer_ready": True, "checked": 1}
+        miss = lambda t: {"relay": True, "connected": True, "printer_ready": False, "printer": "not reachable",
+                          "checked": t}
+        self.assertEqual(light(b.steady(ok))["state"], "ok")
+        first = light(b.steady(miss(2)))
+        self.assertEqual(first["state"], "ok")
+        self.assertIn("missed its last check", first["detail"])
+        self.assertEqual(light(b.steady(miss(2)))["state"], "ok")        # same check asked again
+        self.assertEqual(light(b.steady(miss(3)))["label"], "not connected")
+        self.assertEqual(light(b.steady(miss(3)))["label"], "not connected")
+        self.assertEqual(light(b.steady(dict(ok, checked=4)))["state"], "ok")
+        self.assertEqual(light(b.steady(miss(5)))["state"], "ok")        # a new single drop starts over
+
+    def test_relay_down_is_not_delayed(self):
+        b = label_printer.Blips()
+        down = {"relay": True, "connected": False, "error": "timed out"}
+        self.assertEqual(label_printer.light(b.steady(down), True)["label"], "relay stopped")
+
 
 if __name__ == "__main__":
     unittest.main()

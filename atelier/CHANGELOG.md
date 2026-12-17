@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.45.0 (2026-12-17)
+
+- The Printer light no longer turns red for a single missed check: the Bluetooth printer often drops for about a minute and comes back by itself. It shows not connected only when two checks in a row fail (about two minutes); the check after each label still reacts to a single drop.
+
 ## 1.44.0 (2026-12-17)
 
 - After each label the printer is checked again for 2.5 minutes. The print relay only knows it handed the label to the printer over Bluetooth, so if the printer drops off right after, the label may not have come out: one Label may not have printed notification names the AWB, so you can check and press Reprint on the order.

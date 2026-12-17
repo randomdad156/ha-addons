@@ -217,8 +217,11 @@ def computer_on_ha(entity=None, urlopen=urllib.request.urlopen):
     return on
 
 
+_BLIPS = label_printer.Blips()
+
+
 def printer_light():
-    st = label_printer.status(PRINTER_DEVICE, PRINTER_KEY)
+    st = _BLIPS.steady(label_printer.status(PRINTER_DEVICE, PRINTER_KEY))
     out = label_printer.light(st, computer_on_ha() if st.get("relay") and not st.get("connected") else None)
     return dict(out, ok=True)
 

@@ -211,6 +211,29 @@ def status(device=DEFAULT_DEVICE, key=""):
     }
 
 
+class Blips:
+    """The Bluetooth printer often misses a single check (a one-minute drop) and answers again at the
+    next one. For the light, a printer counts as not connected only after MISSES checks in a row fail;
+    the first failed check keeps it green with a note. Checks are told apart by their "checked" time."""
+    MISSES = 2
+
+    def __init__(self):
+        self.failed = []          # "checked" times of the failed checks in a row
+
+    def steady(self, st):
+        st = dict(st or {})
+        if not (st.get("relay") and st.get("connected")) or st.get("printer_ready", True):
+            self.failed = []
+            return st
+        key = st.get("checked")
+        if key not in self.failed:
+            self.failed.append(key)
+        if len(self.failed) < self.MISSES:
+            st["printer_ready"] = True
+            st["blip"] = st.get("printer")
+        return st
+
+
 def light(st, computer_on=None):
     """The Printer light in the Atelier sidebar.
     st: status() of the printer; computer_on: what Home Assistant says about the computer with the
@@ -225,6 +248,10 @@ def light(st, computer_on=None):
         return {"state": "error", "label": "not found", "detail": "No USB printer on the Home Assistant box"}
     if st.get("connected"):
         if st.get("printer_ready", True):
+            if st.get("blip"):
+                return {"state": "ok", "detail": "Computer on, print relay running; the printer missed its last "
+                                                 "check (a short Bluetooth drop) - it turns red only if it misses "
+                                                 "the next one too"}
             return {"state": "ok", "detail": "Computer on, print relay running, printer ready"}
         return {"state": "error", "label": "not connected",
                 "detail": "The computer is on but the printer does not answer: %s" % st.get("printer")}

@@ -118,8 +118,9 @@ The **Printer** light in the sidebar (under eMAG and ANAF) shows the label print
 computer:
 
 - **green**: the computer is on, the print relay runs and the printer answers;
-- **red**: the computer is on but the printer does not answer (switched off, out of
-  Bluetooth range) - or the print relay does not answer while Home Assistant says the computer is on
+- **red**: the computer is on but the printer does not answer two checks in a row (switched off,
+  out of Bluetooth range, or hung: switch it off and on). A single missed check - the Bluetooth
+  printer often drops for about a minute - keeps it green, with a note when you hover it - or the print relay does not answer while Home Assistant says the computer is on
   (the relay's watchdog starts it again within 5 minutes);
 - **grey**: the computer is off or asleep.
 
