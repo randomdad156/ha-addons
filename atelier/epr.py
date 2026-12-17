@@ -18,6 +18,7 @@ import time
 STAGES = ((18, "18"), (23, "23"), (25, "25"), (26, "late"))
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
           "September", "October", "November", "December")
+AFM_URL = "https://online.afm.ro"      # eTAX, where the declaration is filed
 
 
 def log(msg):
@@ -83,7 +84,8 @@ def message(key, older, stage):
         text += " This one also carries the yearly packaging contribution."
     if older:
         text += " Also not marked filed: " + ", ".join(label(k) for k in older) + "."
-    text += " Figures: Atelier > Packaging. Mark it filed there once sent."
+    text += " File it on %s (eTAX, signed with your certificate). Figures: Atelier > Packaging. " \
+            "Mark it filed there once sent." % AFM_URL
     return text
 
 

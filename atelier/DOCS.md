@@ -504,7 +504,7 @@ when nothing is owed, with the yearly packaging contribution in the December one
   be changed. Confirm the figures with your accountant.
 - **Reminders:** set the first month you report (once you are registered on online.afm.ro). From
   then on a notification comes on the 18th, the 23rd and the 25th, and once after the due date,
-  until the month is marked filed. Atelier does not file the declaration itself (AFM has no API;
+  until the month is marked filed. It says where to file: https://online.afm.ro. Atelier does not file the declaration itself (AFM has no API;
   it is signed with your qualified certificate on online.afm.ro).
 
 ## Settings tabs

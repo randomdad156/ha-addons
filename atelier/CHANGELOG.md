@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.46.0 (2026-12-17)
+
+- The AFM packaging reminder now says where to file: https://online.afm.ro (eTAX, signed with your certificate). The Packaging page links to it too.
+
 ## 1.45.0 (2026-12-17)
 
 - The Printer light no longer turns red for a single missed check: the Bluetooth printer often drops for about a minute and comes back by itself. It shows not connected only when two checks in a row fail (about two minutes); the check after each label still reacts to a single drop.

@@ -119,6 +119,12 @@ class ReminderTests(unittest.TestCase):
         self.assertIn("November 2026 is due by 25 December 2026", self.n.sent[0])
         self.assertIn("was due on 25 December 2026", self.n.sent[3])
 
+    def test_reminder_says_where_to_file(self):
+        self.clock[0] = day(2026, 12, 18)
+        text = self.rem().check()
+        self.assertIn("File it on https://online.afm.ro", text)
+        self.assertIn("Mark it filed there once sent.", text)
+
     def test_filed_month_or_no_start_means_no_reminder(self):
         self.clock[0] = day(2026, 12, 20)
         self.data["epr"]["filed"]["2026-11"] = {"date": "2026-12-10"}
