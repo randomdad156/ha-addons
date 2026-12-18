@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.48.0 (2026-12-18)
+
+- Packaging: a How to file box for the next AFM month to declare, with the eTAX steps (certificate login, Luna and Anul, Ambalaje tab) and, per material, the eTAX material name and the kg to type in Introdus. eTAX keeps whole kilograms only.
+
 ## 1.47.0 (2026-12-17)
 
 - eMAG outages no longer flood you with notifications: when eMAG itself has trouble (HTTP 502/503/504, timeouts, cannot be reached), you get one eMAG sync problem notification only if it lasts 20 minutes, whatever the error text, and one working again when it is back. Problems you must fix (login, IP whitelist) still notify at once.

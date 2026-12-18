@@ -508,6 +508,13 @@ when nothing is owed, with the yearly packaging contribution in the December one
   then on a notification comes on the 18th, the 23rd and the 25th, and once after the due date,
   until the month is marked filed. It says where to file: https://online.afm.ro. Atelier does not file the declaration itself (AFM has no API;
   it is signed with your qualified certificate on online.afm.ro).
+- **How to file:** the Packaging page shows a box for the next month to declare: log in with
+  "Intră în cont – Certificat digital" (press the grey Certificat digital button first and pick
+  the certificate), open "declarație obligații Fond mediu", enter Luna and Anul, and on the
+  Ambalaje tab add one line per material (Adaugă, Material, kg in Introdus). The box lists the
+  eTAX material names (hârtie/carton, plastic, ...) and the kg to type. Leave "Transferat către
+  OTR" and the recycling columns empty when you pay AFM directly. eTAX keeps whole kilograms only.
+  The money is due once a year, with the December declaration.
 
 ## Settings tabs
 

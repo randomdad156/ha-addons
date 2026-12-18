@@ -240,10 +240,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.47.0';
+const APP_VERSION='1.48.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.48.0',date:'2026-12-18',notes:'Packaging: a How to file box for the next AFM month to declare, with the eTAX steps (certificate login, Luna and Anul, Ambalaje tab) and, per material, the eTAX material name and the kg to type in Introdus. eTAX keeps whole kilograms only.'},
   {v:'1.47.0',date:'2026-12-17',notes:'eMAG outages no longer flood you with notifications: when eMAG itself has trouble (HTTP 502/503/504, timeouts, cannot be reached), you get one eMAG sync problem notification only if it lasts 20 minutes, whatever the error text, and one working again when it is back. Problems you must fix (login, IP whitelist) still notify at once.'},
   {v:'1.46.0',date:'2026-12-17',notes:'The AFM packaging reminder now says where to file: https://online.afm.ro (eTAX, signed with your certificate). The Packaging page links to it too.'},
   {v:'1.45.0',date:'2026-12-17',notes:'The Printer light no longer turns red for a single missed check: the Bluetooth printer often drops for about a minute and comes back by itself. It shows not connected only when two checks in a row fail (about two minutes); the check after each label still reacts to a single drop.'},
@@ -1299,6 +1300,18 @@ function eprContribution(g,e){
   const rate=+e.rate||0;
   const rows=EPR_MATERIALS.map(m=>{const kg=(+g[m[0]]||0)/1000,t=eprTarget(e,m[0]);return {material:m[0],kg,target:t,owed:Math.round(kg*t/100*rate*100)/100};}).filter(r=>r.kg>0);
   return {rows,total:Math.round(rows.reduce((a,r)=>a+r.owed,0)*100)/100};
+}
+// eTAX "Ambalaje" tab: one row per material, as eTAX names it, with the kg to type (decimal comma) and the whole kg eTAX keeps.
+const EPR_ETAX={paper:'hârtie/carton',plastic:'plastic',glass:'sticlă',metal:'metal',aluminium:'Al',wood:'lemn'};
+function eprEtaxRows(g){
+  return EPR_MATERIALS.filter(m=>(+(g||{})[m[0]]||0)>0).map(m=>{const kg=Math.round((+g[m[0]])/10)/100;
+    return {material:m[0],etax:EPR_ETAX[m[0]],type:kg.toFixed(2).replace('.',','),kept:Math.round(kg)};});
+}
+// The month to file next: the oldest finished month from the start month on that is not marked filed.
+function eprNextToFile(e,cur){
+  if(!e.startMonth)return '';
+  let k=e.startMonth;for(let i=0;i<240&&k<cur;i++){if(!(e.filed||{})[k])return k;const p=k.split('-').map(Number);k=p[1]===12?(p[0]+1)+'-01':p[0]+'-'+String(p[1]+1).padStart(2,'0');}
+  return '';
 }
 function eprDue(k){const p=String(k).split('-').map(Number);const ny=p[1]===12?p[0]+1:p[0],nm=p[1]===12?1:p[1]+1;return ny+'-'+String(nm).padStart(2,'0')+'-25';}
 /* ==== end EPR calc ==== */
@@ -2370,6 +2383,21 @@ function renderPackaging(){
     return `${late?'<span style="color:var(--danger)">⚠️ late</span> ':''}<button class="btn sm" data-efile="${k}">Mark filed</button>`;
   };
   const others=Object.keys(rep).filter(c=>c!=='RO').sort();
+  const nk=eprNextToFile(e,cur),nb=nk?((eprMonths(state.orders,state.products,e,nk.slice(0,4)).RO||{})[nk]||{parcels:0,g:{}}):null,nrows=nb?eprEtaxRows(nb.g):[];
+  const howTo=nk?`<div class="panel">
+    <h2>How to file ${escapeHtml(eprMonthLabel(nk))} <span class="hint">due ${escapeHtml(eprDate(eprDue(nk)))} · ${nb.parcels} parcel${nb.parcels===1?'':'s'}</span></h2>
+    <ol class="note" style="margin:6px 0 0 18px;line-height:1.7">
+      <li>Open <a href="https://online.afm.ro" target="_blank" rel="noopener">online.afm.ro</a> &gt; <b>Intră în cont – Certificat digital</b>. Press the grey <b>Certificat digital</b> button first and pick your certSIGN certificate (PIN / app); your CIF then fills in. Press <b>Intră în cont</b>.</li>
+      <li>Left menu: <b>Întocmire și depunere declarații &gt; declarație obligații Fond mediu</b>.</li>
+      <li><b>Luna</b> ${escapeHtml(nk.slice(5))}, <b>Anul</b> ${escapeHtml(nk.slice(0,4))}; leave <b>Rectificativă</b> unticked. The form opens below.</li>
+      <li>Tab <b>Ambalaje</b>, table "Date privind cantitățile de ambalaje introduse pe piață": ${nrows.length?'for each line below press <b>Adaugă</b>, pick the <b>Material</b> and type the kg in <b>Introdus</b>. Leave <b>Transferat către OTR</b> and the recycling columns empty (no OIREP, nothing recycled by you): eTAX copies the amount into "Cantitatea ... în mod individual" by itself.':'<b>no parcels this month</b>: add no line, the declaration goes in empty.'}</li>
+      <li>Leave the other tabs and the "Date privind obligația bugetară" lines empty.${nk.slice(5)==='12'?' <b>December:</b> the yearly contribution is due with this one (see the panel below); check it with <b>Afișează calculul</b>.':' Nothing to pay this month: the money is due once a year, with December.'}</li>
+      <li><b>Salvează și depune</b>, then come back here and press <b>Mark filed</b> with the registration number.</li>
+    </ol>
+    ${nrows.length?`<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Material (in eTAX)</th><th class="num">Introdus: type</th><th class="num">eTAX keeps (whole kg)</th></tr></thead><tbody>
+    ${nrows.map(r=>`<tr><td>${escapeHtml(r.etax)}</td><td class="num"><b>${escapeHtml(r.type)}</b></td><td class="num">${r.kept}</td></tr>`).join('')}
+    </tbody></table></div><div class="note" style="margin-top:6px">eTAX only keeps whole kilograms and rounds what you type (1,86 becomes 2; under 0,5 becomes 0). That is expected.</div>`:''}
+  </div>`:'';
   content.innerHTML=`
   <div class="panel">
     <h2>Romania · AFM monthly declaration <span class="hint">Declarație privind obligațiile la Fondul pentru mediu · ${y}</span></h2>
@@ -2379,6 +2407,7 @@ function renderPackaging(){
     <tr><td><b>${y}</b></td><td class="num"><b>${yr.parcels}</b></td>${used.map(m=>`<td class="num"><b>${eprKg(yr.g[m[0]])}</b></td>`).join('')}<td class="num"><b>${eprKg(Object.values(yr.g).reduce((a,v)=>a+v,0))}</b></td><td colspan="2"></td></tr>
     </tbody></table></div>
   </div>
+  ${howTo}
 
   <div class="panel">
     <h2>Yearly packaging contribution <span class="hint">goes in the December ${y} declaration, due ${escapeHtml(eprDate(eprDue(y+'-12')))}</span></h2>

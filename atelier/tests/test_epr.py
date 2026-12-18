@@ -25,7 +25,7 @@ def run(expr, ctx=""):
         s = f.read()
     i = s.index(START)
     js = s[i:s.index(END, i)] + "\n" + ctx + "\nprocess.stdout.write(JSON.stringify(" + expr + "));\n"
-    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
     if out.returncode:
         raise AssertionError(out.stderr)
     return json.loads(out.stdout)
@@ -68,6 +68,18 @@ class EprCalcTests(unittest.TestCase):
         # targets and rate can be changed
         r = run("eprContribution({paper:1000},eprFix({rate:3,targets:{paper:80}}))")
         self.assertEqual(r["total"], 2.4)
+
+    def test_etax_rows_use_etax_names_and_whole_kg(self):
+        r = run("eprEtaxRows({paper:1860,plastic:310,aluminium:0})")
+        self.assertEqual(r, [{"material": "paper", "etax": "hârtie/carton", "type": "1,86", "kept": 2},
+                             {"material": "plastic", "etax": "plastic", "type": "0,31", "kept": 0}])
+        self.assertEqual(run("eprEtaxRows({})"), [])
+
+    def test_next_month_to_file(self):
+        self.assertEqual(run("eprNextToFile(eprFix({startMonth:'2026-11'}),'2026-12')"), "2026-11")
+        self.assertEqual(run("eprNextToFile(eprFix({startMonth:'2026-11',filed:{'2026-11':{date:'x'}}}),'2026-12')"), "")
+        self.assertEqual(run("eprNextToFile(eprFix({startMonth:'2026-11',filed:{'2026-11':{date:'x'}}}),'2027-02')"), "2026-12")
+        self.assertEqual(run("eprNextToFile(eprFix({}),'2027-02')"), "")
 
     def test_defaults_and_due_dates(self):
         r = run("[eprFix(null).defaultKit,eprFix({kits:[{id:'x',parts:{}}],defaultKit:'gone'}).defaultKit,"
