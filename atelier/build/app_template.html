@@ -240,10 +240,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.48.0';
+const APP_VERSION='1.49.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.49.0',date:'2026-12-18',notes:'Packaging How to file box fixed after the first real filing: submit with Salvează și descarcă, sign the PDF, upload it with Încarcă; type 0 in the OTR and Ambalaje primare nereutilizabile cells (eTAX refuses empty ones); materials that round to 0 kg get no line.'},
   {v:'1.48.0',date:'2026-12-18',notes:'Packaging: a How to file box for the next AFM month to declare, with the eTAX steps (certificate login, Luna and Anul, Ambalaje tab) and, per material, the eTAX material name and the kg to type in Introdus. eTAX keeps whole kilograms only.'},
   {v:'1.47.0',date:'2026-12-17',notes:'eMAG outages no longer flood you with notifications: when eMAG itself has trouble (HTTP 502/503/504, timeouts, cannot be reached), you get one eMAG sync problem notification only if it lasts 20 minutes, whatever the error text, and one working again when it is back. Problems you must fix (login, IP whitelist) still notify at once.'},
   {v:'1.46.0',date:'2026-12-17',notes:'The AFM packaging reminder now says where to file: https://online.afm.ro (eTAX, signed with your certificate). The Packaging page links to it too.'},
@@ -1302,10 +1303,11 @@ function eprContribution(g,e){
   return {rows,total:Math.round(rows.reduce((a,r)=>a+r.owed,0)*100)/100};
 }
 // eTAX "Ambalaje" tab: one row per material, as eTAX names it, with the kg to type (decimal comma) and the whole kg eTAX keeps.
+// A material that rounds to 0 kg gets no line (eTAX would declare nothing and wants extra cells filled for it).
 const EPR_ETAX={paper:'hârtie/carton',plastic:'plastic',glass:'sticlă',metal:'metal',aluminium:'Al',wood:'lemn'};
 function eprEtaxRows(g){
   return EPR_MATERIALS.filter(m=>(+(g||{})[m[0]]||0)>0).map(m=>{const kg=Math.round((+g[m[0]])/10)/100;
-    return {material:m[0],etax:EPR_ETAX[m[0]],type:kg.toFixed(2).replace('.',','),kept:Math.round(kg)};});
+    return {material:m[0],etax:EPR_ETAX[m[0]],type:kg.toFixed(2).replace('.',','),kept:Math.round(kg)};}).filter(r=>r.kept>0);
 }
 // The month to file next: the oldest finished month from the start month on that is not marked filed.
 function eprNextToFile(e,cur){
@@ -2390,13 +2392,14 @@ function renderPackaging(){
       <li>Open <a href="https://online.afm.ro" target="_blank" rel="noopener">online.afm.ro</a> &gt; <b>Intră în cont – Certificat digital</b>. Press the grey <b>Certificat digital</b> button first and pick your certSIGN certificate (PIN / app); your CIF then fills in. Press <b>Intră în cont</b>.</li>
       <li>Left menu: <b>Întocmire și depunere declarații &gt; declarație obligații Fond mediu</b>.</li>
       <li><b>Luna</b> ${escapeHtml(nk.slice(5))}, <b>Anul</b> ${escapeHtml(nk.slice(0,4))}; leave <b>Rectificativă</b> unticked. The form opens below.</li>
-      <li>Tab <b>Ambalaje</b>, table "Date privind cantitățile de ambalaje introduse pe piață": ${nrows.length?'for each line below press <b>Adaugă</b>, pick the <b>Material</b> and type the kg in <b>Introdus</b>. Leave <b>Transferat către OTR</b> and the recycling columns empty (no OIREP, nothing recycled by you): eTAX copies the amount into "Cantitatea ... în mod individual" by itself.':'<b>no parcels this month</b>: add no line, the declaration goes in empty.'}</li>
+      <li>Tab <b>Ambalaje</b>, table "Date privind cantitățile de ambalaje introduse pe piață": ${nrows.length?'for each line below press <b>Adaugă</b>, pick the <b>Material</b> and type the kg in <b>Introdus</b> (eTAX copies it into "Cantitatea ... în mod individual"). Type <b>0</b> in <b>Transferat către OTR</b>, <b>Reciclare prin OTR</b>, <b>Alte metode prin OTR</b> and in the four <b>Ambalaje primare nereutilizabile</b> cells (Cantitatea, Număr de unități, Procent, Cantitatea reciclată): left empty, eTAX refuses to save ("Trebuie să completați cantitățile..."). Leave <b>Reciclare individual</b> and <b>Alte metode individual</b> alone: eTAX fills them from the tables below. Add no line for a material that rounds to 0 kg.':'<b>nothing to declare this month</b>: add no line, the declaration goes in empty.'}</li>
       <li>Leave the other tabs and the "Date privind obligația bugetară" lines empty.${nk.slice(5)==='12'?' <b>December:</b> the yearly contribution is due with this one (see the panel below); check it with <b>Afișează calculul</b>.':' Nothing to pay this month: the money is due once a year, with December.'}</li>
-      <li><b>Salvează și depune</b>, then come back here and press <b>Mark filed</b> with the registration number.</li>
+      <li><b>Salvează și descarcă</b>: eTAX saves it and downloads the declaration as a PDF. Sign that PDF with your certificate (e.g. Adobe Reader: Tools &gt; Certificates &gt; Digitally sign), then upload the signed PDF with <b>Încarcă</b>. Plain <b>Salvează</b> only keeps a draft; <b>Renunță</b> drops it.</li>
+      <li>Come back here and press <b>Mark filed</b> with the registration number.</li>
     </ol>
     ${nrows.length?`<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Material (in eTAX)</th><th class="num">Introdus: type</th><th class="num">eTAX keeps (whole kg)</th></tr></thead><tbody>
     ${nrows.map(r=>`<tr><td>${escapeHtml(r.etax)}</td><td class="num"><b>${escapeHtml(r.type)}</b></td><td class="num">${r.kept}</td></tr>`).join('')}
-    </tbody></table></div><div class="note" style="margin-top:6px">eTAX only keeps whole kilograms and rounds what you type (1,86 becomes 2; under 0,5 becomes 0). That is expected.</div>`:''}
+    </tbody></table></div><div class="note" style="margin-top:6px">eTAX only keeps whole kilograms and rounds what you type (1,86 becomes 2). Materials under 0,5 kg round to 0 and are left out.</div>`:''}
   </div>`:'';
   content.innerHTML=`
   <div class="panel">

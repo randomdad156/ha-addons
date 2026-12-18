@@ -71,8 +71,8 @@ class EprCalcTests(unittest.TestCase):
 
     def test_etax_rows_use_etax_names_and_whole_kg(self):
         r = run("eprEtaxRows({paper:1860,plastic:310,aluminium:0})")
-        self.assertEqual(r, [{"material": "paper", "etax": "hârtie/carton", "type": "1,86", "kept": 2},
-                             {"material": "plastic", "etax": "plastic", "type": "0,31", "kept": 0}])
+        self.assertEqual(r, [{"material": "paper", "etax": "hârtie/carton", "type": "1,86", "kept": 2}])   # plastic 0,31 -> 0 kg: no line
+        self.assertEqual(run("eprEtaxRows({plastic:520})")[0]["kept"], 1)
         self.assertEqual(run("eprEtaxRows({})"), [])
 
     def test_next_month_to_file(self):

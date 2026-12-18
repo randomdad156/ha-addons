@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.49.0 (2026-12-18)
+
+- Packaging How to file box fixed after the first real filing: submit with Salvează și descarcă, sign the PDF, upload it with Încarcă; type 0 in the OTR and Ambalaje primare nereutilizabile cells (eTAX refuses empty ones); materials that round to 0 kg get no line.
+
 ## 1.48.0 (2026-12-18)
 
 - Packaging: a How to file box for the next AFM month to declare, with the eTAX steps (certificate login, Luna and Anul, Ambalaje tab) and, per material, the eTAX material name and the kg to type in Introdus. eTAX keeps whole kilograms only.

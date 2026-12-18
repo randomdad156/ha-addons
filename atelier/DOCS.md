@@ -512,8 +512,11 @@ when nothing is owed, with the yearly packaging contribution in the December one
   "Intră în cont – Certificat digital" (press the grey Certificat digital button first and pick
   the certificate), open "declarație obligații Fond mediu", enter Luna and Anul, and on the
   Ambalaje tab add one line per material (Adaugă, Material, kg in Introdus). The box lists the
-  eTAX material names (hârtie/carton, plastic, ...) and the kg to type. Leave "Transferat către
-  OTR" and the recycling columns empty when you pay AFM directly. eTAX keeps whole kilograms only.
+  eTAX material names (hârtie/carton, plastic, ...) and the kg to type. Type 0 in "Transferat către
+  OTR", the "prin OTR" columns and the four "Ambalaje primare nereutilizabile" cells (eTAX refuses
+  empty ones); "Reciclare individual" and "Alte metode individual" fill themselves. eTAX keeps whole
+  kilograms only, so a material under 0,5 kg gets no line. Submit with "Salvează și descarcă",
+  sign the downloaded PDF with your certificate and upload it with "Încarcă".
   The money is due once a year, with the December declaration.
 
 ## Settings tabs
