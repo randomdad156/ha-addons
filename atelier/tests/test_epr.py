@@ -75,6 +75,35 @@ class EprCalcTests(unittest.TestCase):
         self.assertEqual(run("eprEtaxRows({plastic:520})")[0]["kept"], 1)
         self.assertEqual(run("eprEtaxRows({})"), [])
 
+    def test_eee_and_batteries_by_month(self):
+        ctx = CTX + """
+products[0].materials=[{invId:'tl',qty:1}];                       // Lamp: 1 tea light
+products.push({code:'C',name:'Creeper',materials:[{invId:'kit',qty:1}]});
+products.push({code:'M',name:'Mood lamp'});
+products[2].materials=[{invId:'tl',qty:3}];                       // Pack: 3 tea lights of its own
+e.eee={parts:[{id:'t',name:'Tea light',invId:'tl',eeeG:12,batteryG:3,batteryType:'CR2032',cat:'5',declare:true},
+  {id:'k',name:'LED kit',invId:'kit',eeeG:58,cat:'5',declare:true},
+  {id:'c',name:'Cord set',eeeG:90,cat:'5',declare:true,extra:{M:1}},
+  {id:'b',name:'Bulb (bought in RO)',eeeG:40,cat:'3',declare:false,extra:{M:1}}]};
+orders.push(o('2026-03-24','Delivered','Local',['Mood lamp']));
+orders.push(o('2026-03-25','Shipped','Emag 21',['Creeper'],'bg'));
+orders.push({orderDate:'2026-03-26',status:'Delivered',platform:'OLX',items:[{product:'Pack',quantity:2}]});
+"""
+        r = run("eeeMonths(orders,products,eprFix(e),2026)", ctx)
+        m = r["RO"]["2026-03"]
+        # Lamp delivered (1) + Lamp in progress/cancelled not counted + returned OLX order (Lamp+Lantern: 1) + 2 packs x 3
+        self.assertEqual(m["units"], {"t": 8, "c": 1})
+        self.assertEqual(m["eee"], {"5": 8 * 12 + 90})
+        self.assertEqual(m["bat"], {"CR2032": 24})
+        self.assertEqual(m["batN"], {"CR2032": 8})
+        self.assertEqual(r["BG"]["2026-03"]["eee"], {"5": 58})
+        self.assertNotIn("2025-12", r["RO"])
+        self.assertEqual(run("eeeMonths(orders,products,eprFix({}),2026)", ctx), {})
+
+    def test_eee_defaults(self):
+        r = run("eprFix({}).eee")
+        self.assertEqual(r, {"parts": [], "startMonth": ""})
+
     def test_next_month_to_file(self):
         self.assertEqual(run("eprNextToFile(eprFix({startMonth:'2026-11'}),'2026-12')"), "2026-11")
         self.assertEqual(run("eprNextToFile(eprFix({startMonth:'2026-11',filed:{'2026-11':{date:'x'}}}),'2026-12')"), "")

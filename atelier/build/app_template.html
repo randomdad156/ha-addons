@@ -240,10 +240,11 @@ let saveTimer = null;
 const FSA = ('showSaveFilePicker' in window);
 let pendingHandle=null;
 let editedWhileDisconnected=false;
-const APP_VERSION='1.49.0';
+const APP_VERSION='1.50.0';
 const HA_BUILD=false;
 let haBase=null,haRev=0,haDirty=false,haSeq=0,haPendingRender=false;
 const CHANGELOG=[
+  {v:'1.50.0',date:'2026-12-18',notes:'Packaging page: electrical equipment and batteries. Mark inventory items (LED tea lights, LED kits) or lamp parts as electrical parts with their weight, battery type and WEEE category, and whether you declare them (imported, also from the EU, or built by you; not when bought in Romania). Atelier counts every unit sold per month and country, shows the kg of EEE and batteries, and once you set the first month you report them, the How to file box adds the EEE and Baterii figures.'},
   {v:'1.49.0',date:'2026-12-18',notes:'Packaging How to file box fixed after the first real filing: submit with Salvează și descarcă, sign the PDF, upload it with Încarcă; type 0 in the OTR and Ambalaje primare nereutilizabile cells (eTAX refuses empty ones); materials that round to 0 kg get no line.'},
   {v:'1.48.0',date:'2026-12-18',notes:'Packaging: a How to file box for the next AFM month to declare, with the eTAX steps (certificate login, Luna and Anul, Ambalaje tab) and, per material, the eTAX material name and the kg to type in Introdus. eTAX keeps whole kilograms only.'},
   {v:'1.47.0',date:'2026-12-17',notes:'eMAG outages no longer flood you with notifications: when eMAG itself has trouble (HTTP 502/503/504, timeouts, cannot be reached), you get one eMAG sync problem notification only if it lasts 20 minutes, whatever the error text, and one working again when it is back. Problems you must fix (login, IP whitelist) still notify at once.'},
@@ -1261,7 +1262,55 @@ function eprFix(e){
   if(e.rate===undefined||e.rate===''||e.rate==null)e.rate=2;
   if(!e.targets||typeof e.targets!=='object')e.targets={};
   if(!Array.isArray(e.noPackaging))e.noPackaging=d.noPackaging;
+  e.eee=eeeFix(e.eee);
   return e;
+}
+/* Electrical equipment (EEE) and batteries placed on the market: you are their producer for parts you import
+   (also from another EU country) and for lamps you build; parts bought in Romania are declared by their seller. */
+// WEEE categories (OUG 5/2015, Anexa 3)
+const EEE_CATS=[['5','5 · Small equipment (lights, LED kits, lamps you build)'],['3','3 · Lamps (bulbs, LED tubes)'],['6','6 · Small IT & telecom'],['4','4 · Large equipment']];
+function eeeFix(x){
+  x=(x&&typeof x==='object')?x:{};
+  if(!Array.isArray(x.parts))x.parts=[];
+  if(typeof x.startMonth!=='string')x.startMonth='';
+  for(const p of x.parts){if(!p.extra||typeof p.extra!=='object')p.extra={};if(!p.cat)p.cat='5';}
+  return x;
+}
+// partId -> count in one unit of a product: its materials linked to a part, plus the part's own product links (extra);
+// a pack with none of its own counts its components.
+function eeeUnitsOf(p,products,parts,depth){
+  const out={};if(!p)return out;
+  for(const m of p.materials||[]){const q=+m.qty||0;if(!q)continue;for(const pt of parts)if(pt.invId&&pt.invId===m.invId)out[pt.id]=(out[pt.id]||0)+q;}
+  for(const pt of parts){const q=+((pt.extra||{})[p.code])||0;if(q)out[pt.id]=(out[pt.id]||0)+q;}
+  if(!Object.keys(out).length&&p.isPack&&(depth||0)<2)
+    for(const c of p.components||[]){const u=eeeUnitsOf(products.find(x=>x.code===c.code),products,parts,(depth||0)+1);for(const k in u)out[k]=(out[k]||0)+u[k]*(+c.qty||1);}
+  return out;
+}
+// {country: {'YYYY-MM': {units:{partId:n}, eee:{category:g}, bat:{type:g}, batN:{type:n}}}}, by order date, parts you declare only.
+// Every channel counts (a product handed over in person is placed on the market too).
+function eeeMonths(orders,products,e,year){
+  const parts=(((e||{}).eee||{}).parts||[]).filter(p=>p.declare),out={};
+  if(!parts.length)return out;
+  for(const o of orders||[]){
+    const d=String(o.orderDate||'');if(d.slice(0,4)!==String(year)||EPR_SHIPPED.indexOf(o.status)<0)continue;
+    const c=eprCountry(o),mk=d.slice(0,7);
+    for(const it of o.items||[]){
+      const u=eeeUnitsOf(products.find(x=>x.name===it.product),products,parts,0),q=+it.quantity||1;
+      for(const id in u){
+        const pt=parts.find(x=>x.id===id),n=u[id]*q;
+        out[c]=out[c]||{};const b=out[c][mk]=out[c][mk]||{units:{},eee:{},bat:{},batN:{}};
+        b.units[id]=(b.units[id]||0)+n;
+        if(+pt.eeeG)b.eee[pt.cat]=(b.eee[pt.cat]||0)+n*pt.eeeG;
+        if(+pt.batteryG){const t=pt.batteryType||'battery';b.bat[t]=(b.bat[t]||0)+n*pt.batteryG;b.batN[t]=(b.batN[t]||0)+n;}
+      }
+    }
+  }
+  return out;
+}
+function eeeSum(list){
+  const s={units:{},eee:{},bat:{},batN:{}};
+  for(const b of list||[])for(const k of ['units','eee','bat','batN'])for(const x in b[k]||{})s[k][x]=(s[k][x]||0)+b[k][x];
+  return s;
 }
 function eprKitGrams(k){let g=0;for(const m of EPR_MATERIALS)g+=+(((k&&k.parts)||{})[m[0]])||0;return g;}
 // The product's own kit; a pack without one ships in the biggest kit of its products.
@@ -2385,7 +2434,31 @@ function renderPackaging(){
     return `${late?'<span style="color:var(--danger)">⚠️ late</span> ':''}<button class="btn sm" data-efile="${k}">Mark filed</button>`;
   };
   const others=Object.keys(rep).filter(c=>c!=='RO').sort();
+  const xe=e.eee,er=eeeMonths(state.orders,state.products,e,y),ero=er.RO||{},eyr=eeeSum(Object.values(ero));
+  const ecats=EEE_CATS.filter(c=>Object.values(ero).some(b=>b.eee[c[0]])).map(c=>c[0]),btypes=[...new Set(Object.values(ero).flatMap(b=>Object.keys(b.bat)))].sort();
+  const partUse=pt=>state.products.filter(p=>!p.isPack&&(eeeUnitsOf(p,state.products,[pt],0)[pt.id]||0)>0).map(p=>p.name);
+  const eothers=Object.keys(er).filter(c=>c!=='RO').sort();
+  const eeePanel=`<div class="panel">
+    <h2>Electrical equipment &amp; batteries <span class="hint">EEE and Baterii tabs of the same AFM declaration · ${y}</span></h2>
+    <div class="note">You are the producer (and declare them) for electrical parts you <b>import</b>, also from another EU country (Alibaba, Bambu Lab, ...), and for lamps you <b>build</b> yourself; parts bought from a seller in Romania were declared by that seller. Each unit sold counts, on every channel. ${xe.startMonth?'Reporting starts with '+escapeHtml(eprMonthLabel(xe.startMonth))+'.':'<b>Not reporting yet:</b> register as a producer of EEE and batteries (ANPM), then set the first month below; until then the figures are only shown.'}</div>
+    <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Month</th><th class="num">Parts sold</th>${ecats.map(c=>`<th class="num">EEE cat. ${escapeHtml(c)} (kg)</th>`).join('')}${btypes.map(t=>`<th class="num">${escapeHtml(t)} (kg / pcs)</th>`).join('')}</tr></thead><tbody>
+    ${months.map(k=>{const b=ero[k]||{units:{},eee:{},bat:{},batN:{}};const n=Object.values(b.units).reduce((a,v)=>a+v,0);return `<tr><td>${escapeHtml(eprMonthLabel(k))}</td><td class="num">${n}</td>${ecats.map(c=>`<td class="num">${eprKg(b.eee[c])}</td>`).join('')}${btypes.map(t=>`<td class="num">${eprKg(b.bat[t])} / ${b.batN[t]||0}</td>`).join('')}</tr>`;}).join('')}
+    <tr><td><b>${y}</b></td><td class="num"><b>${Object.values(eyr.units).reduce((a,v)=>a+v,0)}</b></td>${ecats.map(c=>`<td class="num"><b>${eprKg(eyr.eee[c])}</b></td>`).join('')}${btypes.map(t=>`<td class="num"><b>${eprKg(eyr.bat[t])} / ${eyr.batN[t]||0}</b></td>`).join('')}</tr>
+    </tbody></table></div>
+    ${eothers.length?`<div class="note" style="margin-top:8px">Sold abroad (reported in that country, not to AFM): ${eothers.map(c=>{const s=eeeSum(Object.values(er[c]));return escapeHtml(c)+': EEE '+eprKg(Object.values(s.eee).reduce((a,v)=>a+v,0))+' kg, batteries '+eprKg(Object.values(s.bat).reduce((a,v)=>a+v,0))+' kg';}).join(' · ')}</div>`:''}
+    <h3 style="margin:16px 0 6px">Electrical parts</h3>
+    <div class="tablewrap"><table><thead><tr><th>Part</th><th>Inventory item</th><th class="num">EEE (g)</th><th>Battery</th><th>Category</th><th>Declared by you</th><th>In products</th><th></th></tr></thead><tbody>
+    ${xe.parts.length?xe.parts.map(pt=>{const inv=(state.inventory||[]).find(i=>i.id===pt.invId),used=partUse(pt);return `<tr><td>${escapeHtml(pt.name)}</td><td>${inv?escapeHtml(inv.name):'<span class="note">-</span>'}</td><td class="num">${fmt(+pt.eeeG||0)}</td><td>${+pt.batteryG?escapeHtml((pt.batteryType||'battery')+' · '+fmt(+pt.batteryG)+' g'):'<span class="note">none</span>'}</td><td>${escapeHtml(pt.cat)}</td><td>${pt.declare?'✅ yes':'<span class="note">no (bought in Romania)</span>'}</td><td class="wrap note">${used.length?escapeHtml(used.join(', ')):'<span style="color:var(--danger)">no product uses it</span>'}</td><td style="text-align:right"><button class="iconbtn" data-eepart="${escapeHtml(pt.id)}">✎</button> <button class="iconbtn" data-eepdel="${escapeHtml(pt.id)}">🗑</button></td></tr>`;}).join(''):`<tr><td colspan="8" class="empty">No electrical parts yet</td></tr>`}
+    </tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm ghost" id="ee_padd">+ Add electrical part</button></div>
+  </div>`;
   const nk=eprNextToFile(e,cur),nb=nk?((eprMonths(state.orders,state.products,e,nk.slice(0,4)).RO||{})[nk]||{parcels:0,g:{}}):null,nrows=nb?eprEtaxRows(nb.g):[];
+  const eeeOn=!!(nk&&e.eee.startMonth&&nk>=e.eee.startMonth),neb=eeeOn?((eeeMonths(state.orders,state.products,e,nk.slice(0,4)).RO||{})[nk]||{units:{},eee:{},bat:{},batN:{}}):null;
+  const eeeHow=eeeOn?`<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Tab</th><th>What</th><th class="num">kg</th><th class="num">Pieces</th></tr></thead><tbody>
+    ${Object.keys(neb.eee).sort().map(c=>`<tr><td>EEE</td><td>${escapeHtml((EEE_CATS.find(x=>x[0]===c)||[c,'Category '+c])[1])}</td><td class="num"><b>${eprKg(neb.eee[c])}</b></td><td></td></tr>`).join('')}
+    ${Object.keys(neb.bat).sort().map(t=>`<tr><td>Baterii</td><td>Portable · ${escapeHtml(t)}</td><td class="num"><b>${eprKg(neb.bat[t])}</b></td><td class="num">${neb.batN[t]}</td></tr>`).join('')}
+    ${!Object.keys(neb.eee).length&&!Object.keys(neb.bat).length?'<tr><td colspan="4" class="empty">No electrical parts sold this month</td></tr>':''}
+    </tbody></table></div>`:'';
   const howTo=nk?`<div class="panel">
     <h2>How to file ${escapeHtml(eprMonthLabel(nk))} <span class="hint">due ${escapeHtml(eprDate(eprDue(nk)))} · ${nb.parcels} parcel${nb.parcels===1?'':'s'}</span></h2>
     <ol class="note" style="margin:6px 0 0 18px;line-height:1.7">
@@ -2393,13 +2466,15 @@ function renderPackaging(){
       <li>Left menu: <b>Întocmire și depunere declarații &gt; declarație obligații Fond mediu</b>.</li>
       <li><b>Luna</b> ${escapeHtml(nk.slice(5))}, <b>Anul</b> ${escapeHtml(nk.slice(0,4))}; leave <b>Rectificativă</b> unticked. The form opens below.</li>
       <li>Tab <b>Ambalaje</b>, table "Date privind cantitățile de ambalaje introduse pe piață": ${nrows.length?'for each line below press <b>Adaugă</b>, pick the <b>Material</b> and type the kg in <b>Introdus</b> (eTAX copies it into "Cantitatea ... în mod individual"). Type <b>0</b> in <b>Transferat către OTR</b>, <b>Reciclare prin OTR</b>, <b>Alte metode prin OTR</b> and in the four <b>Ambalaje primare nereutilizabile</b> cells (Cantitatea, Număr de unități, Procent, Cantitatea reciclată): left empty, eTAX refuses to save ("Trebuie să completați cantitățile..."). Leave <b>Reciclare individual</b> and <b>Alte metode individual</b> alone: eTAX fills them from the tables below. Add no line for a material that rounds to 0 kg.':'<b>nothing to declare this month</b>: add no line, the declaration goes in empty.'}</li>
-      <li>Leave the other tabs and the "Date privind obligația bugetară" lines empty.${nk.slice(5)==='12'?' <b>December:</b> the yearly contribution is due with this one (see the panel below); check it with <b>Afișează calculul</b>.':' Nothing to pay this month: the money is due once a year, with December.'}</li>
+      ${eeeOn?`<li>Tabs <b>EEE</b> and <b>Baterii</b> (you are registered as a producer): enter the kg in the second table below, one line per category / battery type.</li>`:''}
+      <li>Leave the other tabs${eeeOn?'':' (EEE, Baterii, ...)'} and the "Date privind obligația bugetară" lines empty.${nk.slice(5)==='12'?' <b>December:</b> the yearly contribution is due with this one (see the panel below); check it with <b>Afișează calculul</b>.':' Nothing to pay this month: the money is due once a year, with December.'}</li>
       <li><b>Salvează și descarcă</b>: eTAX saves it and downloads the declaration as a PDF. Sign that PDF with your certificate (e.g. Adobe Reader: Tools &gt; Certificates &gt; Digitally sign), then upload the signed PDF with <b>Încarcă</b>. Plain <b>Salvează</b> only keeps a draft; <b>Renunță</b> drops it.</li>
       <li>Come back here and press <b>Mark filed</b> with the registration number.</li>
     </ol>
     ${nrows.length?`<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Material (in eTAX)</th><th class="num">Introdus: type</th><th class="num">eTAX keeps (whole kg)</th></tr></thead><tbody>
     ${nrows.map(r=>`<tr><td>${escapeHtml(r.etax)}</td><td class="num"><b>${escapeHtml(r.type)}</b></td><td class="num">${r.kept}</td></tr>`).join('')}
     </tbody></table></div><div class="note" style="margin-top:6px">eTAX only keeps whole kilograms and rounds what you type (1,86 becomes 2). Materials under 0,5 kg round to 0 and are left out.</div>`:''}
+    ${eeeHow}
   </div>`:'';
   content.innerHTML=`
   <div class="panel">
@@ -2427,6 +2502,8 @@ function renderPackaging(){
     ${others.map(c=>{const s=eprSum(Object.values(rep[c]));return `<tr><td>${escapeHtml(c)}</td><td class="num">${s.parcels}</td>${used.map(m=>`<td class="num">${eprKg(s.g[m[0]])}</td>`).join('')}<td class="wrap note">${Object.keys(rep[c]).sort().map(k=>escapeHtml(eprMonthLabel(k))+': '+rep[c][k].parcels).join(', ')}</td></tr>`;}).join('')}
     </tbody></table></div></div>`:''}
 
+  ${eeePanel}
+
   <div class="panel">
     <h2>Packaging kits <span class="hint">what one parcel is packed in</span></h2>
     <div class="note">Weigh one complete parcel kit (box, tape, filler, bag) and split it by material. Each product can pick its kit in the product editor; products without one use the default. An order is one parcel, in the biggest kit among its products.</div>
@@ -2440,6 +2517,7 @@ function renderPackaging(){
     <h2>Reporting settings</h2>
     <div class="grid2">
       <label class="fld">First month you report to AFM<input type="month" id="ep_start" value="${escapeHtml(e.startMonth)}"><span class="note">Empty = no reminders. Reminders come on the 18th, 23rd and 25th until the month is marked filed.</span></label>
+      <label class="fld">First month you report EEE and batteries<input type="month" id="ep_eeestart" value="${escapeHtml(e.eee.startMonth)}"><span class="note">Set it once you are registered as a producer (ANPM). Empty = figures shown only, not in the How to file box.</span></label>
       <label class="fld">AFM rate (lei per kg not recycled)<input type="number" step="0.01" min="0" id="ep_rate" value="${escapeHtml(e.rate)}"></label>
       <label class="fld" style="grid-column:1/3">Channels sold without packaging (comma separated)<input id="ep_nopkg" value="${escapeHtml((e.noPackaging||[]).join(', '))}" placeholder="e.g. Local"><span class="note">Orders from these channels are handed over unpacked and are left out.</span></label>
       ${EPR_MATERIALS.map(m=>`<label class="fld">${escapeHtml(m[1])} recycling target (%)<input type="number" step="1" min="0" max="100" class="ep_tgt" data-m="${m[0]}" value="${escapeHtml((e.targets||{})[m[0]]!=null?e.targets[m[0]]:'')}" placeholder="${m[2]}"></label>`).join('')}
@@ -2450,9 +2528,12 @@ function renderPackaging(){
   content.querySelectorAll('[data-ekit]').forEach(b=>b.onclick=()=>eprKitModal(b.dataset.ekit));
   content.querySelectorAll('[data-ekdel]').forEach(b=>b.onclick=()=>{const id=b.dataset.ekdel;if(e.kits.length<2){toast('Keep at least one kit');return;}openConfirm('Delete this packaging kit? Its products go back to the default kit.',()=>{e.kits=e.kits.filter(k=>k.id!==id);state.products.forEach(p=>{if(p.eprKit===id)delete p.eprKit;});if(e.defaultKit===id)e.defaultKit=e.kits[0].id;save();renderPackaging();});});
   document.getElementById('ep_kadd').onclick=()=>eprKitModal(null);
+  document.getElementById('ee_padd').onclick=()=>eeePartModal(null);
+  content.querySelectorAll('[data-eepart]').forEach(b=>b.onclick=()=>eeePartModal(b.dataset.eepart));
+  content.querySelectorAll('[data-eepdel]').forEach(b=>b.onclick=()=>{const id=b.dataset.eepdel;openConfirm('Delete this electrical part? Products keep their materials; it is just no longer counted.',()=>{e.eee.parts=e.eee.parts.filter(x=>x.id!==id);save();renderPackaging();});});
   document.getElementById('ep_save').onclick=()=>{
     const r=val('ep_rate').trim();if(r!==''&&!(+r>=0)){toast('Rate must be 0 or more');return;}
-    e.startMonth=val('ep_start');e.rate=r===''?2:+r;
+    e.startMonth=val('ep_start');e.rate=r===''?2:+r;e.eee.startMonth=val('ep_eeestart');
     e.noPackaging=val('ep_nopkg').split(',').map(x=>x.trim()).filter(Boolean);
     const t={};document.querySelectorAll('.ep_tgt').forEach(i=>{if(i.value.trim()!=='')t[i.dataset.m]=+i.value;});e.targets=t;
     save();renderPackaging();toast('Saved');};
@@ -2473,6 +2554,35 @@ function eprKitModal(id){
     if(bad){toast('Weights must be 0 or more');return;}
     let kit=k;if(id){k.name=name;k.parts=parts;}else{kit={id:'k'+uid(),name,parts};e.kits.push(kit);}
     if(document.getElementById('ek_def').checked)e.defaultKit=kit.id;
+    closeModal();save();renderPackaging();};
+}
+function eeePartModal(id){
+  const x=state.epr.eee,pt=id?x.parts.find(p=>p.id===id):{name:'',invId:'',eeeG:'',batteryG:'',batteryType:'',cat:'5',declare:true,extra:{}};if(!pt)return;
+  const inv=(state.inventory||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const prods=state.products.filter(p=>!p.isPack);
+  openModal(`<h3>${id?'Edit':'New'} electrical part</h3>
+    <div class="grid2">
+      <label class="fld" style="grid-column:1/3">Name<input id="ee_name" value="${escapeHtml(pt.name)}" placeholder="e.g. LED tea light (CR2032)"></label>
+      <label class="fld" style="grid-column:1/3">Inventory item<select id="ee_inv"><option value="">None (link products below)</option>${inv.map(i=>`<option value="${escapeHtml(i.id)}" data-w="${escapeHtml(i.weight||'')}" ${pt.invId===i.id?'selected':''}>${escapeHtml(i.name)}${i.weight?' ('+fmt(+i.weight)+' g)':''}</option>`).join('')}</select><span class="note">Every product with this item in its materials counts it, as many times as the material quantity.</span></label>
+      <label class="fld">Battery type<input id="ee_btype" value="${escapeHtml(pt.batteryType||'')}" placeholder="e.g. CR2032 (empty = none)"></label>
+      <label class="fld">Battery weight (g)<input type="number" step="0.1" min="0" id="ee_bg" value="${escapeHtml(pt.batteryG??'')}" placeholder="CR2032 ≈ 3"></label>
+      <label class="fld">EEE weight without battery (g)<input type="number" step="0.1" min="0" id="ee_g" value="${escapeHtml(pt.eeeG??'')}"><span class="note">Picking an inventory item with a weight fills it in (minus the battery).</span></label>
+      <label class="fld">Category<select id="ee_cat">${EEE_CATS.map(c=>`<option value="${c[0]}" ${pt.cat===c[0]?'selected':''}>${escapeHtml(c[1])}</option>`).join('')}</select></label>
+    </div>
+    <label class="pill" style="display:inline-block;margin-top:12px"><input type="checkbox" id="ee_decl" ${pt.declare?'checked':''}> Declared by you (imported, also from the EU, or built by you)</label>
+    <div class="note" style="margin-top:8px">Untick it for parts bought from a seller in Romania: that seller declares them.</div>
+    <h3 style="margin:14px 0 6px;font-size:14px">Also in these products <span class="hint">pieces per product, when it is not one of their materials</span></h3>
+    <div class="grid2">${prods.map(p=>`<label class="fld">${escapeHtml(p.name)}<input type="number" step="1" min="0" class="ee_x" data-c="${escapeHtml(p.code)}" value="${escapeHtml((pt.extra||{})[p.code]||'')}" placeholder="0"></label>`).join('')}</div>
+    <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" id="ee_save">Save</button></div>`);
+  const fillG=()=>{const o=document.getElementById('ee_inv').selectedOptions[0],w=+(o&&o.dataset.w)||0,g=document.getElementById('ee_g');if(w&&g.value.trim()==='')g.value=Math.max(0,Math.round((w-(+val('ee_bg')||0))*10)/10);};
+  document.getElementById('ee_inv').onchange=fillG;
+  document.getElementById('ee_save').onclick=()=>{
+    const name=val('ee_name').trim();if(!name){toast('Name the part');return;}
+    const g=val('ee_g').trim(),bg=val('ee_bg').trim();if((g!==''&&!(+g>=0))||(bg!==''&&!(+bg>=0))){toast('Weights must be 0 or more');return;}
+    const extra={};document.querySelectorAll('.ee_x').forEach(i=>{if(+i.value>0)extra[i.dataset.c]=+i.value;});
+    const o={name,invId:val('ee_inv'),eeeG:g===''?0:+g,batteryG:bg===''?0:+bg,batteryType:val('ee_btype').trim(),cat:val('ee_cat'),declare:document.getElementById('ee_decl').checked,extra};
+    if(!o.invId&&!Object.keys(extra).length){toast('Pick an inventory item or a product');return;}
+    if(id)Object.assign(pt,o);else x.parts.push(Object.assign({id:'ee'+uid()},o));
     closeModal();save();renderPackaging();};
 }
 function eprFileModal(k){

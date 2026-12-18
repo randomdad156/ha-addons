@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.0 (2026-12-18)
+
+- Packaging page: electrical equipment and batteries. Mark inventory items (LED tea lights, LED kits) or lamp parts as electrical parts with their weight, battery type and WEEE category, and whether you declare them (imported, also from the EU, or built by you; not when bought in Romania). Atelier counts every unit sold per month and country, shows the kg of EEE and batteries, and once you set the first month you report them, the How to file box adds the EEE and Baterii figures.
+
 ## 1.49.0 (2026-12-18)
 
 - Packaging How to file box fixed after the first real filing: submit with Salvează și descarcă, sign the PDF, upload it with Încarcă; type 0 in the OTR and Ambalaje primare nereutilizabile cells (eTAX refuses empty ones); materials that round to 0 kg get no line.

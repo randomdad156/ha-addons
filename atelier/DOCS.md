@@ -518,6 +518,13 @@ when nothing is owed, with the yearly packaging contribution in the December one
   kilograms only, so a material under 0,5 kg gets no line. Submit with "Salvează și descarcă",
   sign the downloaded PDF with your certificate and upload it with "Încarcă".
   The money is due once a year, with the December declaration.
+- **Electrical equipment and batteries:** you are their producer for electrical parts you import
+  (also from another EU country, e.g. Alibaba or Bambu Lab) and for lamps you build; parts bought
+  from a Romanian seller are declared by that seller. Under "Electrical parts" link each part to its
+  inventory item (or to products), with its weight without battery, the battery type and weight
+  (a CR2032 is about 3 g) and the WEEE category. Atelier counts every unit sold (all channels) per
+  month and country. Register as a producer of EEE and batteries first (ANPM), then set "First
+  month you report EEE and batteries": the How to file box then adds the EEE and Baterii figures.
 
 ## Settings tabs
 
